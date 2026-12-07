@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **vfl.toml guide for AI assistants** ([docs/ai.md](docs/ai.md)) and an [llms.txt](llms.txt)
+  index: how an assistant inspects a project, writes a minimal `vfl.toml`, changes one and
+  checks it. A test checks that its examples load and name existing rules.
+
 ### Changed
 
 - **Editor settings override `vfl.toml` key by key** instead of applying only to projects
@@ -13,6 +19,13 @@
   [Team work](docs/configuration.md#team-work).
 - Notepad++ saves these settings under new keys (`my_lint_preset`, `my_format_style`), so
   they start unset.
+
+### Fixed
+
+- A misspelt rule option (`"naming/signal" = { prefx = "s_" }`) is reported as a
+  configuration warning, as an unknown rule id already was, instead of being ignored silently.
+- `vfl` no longer panics when the reader of its output goes away (`vfl rules | head`): it
+  stops quietly with status 141.
 
 ## [0.16.0] - 2026-12-07
 

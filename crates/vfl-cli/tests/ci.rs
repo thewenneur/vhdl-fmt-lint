@@ -241,3 +241,20 @@ fn rules_explain_prints_the_description() {
     assert!(!ok);
     assert!(stderr.contains("unknown rule"), "{stderr}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_closed_pipe_stops_output_quietly() {
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vfl"))
+        .arg("rules")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take()); // like `vfl rules | head -0`
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert_eq!(out.status.code(), Some(141));
+}

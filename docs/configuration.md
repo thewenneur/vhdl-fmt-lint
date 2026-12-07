@@ -13,6 +13,8 @@ to Even Better TOML, and any editor with [Taplo](https://taplo.tamasfe.dev) uses
 `#:schema` line at the top of `vfl.toml`. Tests check that it lists every key on this page
 and every rule. A key added here must be added there too.
 
+To have an AI assistant write or change `vfl.toml`, point it at [ai.md](ai.md).
+
 For a guided tour, [examples/config](../examples/config/README.md) has one folder per
 topic, each with a `vfl.toml` and a file before and after `vfl fmt` or `vfl lint --fix`.
 

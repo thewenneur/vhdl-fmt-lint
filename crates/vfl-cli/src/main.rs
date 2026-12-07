@@ -316,6 +316,18 @@ enum ConfigCommand {
 }
 
 fn main() -> ExitCode {
+    // `print!` panics once the reader of a pipe has gone (`vfl rules | head`): stop
+    // quietly instead, with the status a shell gives a process killed by SIGPIPE.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if info.payload().downcast_ref::<String>().is_some_and(|m| {
+            m.starts_with("failed printing to stdout")
+                && (m.contains("os error 32)") || m.contains("os error 232)"))
+        }) {
+            std::process::exit(141);
+        }
+        default_hook(info);
+    }));
     match run(Cli::parse()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

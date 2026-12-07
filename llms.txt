@@ -1,0 +1,18 @@
+# vfl
+
+> VHDL (and Verilog/SystemVerilog) formatter, linter and language server in Rust. One binary, `vfl`; settings in an optional `vfl.toml` at the project root.
+
+To create or change a project's `vfl.toml`, read docs/ai.md first: it says how to inspect the project, what to write and how to check the result.
+
+## Docs
+
+- [vfl.toml for AI assistants](docs/ai.md): workflow, rules, key table and recipes for writing vfl.toml
+- [Configuration reference](docs/configuration.md): every vfl.toml key, its type and default
+- [Lint rules](docs/lints.md): every rule, its level in each preset, its options and fix
+- [Command-line reference](docs/cli.md): every command and option
+- [JSON schema of vfl.toml](editors/vscode/schemas/vfl.schema.json)
+
+## Optional
+
+- [Configuration guide by example](examples/config/README.md): one folder per topic, with before/after code
+- [Editors](docs/editors.md): editor integrations and their settings
