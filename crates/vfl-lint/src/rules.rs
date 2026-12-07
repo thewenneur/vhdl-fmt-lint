@@ -1451,7 +1451,10 @@ mod tests {
         // Rule ids quoted in the key table, such as `"sema/unused-signal" = "off"`.
         for id in doc.split('"').skip(1).step_by(2) {
             if id.contains('/') && !id.contains(['*', ' ', '.']) && find(id).is_none() {
-                assert!(id.starts_with("naming/"), "docs/ai.md names unknown rule {id}");
+                assert!(
+                    id.starts_with("naming/"),
+                    "docs/ai.md names unknown rule {id}"
+                );
             }
         }
     }
