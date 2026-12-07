@@ -66,6 +66,8 @@ Documentation:
   and what the language server offers.
 - [Configuration reference](docs/configuration.md): every `vfl.toml` key, config lookup and
   layering, suppression comments.
+- [vfl.toml for AI assistants](docs/ai.md): how an AI coding assistant should create, change
+  and check a `vfl.toml` (also indexed in [llms.txt](llms.txt)).
 - [Configuration guide by example](examples/config/README.md): one folder per topic with a
   `vfl.toml` and a file before and after `vfl fmt` or `vfl lint --fix`.
 - [Design specifications](docs/spec.md): `vfl spec`, spec comments (`@spec`, `@req`,
