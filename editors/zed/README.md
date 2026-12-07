@@ -27,11 +27,12 @@ The extension starts, in order:
 1. the binary in the `lsp.vfl.binary.path` setting, if set;
 2. `vfl` on the `PATH`;
 3. otherwise, the `vfl` of the
-   [GitHub release](https://github.com/thewenneur/vhdl-fmt-lint/releases) of the
-   extension's own version, for the platform (Linux, macOS and Windows on x86-64 and ARM).
-   It downloads it once, checks the archive against the release's `SHA256SUMS`, and keeps
-   only the binary in the extension's directory. A new version of the extension downloads
-   its own version, so the server and the extension always match.
+   [latest GitHub release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest),
+   for the platform (Linux, macOS and Windows on x86-64 and ARM). It checks the archive
+   against the release's `SHA256SUMS` and keeps only the binary in the extension's
+   directory. Each time Zed starts the server, a newer release replaces it, so the server
+   updates itself; offline, the binary downloaded earlier is used. The extension itself (a
+   dev extension) is updated by installing the new `vfl-zed-vX.Y.Z.zip`.
 
 ```json
 {

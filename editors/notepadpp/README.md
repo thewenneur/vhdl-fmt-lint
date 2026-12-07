@@ -138,6 +138,7 @@ commands when the plugin is upgraded.
 | Code assistance | Types on hover, parameter hints and completion after a dot (on by default). The three commands above work either way. |
 | Highlight uses | Highlights the uses of the name at the caret (off by default: filling the highlights could break double-click selection, so copying a word failed). |
 | Color names by meaning | Colors signals, ports, constants, variables, types and subprograms (on by default). Input ports are blue, output ports red, and `inout`/`buffer` ports pink. |
+| Update automatically | At startup, installs a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest) of the plugin, checked against its `SHA256SUMS` (on by default). The new DLL is used from the next start. See [Updates](#updates). |
 | Lint preset without vfl.toml... | Lists the lint presets (`none`, `recommended`, `strict`) for files no `vfl.toml` applies to; `recommended` by default. A `vfl.toml` replaces it, so that a project is linted the same for everyone. |
 | Format style without vfl.toml... | Lists the format styles (`default`, `leading-comma`, `compact`, `classic`) for files no `vfl.toml` applies to; `default` by default. A `vfl.toml` replaces it too. |
 | Reload project | Re-reads the whole project from disk. Changed files are normally picked up by themselves, so this is rarely needed. |
@@ -169,6 +170,16 @@ Tested with Notepad++ 8.8.6, 64-bit.
    `C:\Program Files\Notepad++\plugins`), so the DLL ends up in `plugins\vfl_npp\vfl_npp.dll`.
    A DLL you built goes in a new `plugins\vfl_npp` folder.
 3. Start Notepad++. **Plugins > vfl** appears.
+
+### Updates
+
+At each start the plugin asks GitHub for the latest release, in the background. When it is
+newer, it downloads the zip for its architecture with Windows' `curl.exe`, checks it against
+the release's `SHA256SUMS`, and puts the new `vfl_npp.dll` in place of its own (the loaded one
+becomes `vfl_npp.dll.old`, removed at the next start). Restart Notepad++ to use it. Windows 10
+or later is needed for this; offline, nothing is said. Notepad++ in `C:\Program Files` can
+only be updated when it runs as administrator: the plugin says so once per release. Turn off
+**Plugins > vfl > Update automatically** to update by hand.
 
 ## Build
 

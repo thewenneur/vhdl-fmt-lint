@@ -110,7 +110,8 @@ same.
 
 The extension ([editors/vscode](editors/vscode/README.md)) runs `vfl lsp`. When it finds no
 `vfl`, it offers to download the release binary of its own version (checked against the
-release's `SHA256SUMS`), so installing `vfl` first (above) is optional. Then:
+release's `SHA256SUMS`), so installing `vfl` first (above) is optional. It updates itself
+from later releases (`vfl.update.automatic`). Then:
 
 1. Download `vfl-0.15.0.vsix` from the
    [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest).

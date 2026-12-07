@@ -54,6 +54,8 @@ jobs:
           targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p vfl-npp --all-targets
+      # The update swaps a loaded DLL, which only Windows can check.
+      - run: cargo test -p vfl-npp --lib update
       # The 32-bit and ARM64 plugins of the release.
       - run: cargo check -p vfl-npp --target i686-pc-windows-msvc --target aarch64-pc-windows-msvc
       - run: cargo build --release -p vfl-npp

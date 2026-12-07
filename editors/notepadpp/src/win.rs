@@ -78,6 +78,7 @@ struct WndClassW {
 const HWND_MESSAGE: isize = -3;
 const GET_MODULE_HANDLE_EX_FLAG_PIN: u32 = 0x1;
 const GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS: u32 = 0x4;
+const GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: u32 = 0x2;
 pub const WM_APP: u32 = 0x8000;
 
 /// A hidden window that only receives messages, handled by `proc`, for
@@ -592,4 +593,80 @@ unsafe extern "system" fn input_proc(
         }
         _ => 0,
     }
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleFileNameW(module: Hwnd, name: *mut u16, size: u32) -> u32;
+}
+
+/// The path of this DLL.
+pub fn module_path() -> Option<std::path::PathBuf> {
+    let mut module: Hwnd = std::ptr::null_mut();
+    let mut name = vec![0u16; 32 * 1024];
+    // SAFETY: with FROM_ADDRESS, the name is an address inside this module;
+    // the buffer is as long as the size passed.
+    let length = unsafe {
+        if GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            module_path as *const u16,
+            &mut module,
+        ) == 0
+        {
+            return None;
+        }
+        GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) as usize
+    };
+    (length > 0 && length < name.len()).then(|| String::from_utf16_lossy(&name[..length]).into())
+}
+
+/// A tool of Windows 10 and later (`curl.exe`, `tar.exe`), from System32
+/// rather than the `PATH`, run without a console window.
+fn system_tool(name: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let mut command =
+        std::process::Command::new(std::path::Path::new(&root).join("System32").join(name));
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// GETs `url` with Windows' `curl.exe`. Errors start with "downloading".
+pub fn download(url: &str) -> Result<Vec<u8>, String> {
+    let output = system_tool("curl.exe")
+        .args(["-fsSL", "--max-time", "300", "-A", "vfl-npp", url])
+        .output()
+        .map_err(|e| format!("downloading {url}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "downloading {url}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+/// `vfl_npp/vfl_npp.dll` out of a release zip, with Windows' `tar.exe`.
+pub fn extract_dll(zip: &[u8]) -> Result<Vec<u8>, String> {
+    let dir = std::env::temp_dir().join(format!("vfl_npp-update-{}", std::process::id()));
+    let result = (|| {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join("vfl_npp.zip");
+        std::fs::write(&file, zip).map_err(|e| e.to_string())?;
+        let status = system_tool("tar.exe")
+            .arg("-xf")
+            .arg(&file)
+            .arg("-C")
+            .arg(&dir)
+            .arg("vfl_npp/vfl_npp.dll")
+            .status()
+            .map_err(|e| format!("running tar: {e}"))?;
+        if !status.success() {
+            return Err("the release zip has no vfl_npp/vfl_npp.dll".to_string());
+        }
+        std::fs::read(dir.join("vfl_npp").join("vfl_npp.dll")).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }

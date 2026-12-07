@@ -25,7 +25,16 @@ import {
 } from "vscode-languageclient/node";
 import { OPEN_PAGE_COMMAND, pageTitle, webviewHtml } from "./docview";
 import { registerHierarchy } from "./hierarchy";
-import { downloadServer, downloadedServer, release, releaseTarget } from "./download";
+import {
+  anyDownload,
+  downloadAsset,
+  downloadServer,
+  downloadedServer,
+  isNewer,
+  latestVersion,
+  release,
+  releaseTarget,
+} from "./download";
 
 const INSTALL_URL = "https://github.com/thewenneur/vhdl-fmt-lint#installation";
 const LANGUAGES = ["vhdl", "verilog", "systemverilog"];
@@ -70,6 +79,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   serverStatus = vscode.languages.createLanguageStatusItem("vfl.server", LANGUAGES);
   serverStatus.name = "vfl language server";
   configStatus = vscode.languages.createLanguageStatusItem("vfl.config", LANGUAGES);
+  void checkForUpdate();
   configStatus.name = "vfl config file";
   const configWatcher = vscode.workspace.createFileSystemWatcher("**/{vfl,.vfl}.toml");
   context.subscriptions.push(
@@ -459,8 +469,58 @@ async function serverCommand(folder?: vscode.WorkspaceFolder): Promise<string | 
     void reportMissingServer();
     return undefined;
   }
-  offer ??= offerDownload(target);
+  // The extension was updated after the user chose to download the server:
+  // download the server of the new version without asking again.
+  offer ??= anyDownload(downloadDir()) ? download(target) : offerDownload(target);
   return offer;
+}
+
+// Updates.
+
+/** When the latest release was last looked up, in `globalState`. */
+const LAST_UPDATE_CHECK = "vfl.lastUpdateCheck";
+const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Installs the `.vsix` of the latest GitHub release when it is newer than
+ * this extension, at most once a day, unless `vfl.update.automatic` is off.
+ * Off the hot path: it runs once at activation and never waits on a server.
+ */
+async function checkForUpdate(): Promise<void> {
+  const automatic = vscode.workspace.getConfiguration("vfl").get<boolean>("update.automatic", true);
+  const last = extensionContext.globalState.get<number>(LAST_UPDATE_CHECK, 0);
+  if (
+    !automatic ||
+    extensionContext.extensionMode !== vscode.ExtensionMode.Production ||
+    Date.now() - last < UPDATE_INTERVAL_MS
+  ) {
+    return;
+  }
+  await extensionContext.globalState.update(LAST_UPDATE_CHECK, Date.now());
+  try {
+    const latest = await latestVersion();
+    if (!isNewer(latest, extensionVersion())) {
+      return;
+    }
+    const file = `vfl-${latest}.vsix`;
+    const vsix = path.join(extensionContext.globalStorageUri.fsPath, file);
+    fs.mkdirSync(path.dirname(vsix), { recursive: true });
+    fs.writeFileSync(vsix, await downloadAsset(latest, file));
+    await vscode.commands.executeCommand("workbench.extensions.installExtension", vscode.Uri.file(vsix));
+    fs.rmSync(vsix, { force: true });
+    output.info(`Updated the extension to vfl ${latest}`);
+    const choice = await vscode.window.showInformationMessage(
+      `vfl was updated to ${latest}. Reload the window to use it.`,
+      "Reload",
+    );
+    if (choice === "Reload") {
+      void vscode.commands.executeCommand("workbench.action.reloadWindow");
+    }
+  } catch (err) {
+    // Offline, say: try again at the next start.
+    output.warn(`Checking for a vfl update: ${err}`);
+    await extensionContext.globalState.update(LAST_UPDATE_CHECK, last);
+  }
 }
 
 async function offerDownload(target: string): Promise<string | undefined> {
@@ -480,6 +540,11 @@ async function offerDownload(target: string): Promise<string | undefined> {
   if (choice !== "Download") {
     return undefined;
   }
+  return download(target);
+}
+
+async function download(target: string): Promise<string | undefined> {
+  const version = extensionVersion();
   const archive = release(version, target).archive;
   try {
     const binary = await vscode.window.withProgress(

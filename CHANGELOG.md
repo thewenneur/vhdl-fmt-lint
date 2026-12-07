@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Editor plugins update themselves** from the latest GitHub release, each download checked
+  against the release's `SHA256SUMS`:
+  - VS Code looks once a day, installs the newer `.vsix` and offers to reload; a `vfl` binary
+    it downloaded is replaced by the new version's on the next start. Off with
+    `vfl.update.automatic`.
+  - Notepad++ looks at each start and puts the newer `vfl_npp.dll` in place for the next one.
+    Off with **Plugins > vfl > Update automatically**.
+  - Zed downloads the server binary of the latest release instead of the extension's own
+    version, so the server updates each time Zed starts it.
+
 ## [0.15.0] - 2026-11-19
 
 ### Added
