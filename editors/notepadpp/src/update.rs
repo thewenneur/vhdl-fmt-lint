@@ -60,26 +60,33 @@ pub fn old_path(dll: &Path) -> PathBuf {
     dll.with_extension("dll.old")
 }
 
-/// Installs the latest release over `dll` when it is newer than `current`,
-/// and returns its version. `get` downloads a URL; `extract` takes
-/// `vfl_npp/vfl_npp.dll` out of a release zip.
-pub fn update(
-    dll: &Path,
-    current: &str,
-    get: Fetch,
-    extract: Extract,
-) -> Result<Option<String>, String> {
+/// What [`update`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    UpToDate,
+    /// The release with this version replaces the DLL from the next start.
+    Installed(String),
+    /// The DLL's folder (Program Files, say) needs an administrator: the
+    /// checked DLL of the release waits at `staged` for [`admin_swap`].
+    NeedsAdmin {
+        version: String,
+        staged: PathBuf,
+    },
+}
+
+/// Installs the latest release over `dll` when it is newer than `current`.
+/// `get` downloads a URL; `extract` takes `vfl_npp/vfl_npp.dll` out of a
+/// release zip.
+pub fn update(dll: &Path, current: &str, get: Fetch, extract: Extract) -> Result<Outcome, String> {
     let json = String::from_utf8_lossy(&get(LATEST)?).into_owned();
     let latest = latest_version(&json).ok_or("the latest release has no version tag")?;
     if !is_newer(&latest, current) {
-        return Ok(None);
+        return Ok(Outcome::UpToDate);
     }
-    install(dll, &latest, get, extract)
-        .map(|()| Some(latest.clone()))
-        .map_err(|e| format!("vfl {latest}: {e}"))
+    install(dll, &latest, get, extract).map_err(|e| format!("vfl {latest}: {e}"))
 }
 
-fn install(dll: &Path, latest: &str, get: Fetch, extract: Extract) -> Result<(), String> {
+fn install(dll: &Path, latest: &str, get: Fetch, extract: Extract) -> Result<Outcome, String> {
     let file = asset(latest);
     let base = format!("{RELEASES}/v{latest}");
     let checksums = String::from_utf8_lossy(&get(&format!("{base}/SHA256SUMS"))?).into_owned();
@@ -91,22 +98,55 @@ fn install(dll: &Path, latest: &str, get: Fetch, extract: Extract) -> Result<(),
         return Err(format!("{file} does not match SHA256SUMS"));
     }
     let content = extract(&zip)?;
+    let staged = std::env::temp_dir().join(format!("vfl_npp-v{latest}.dll"));
+    std::fs::write(&staged, content).map_err(|e| format!("writing {}: {e}", staged.display()))?;
+    let result = swap(&staged, dll);
+    match result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&staged);
+            Ok(Outcome::Installed(latest.to_string()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(Outcome::NeedsAdmin {
+            version: latest.to_string(),
+            staged,
+        }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            Err(format!("replacing {}: {e}", dll.display()))
+        }
+    }
+}
 
-    // Written under another name first, so that no half-written DLL is loaded.
+/// Puts `new` in place of `dll`, whose loaded copy moves to [`old_path`].
+fn swap(new: &Path, dll: &Path) -> std::io::Result<()> {
+    // Copied under another name first, so that no half-written DLL is loaded.
     let partial = dll.with_extension("dll.partial");
-    std::fs::write(&partial, content).map_err(|e| format!("writing {}: {e}", partial.display()))?;
+    std::fs::copy(new, &partial)?;
     let old = old_path(dll);
     let _ = std::fs::remove_file(&old);
     if let Err(e) = std::fs::rename(dll, &old) {
         let _ = std::fs::remove_file(&partial);
-        return Err(format!("moving {}: {e}", dll.display()));
+        return Err(e);
     }
-    if let Err(e) = std::fs::rename(&partial, dll) {
+    std::fs::rename(&partial, dll).inspect_err(|_| {
         // Put the loaded DLL back, so that Notepad++ still finds a plugin.
         let _ = std::fs::rename(&old, dll);
-        return Err(format!("replacing {}: {e}", dll.display()));
-    }
-    Ok(())
+    })
+}
+
+/// The `cmd.exe` arguments that do [`swap`] as an administrator, the
+/// loaded DLL put back if the copy fails. Paths of Windows cannot hold `"`.
+pub fn admin_swap(staged: &Path, dll: &Path) -> String {
+    let (new, dll, old) = (
+        staged.display(),
+        dll.display(),
+        old_path(dll).display().to_string(),
+    );
+    format!(
+        "/d /c (del /f /q \"{old}\" 2>nul) & \
+         (move /y \"{dll}\" \"{old}\" && copy /y /b \"{new}\" \"{dll}\" || move /y \"{old}\" \"{dll}\") & \
+         del /f /q \"{new}\""
+    )
 }
 
 #[cfg(test)]
@@ -129,6 +169,9 @@ mod tests {
         assert_eq!(latest_version(r#"{"tag_name":"v1.2"}"#), None);
     }
 
+    /// The tests that update share the staged file in the temp directory.
+    static STAGED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn serve(zip: &'static [u8], sum: String) -> impl Fn(&str) -> Result<Vec<u8>, String> {
         move |url: &str| {
             Ok(if url == LATEST {
@@ -147,6 +190,7 @@ mod tests {
 
     #[test]
     fn replaces_the_dll() {
+        let _staged = STAGED.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let dll = dir.path().join("vfl_npp.dll");
         std::fs::write(&dll, "old").unwrap();
@@ -157,7 +201,10 @@ mod tests {
             assert_eq!(url, LATEST);
             Ok(br#"{"tag_name":"v0.1.0"}"#.to_vec())
         };
-        assert_eq!(update(&dll, "0.1.0", &up_to_date, &extract), Ok(None));
+        assert_eq!(
+            update(&dll, "0.1.0", &up_to_date, &extract),
+            Ok(Outcome::UpToDate)
+        );
 
         // A zip that does not match its checksum is not installed.
         let bad = serve(b"wen", "0".repeat(64));
@@ -171,10 +218,45 @@ mod tests {
         let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
         assert_eq!(
             update(&dll, "0.1.0", &good, &extract),
-            Ok(Some("99.0.0".into()))
+            Ok(Outcome::Installed("99.0.0".into()))
         );
         assert_eq!(std::fs::read(&dll).unwrap(), b"new");
         assert_eq!(std::fs::read(old_path(&dll)).unwrap(), b"old");
+    }
+
+    /// A folder only an administrator may change leaves the DLL staged.
+    #[cfg(unix)]
+    #[test]
+    fn read_only_folder_needs_admin() {
+        let _staged = STAGED.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dll = dir.path().join("vfl_npp.dll");
+        std::fs::write(&dll, "old").unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(dir.path().join("probe"), "").is_ok() {
+            return; // root writes anyway
+        }
+        let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
+        let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
+        let outcome = update(&dll, "0.1.0", &good, &extract);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Ok(Outcome::NeedsAdmin { version, staged }) = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert_eq!(version, "99.0.0");
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new");
+        assert_eq!(std::fs::read(&dll).unwrap(), b"old");
+        let _ = std::fs::remove_file(staged);
+    }
+
+    #[test]
+    fn admin_swap_moves_then_copies() {
+        let args = admin_swap(Path::new(r"C:\T\n.dll"), Path::new(r"C:\P\vfl_npp.dll"));
+        assert!(
+            args.contains(r#"move /y "C:\P\vfl_npp.dll" "C:\P\vfl_npp.dll.old" && copy /y /b "C:\T\n.dll" "C:\P\vfl_npp.dll""#),
+            "{args}"
+        );
     }
 
     /// The swap works while the DLL is loaded, as Notepad++ has it.
@@ -182,6 +264,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn replaces_a_loaded_dll() {
+        let _staged = STAGED.lock().unwrap();
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
@@ -197,7 +280,7 @@ mod tests {
         let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
         assert_eq!(
             update(&dll, "0.1.0", &good, &extract),
-            Ok(Some("99.0.0".into()))
+            Ok(Outcome::Installed("99.0.0".into()))
         );
         assert_eq!(std::fs::read(&dll).unwrap(), b"new");
         // The loaded copy cannot go until the process ends.

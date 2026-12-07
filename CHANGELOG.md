@@ -12,7 +12,8 @@
     it downloaded is replaced by the new version's on the next start. Off with
     `vfl.update.automatic`.
   - Notepad++ looks at each start and puts the newer `vfl_npp.dll` in place for the next one.
-    Off with **Plugins > vfl > Update automatically**.
+    In `C:\Program Files` it asks for administrator permission (once per release). Off with
+    **Plugins > vfl > Update automatically**.
   - Zed downloads the server binary of the latest release instead of the extension's own
     version, so the server updates each time Zed starts it.
 

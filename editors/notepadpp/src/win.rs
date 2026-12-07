@@ -670,3 +670,25 @@ pub fn extract_dll(zip: &[u8]) -> Result<Vec<u8>, String> {
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
+
+/// Runs System32's `tool` with `parameters` as an administrator, hidden,
+/// once Windows' permission prompt is accepted. False when it was not.
+pub fn run_as_admin(owner: Hwnd, tool: &str, parameters: &str) -> bool {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let file = wide(&format!("{root}\\System32\\{tool}"));
+    let parameters = wide(parameters);
+    let operation = wide("runas");
+    // SAFETY: the strings are NUL-terminated and live across the call.
+    let result = unsafe {
+        ShellExecuteW(
+            owner,
+            operation.as_ptr(),
+            file.as_ptr(),
+            parameters.as_ptr(),
+            std::ptr::null(),
+            0, // SW_HIDE
+        )
+    };
+    // Values above 32 mean success; a declined prompt is ERROR_CANCELLED.
+    result as usize > 32
+}

@@ -177,8 +177,9 @@ At each start the plugin asks GitHub for the latest release, in the background. 
 newer, it downloads the zip for its architecture with Windows' `curl.exe`, checks it against
 the release's `SHA256SUMS`, and puts the new `vfl_npp.dll` in place of its own (the loaded one
 becomes `vfl_npp.dll.old`, removed at the next start). Restart Notepad++ to use it. Windows 10
-or later is needed for this; offline, nothing is said. Notepad++ in `C:\Program Files` can
-only be updated when it runs as administrator: the plugin says so once per release. Turn off
+or later is needed for this; offline, nothing is said. When Notepad++ is in a folder only an
+administrator can change, such as `C:\Program Files`, the plugin asks once per release whether
+to install it, and Windows then asks for permission. Turn off
 **Plugins > vfl > Update automatically** to update by hand.
 
 ## Build

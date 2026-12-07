@@ -925,7 +925,8 @@ extern "C" fn cmd_toggle_update() {
 const WM_UPDATE: u32 = WM_APP + 0x7F2;
 
 /// What the update thread did: the version installed, or why it could not.
-static UPDATE: std::sync::Mutex<Option<Result<String, String>>> = std::sync::Mutex::new(None);
+static UPDATE: std::sync::Mutex<Option<Result<crate::update::Outcome, String>>> =
+    std::sync::Mutex::new(None);
 
 /// Removes the DLL an earlier update replaced and, unless turned off,
 /// installs a newer release on a thread of its own: never the worker's,
@@ -944,9 +945,8 @@ fn start_update(window: Hwnd) {
             extract_dll(zip)
         });
         let done = match result {
-            Ok(None) => return,
-            Ok(Some(version)) => Ok(version),
-            Err(e) => Err(e),
+            Ok(crate::update::Outcome::UpToDate) => return,
+            done => done,
         };
         if let Ok(mut slot) = UPDATE.lock() {
             *slot = Some(done);
@@ -957,45 +957,76 @@ fn start_update(window: Hwnd) {
 }
 
 fn show_update() {
+    use crate::update::Outcome;
     let Some(done) = UPDATE.lock().ok().and_then(|mut slot| slot.take()) else {
         return;
     };
     match done {
-        Ok(version) => message_box(
+        Ok(Outcome::UpToDate) => {}
+        Ok(Outcome::Installed(version)) => message_box(
             npp(),
             &format!("vfl was updated to {version}. Restart Notepad++ to use it."),
             MB_ICONINFORMATION,
         ),
+        Ok(Outcome::NeedsAdmin { version, staged }) => {
+            let asked = once_per(&format!("admin {version}"))
+                && confirm(
+                    npp(),
+                    &format!(
+                        "vfl {version} is out. Notepad++ is in a folder only an administrator \
+                         can change: install it now? Windows asks for permission.\n\n\
+                         Plugins > vfl > Update automatically turns updates off."
+                    ),
+                );
+            let launched = asked
+                && module_path().is_some_and(|dll| {
+                    run_as_admin(npp(), "cmd.exe", &crate::update::admin_swap(&staged, &dll))
+                });
+            if launched {
+                message_box(
+                    npp(),
+                    &format!("vfl was updated to {version}. Restart Notepad++ to use it."),
+                    MB_ICONINFORMATION,
+                );
+            } else {
+                let _ = std::fs::remove_file(staged);
+            }
+        }
         // Offline, say: try again at the next start, without a message.
         Err(e) if e.starts_with("download") || e.contains(": download") => {}
         Err(e) => {
-            // Notepad++ in Program Files fails the same way at every start:
-            // say so once.
-            let note = settings_path().map(|p| p.with_file_name("vfl_npp.update"));
-            if note
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .as_deref()
-                == Some(&e)
-            {
-                return;
+            if once_per(&e) {
+                message_box(
+                    npp(),
+                    &format!(
+                        "vfl could not install a newer release: {e}\n\n\
+                         Download the zip from \
+                         https://github.com/thewenneur/vhdl-fmt-lint/releases/latest. \
+                         Plugins > vfl > Update automatically turns updates off."
+                    ),
+                    MB_ICONWARNING,
+                )
             }
-            if let Some(note) = note {
-                let _ = std::fs::write(note, &e);
-            }
-            message_box(
-                npp(),
-                &format!(
-                    "vfl could not install a newer release: {e}\n\n\
-                     If Notepad++ is in Program Files, start it once as administrator to \
-                     update, or download the zip from \
-                     https://github.com/thewenneur/vhdl-fmt-lint/releases/latest. \
-                     Plugins > vfl > Update automatically turns this off."
-                ),
-                MB_ICONWARNING,
-            )
         }
     }
+}
+
+/// Whether `what` differs from the last update question or warning: one
+/// that comes back at every start is shown once.
+fn once_per(what: &str) -> bool {
+    let note = settings_path().map(|p| p.with_file_name("vfl_npp.update"));
+    if note
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .as_deref()
+        == Some(what)
+    {
+        return false;
+    }
+    if let Some(note) = note {
+        let _ = std::fs::write(note, what);
+    }
+    true
 }
 
 extern "C" fn cmd_show_type() {
