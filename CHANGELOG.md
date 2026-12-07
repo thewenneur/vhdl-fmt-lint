@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
 ### Added
 
 - **Editor plugins update themselves** from the latest GitHub release, each download checked
