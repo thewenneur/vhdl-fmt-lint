@@ -5,7 +5,7 @@
 // `vfl` binary (or offers to download the release of its own version),
 // starts it over stdio, one server per workspace folder in a multi-root
 // workspace, and restarts it when its settings change. It passes it the
-// lint preset and format style of projects without a `vfl.toml`, asks it
+// user's own lint preset and format style, over the `vfl.toml`, asks it
 // for generated code and config files, shows its state and the `vfl.toml`
 // in effect in the language status, and drops format on type unless
 // `vfl.format.onType` is set. Documentation and diagrams are generated on
@@ -336,8 +336,8 @@ function runningClient(): LanguageClient | undefined {
 }
 
 /**
- * The settings the server applies to projects without a `vfl.toml`, as
- * `vfl.toml` keys under `config`; and the kinds of inlay hints the user
+ * The user's own settings the server applies over the `vfl.toml`, as
+ * `vfl.toml` keys under `config` (only the ones set); and the kinds of inlay hints the user
  * turned on or off, which win over `[lsp.inlay_hints]` in `vfl.toml`.
  */
 function editorSettings(): { config: object; inlayHints: Record<string, boolean> } {
@@ -351,13 +351,17 @@ function editorSettings(): { config: object; inlayHints: Record<string, boolean>
       inlayHints[key] = set;
     }
   }
-  return {
-    config: {
-      lint: { preset: settings.get<string>("lint.preset", "recommended") },
-      format: { style: settings.get<string>("format.style", "default") },
-    },
-    inlayHints,
-  };
+  // Only the keys the user set: `vfl.toml` gives the others.
+  const config: Record<string, Record<string, string>> = {};
+  const preset = settings.get<string>("lint.preset", "");
+  const style = settings.get<string>("format.style", "");
+  if (preset) {
+    config.lint = { preset };
+  }
+  if (style) {
+    config.format = { style };
+  }
+  return { config, inlayHints };
 }
 
 /**
@@ -639,9 +643,14 @@ function updateStatus(): void {
   serverStatus.command = restartCommand;
 
   const config = doc?.uri.scheme === "file" ? nearestConfig(doc.uri.fsPath) : undefined;
+  const own = Object.entries(editorSettings().config)
+    .map(([section, keys]) => Object.entries(keys).map(([k, v]) => `${section}.${k} = ${v}`))
+    .flat()
+    .join(", ");
+  const over = own ? `, under your settings: ${own}` : "";
   if (config) {
     configStatus.text = vscode.workspace.asRelativePath(config);
-    configStatus.detail = "the config file in effect";
+    configStatus.detail = `the config file in effect${over}`;
     configStatus.command = {
       title: "Open",
       command: "vscode.open",
@@ -649,8 +658,7 @@ function updateStatus(): void {
     };
   } else {
     configStatus.text = "no vfl.toml";
-    const settings = vscode.workspace.getConfiguration("vfl");
-    configStatus.detail = `preset ${settings.get("lint.preset")}, style ${settings.get("format.style")} from the settings`;
+    configStatus.detail = own ? `your settings: ${own}` : "every key at its default";
     configStatus.command = { title: "Generate", command: "vfl.generateConfig" };
   }
 }
@@ -791,8 +799,8 @@ interface ProjectConfig {
 }
 
 /**
- * Writes the settings in effect (`vfl.lint.preset`, `vfl.format.style`, or
- * the `vfl.toml` there is) to the project's `vfl.toml` and opens it.
+ * Writes the settings in effect (the `vfl.toml` there is, under
+ * `vfl.lint.preset` and `vfl.format.style`) to the project's `vfl.toml` and opens it.
  * Returns the file written.
  */
 async function generateConfig(): Promise<string | undefined> {

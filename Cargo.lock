@@ -1098,6 +1098,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "toml",
  "vfl-config",
  "vfl-doc",
  "vfl-fmt",

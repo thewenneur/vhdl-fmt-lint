@@ -43,16 +43,11 @@ pub fn load_for_dir(dir: &Path) -> Result<Config, ConfigError> {
     load_layered(&config_chain(dir)?)
 }
 
-/// The effective config for files in `dir`, or `defaults` when no config
-/// file applies. Editors pass their own settings as `defaults`; a config
-/// file replaces them all, so that a project is linted and formatted the
-/// same in every editor and on the command line.
-pub fn load_for_dir_or(dir: &Path, defaults: &Config) -> Result<Config, ConfigError> {
-    let chain = config_chain(dir)?;
-    if chain.is_empty() {
-        return Ok(defaults.clone());
-    }
-    load_layered(&chain)
+/// The effective config for files in `dir`, with the editor's settings
+/// `editor` (`vfl.toml` keys, empty for none) over the config files: each
+/// key the editor sets wins, the others come from the files.
+pub fn load_for_dir_with(dir: &Path, editor: &toml::Table) -> Result<Config, ConfigError> {
+    load_layered_with(&config_chain(dir)?, editor)
 }
 
 /// A problem with one config file, and where in its text it is when that
@@ -111,12 +106,12 @@ pub fn check_file(path: &Path) -> Result<bool, FileError> {
     Ok(file.root)
 }
 
-/// Like [`load_for_dir_or`], but an invalid config file is left out rather
-/// than failing: the config is that of the valid files that apply to `dir`
-/// (`defaults` if there are none), and the errors say what was left out,
-/// nearest file first. For an editor, which must go on with the closest
-/// config it can get.
-pub fn load_for_dir_checked(dir: &Path, defaults: &Config) -> (Config, Vec<FileError>) {
+/// Like [`load_for_dir_with`], but an invalid config file is left out rather
+/// than failing: the config is that of the valid files that apply to `dir`,
+/// under `editor`, and the errors say what was left out, nearest file
+/// first. For an editor, which must go on with the closest config it can
+/// get.
+pub fn load_for_dir_checked(dir: &Path, editor: &toml::Table) -> (Config, Vec<FileError>) {
     let mut errors = Vec::new();
     let mut chain = Vec::new();
     for ancestor in dir.ancestors() {
@@ -134,28 +129,38 @@ pub fn load_for_dir_checked(dir: &Path, defaults: &Config) -> (Config, Vec<FileE
         }
     }
     chain.reverse();
-    let Some(nearest) = chain.last() else {
-        return (defaults.clone(), errors);
-    };
     // Each file is valid on its own; what can still fail is a file one
     // of them extends.
-    match load_layered(&chain) {
+    match load_layered_with(&chain, editor) {
         Ok(config) => (config, errors),
         Err(error) => {
-            errors.push(FileError::new(error, nearest));
-            (defaults.clone(), errors)
+            if let Some(nearest) = chain.last() {
+                errors.push(FileError::new(error, nearest));
+            }
+            (editor_only(editor), errors)
         }
     }
+}
+
+/// The config of the editor's settings alone, over the defaults.
+pub fn editor_only(editor: &toml::Table) -> Config {
+    Config::try_from(editor.clone()).unwrap_or_default()
 }
 
 /// Merges `files` in order (later files override earlier ones) and applies
 /// the schema to the result.
 pub fn load_layered(files: &[PathBuf]) -> Result<Config, ConfigError> {
+    load_layered_with(files, &toml::Table::new())
+}
+
+/// Like [`load_layered`], with the editor's settings `editor` merged last.
+pub fn load_layered_with(files: &[PathBuf], editor: &toml::Table) -> Result<Config, ConfigError> {
     let mut merged = toml::Table::new();
     for path in files {
         let table = resolve_extends(path, &mut Vec::new())?;
         crate::merge_tables(&mut merged, table);
     }
+    crate::merge_tables(&mut merged, editor.clone());
     merged.remove(ROOT_KEY);
     Config::try_from(merged).map_err(|e| ConfigError::Invalid(Box::new(e)))
 }
@@ -275,19 +280,33 @@ mod tests {
     }
 
     #[test]
-    fn editor_defaults_apply_only_without_a_config_file() {
+    fn editor_settings_override_only_the_keys_they_set() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(&root.join("proj/.git/HEAD"), "");
-        let defaults = Config::from_toml_str("[lint]\npreset = \"strict\"\n").unwrap();
+        let editor: toml::Table = "[lint]\npreset = \"strict\"\n".parse().unwrap();
         if config_chain(root).unwrap().is_empty() {
-            let config = load_for_dir_or(&root.join("proj"), &defaults).unwrap();
-            assert_eq!(config, defaults);
+            let config = load_for_dir_with(&root.join("proj"), &editor).unwrap();
+            assert_eq!(config, editor_only(&editor));
+            assert_eq!(config.lint.preset, crate::Preset::Strict);
+            let none = load_for_dir_with(&root.join("proj"), &toml::Table::new()).unwrap();
+            assert_eq!(none, Config::default());
         }
-        write(&root.join("proj/vfl.toml"), "[format]\nindent = 2\n");
-        let config = load_for_dir_or(&root.join("proj"), &defaults).unwrap();
+        write(
+            &root.join("proj/vfl.toml"),
+            "[lint]\npreset = \"none\"\n[format]\nindent = 2\n",
+        );
+        let config = load_for_dir_with(&root.join("proj"), &editor).unwrap();
         assert_eq!(config.format.indent, 2);
-        assert_eq!(config.lint.preset, crate::Preset::Recommended);
+        assert_eq!(config.lint.preset, crate::Preset::Strict);
+        let (checked, errors) = load_for_dir_checked(&root.join("proj"), &editor);
+        assert_eq!((checked, errors), (config, Vec::new()));
+        // A style from the editor keeps the keys the file sets.
+        let editor: toml::Table = "[format]\nstyle = \"compact\"\n".parse().unwrap();
+        let config = load_for_dir_with(&root.join("proj"), &editor).unwrap();
+        assert_eq!(config.format.style, crate::Style::Compact);
+        assert_eq!(config.format.indent, 2);
+        assert_eq!(config.lint.preset, crate::Preset::None);
     }
 
     #[test]

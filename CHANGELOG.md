@@ -8,6 +8,18 @@
   index: how an assistant inspects a project, writes a minimal `vfl.toml`, changes one and
   checks it. A test checks that its examples load and name existing rules.
 
+### Changed
+
+- **Editor settings override `vfl.toml` key by key** instead of applying only to projects
+  without one. They are empty by default; each key an editor sets (VS Code
+  `vfl.lint.preset` / `vfl.format.style`, Notepad++ **My lint preset** / **My format
+  style**, the LSP `config` option) wins, and `vfl.toml` gives the others. The command
+  line, and so CI and git hooks, still reads `vfl.toml` alone: a team shares one config and
+  each member works their own way. See
+  [Team work](docs/configuration.md#team-work).
+- Notepad++ saves these settings under new keys (`my_lint_preset`, `my_format_style`), so
+  they start unset.
+
 ### Fixed
 
 - A misspelt rule option (`"naming/signal" = { prefx = "s_" }`) is reported as a

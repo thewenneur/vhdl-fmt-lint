@@ -53,15 +53,53 @@ Files under `tb/` are linted with the strict preset, without `sema/unused-signal
 Tables merge key by key. Any other value, arrays included, replaces the value from the
 outer file: an inner `exclude = ["a/**"]` replaces an outer `exclude`, it does not add to it.
 
-### Without a config file
+### Editor settings
 
-Where no config file applies, every key has its default, except the ones the editor sets:
-the lint preset and format style of the VS Code, Notepad++ and Zed integrations, or any key
-passed by another LSP client (see [editors.md](editors.md#editor-settings)). A config file
-replaces those editor settings entirely, so that a project is linted and formatted the same
-in every editor and on the command line. The editors' **Generate project config** command
-writes the settings in effect to `vfl.toml`, with every key at its default value as a
-comment.
+An editor can set `vfl.toml` keys of its own: the lint preset and format style of the VS
+Code, Notepad++ and Zed integrations, or any key passed by another LSP client (see
+[editors.md](editors.md#editor-settings)). They are empty by default. Each key the editor
+sets wins over the config files, which give every other key: an editor that sets only
+`[lint] preset = "strict"` keeps the project's `[format]` and `[lint.rules]`. A format
+style from the editor sets the keys of that style, and the keys the config files set
+themselves stay.
+
+Only the editors read these settings. `vfl fmt`, `vfl lint` and `vfl check` on the command
+line, and so CI and git hooks, use the config files alone. The editors' **Generate project
+config** command writes the settings in effect to `vfl.toml`, with every key at its default
+value as a comment.
+
+### Team work
+
+A team shares one `vfl.toml`, committed at the root of the repository, and makes it the
+rule with CI and a git hook. Each member can still lint and format in their own way while
+they work, from their editor's settings, without touching the shared file:
+
+1. Commit `vfl.toml` with the team's preset, rules and format keys (**Generate project
+   config** writes one to start from).
+2. Check it in CI, which reads only `vfl.toml`:
+
+   ```sh
+   vfl fmt --check .
+   vfl lint .
+   ```
+
+3. Check it before each commit too, with a hook in the repository that everyone turns on
+   once with `git config core.hooksPath .githooks`. `.githooks/pre-commit`:
+
+   ```sh
+   #!/bin/sh
+   # The staged VHDL files must pass the team's vfl.toml.
+   files=$(git diff --cached --name-only --diff-filter=ACM -- '*.vhd' '*.vhdl')
+   [ -z "$files" ] && exit 0
+   vfl fmt --check $files && vfl lint $files
+   ```
+
+4. While working, each member picks their own lint preset or format style in the editor
+   (`vfl.lint.preset` and `vfl.format.style` in VS Code, **My lint preset** and **My format
+   style** in Notepad++, `config` in the initialization options elsewhere). They change only
+   what that member sees, never the shared file. **Format Document** formats in the
+   member's style; formatting in the team's style before a commit is `vfl fmt` on the
+   command line, or clearing the editor's format style.
 
 ### Special top-level keys
 
@@ -1150,6 +1188,6 @@ parameters = true
 port_types = false
 ```
 
-Editor settings (the path to `vfl`, tracing, and the lint preset and format style of
-projects without a config file) belong to the editor integration, not to `vfl.toml`; see the [VS Code extension](../editors/vscode/README.md) and the
+Editor settings (the path to `vfl`, tracing, and your own lint preset and format style over
+the config file) belong to the editor integration, not to `vfl.toml`; see the [VS Code extension](../editors/vscode/README.md) and the
 [Notepad++ plugin](../editors/notepadpp/README.md).

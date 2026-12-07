@@ -20,7 +20,6 @@ use lsp_server::{Message, Notification};
 use lsp_types::notification::Notification as _;
 use lsp_types::{FileChangeType, FileEvent, Url};
 use rustc_hash::FxHashMap;
-use vfl_config::Config;
 
 /// The shortest wait between two walks.
 const MIN_INTERVAL: Duration = Duration::from_secs(2);
@@ -36,22 +35,22 @@ pub struct Watcher {
 type Listing = FxHashMap<PathBuf, (Option<SystemTime>, u64)>;
 
 /// Watches the project at `root`, sending what changed to `server`.
-/// `defaults` is the config when no config file applies.
+/// `settings` are the editor's, over the config files.
 ///
 /// The first listing is taken before this returns: a file changed after
 /// it, while the project loads or as soon as it is loaded, is reported.
 /// Taken by the thread instead, it could come after such a change, which
 /// would then never be seen.
-pub fn spawn(root: PathBuf, defaults: Config, server: mpsc::Sender<Message>) -> Watcher {
+pub fn spawn(root: PathBuf, settings: toml::Table, server: mpsc::Sender<Message>) -> Watcher {
     let (stop, stopped) = mpsc::channel::<()>();
-    let mut listing = list(&root, &defaults);
+    let mut listing = list(&root, &settings);
     std::thread::spawn(move || {
         let mut interval = MIN_INTERVAL;
         // Waits, unless the server stopped.
         while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
             let start = Instant::now();
             // A bug in the walk skips this round rather than the watcher.
-            let walk = std::panic::AssertUnwindSafe(|| list(&root, &defaults));
+            let walk = std::panic::AssertUnwindSafe(|| list(&root, &settings));
             let Ok(now) = std::panic::catch_unwind(walk) else {
                 continue;
             };
@@ -76,8 +75,8 @@ pub fn spawn(root: PathBuf, defaults: Config, server: mpsc::Sender<Message>) -> 
 
 /// The files that matter to the project at `root`, with the config of
 /// its root now: an invalid config file is left out, as the server does.
-fn list(root: &Path, defaults: &Config) -> Listing {
-    let (config, _) = vfl_config::load_for_dir_checked(root, defaults);
+fn list(root: &Path, settings: &toml::Table) -> Listing {
+    let (config, _) = vfl_config::load_for_dir_checked(root, settings);
     vfl_project::collect_watched(root, &config)
         .unwrap_or_default()
         .into_iter()
@@ -126,7 +125,7 @@ mod tests {
         let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("a.vhd"), "entity a is\nend entity;\n").unwrap();
         std::fs::write(root.join("b.vhd"), "").unwrap();
-        let before = list(&root, &Config::default());
+        let before = list(&root, &toml::Table::new());
         assert_eq!(before.len(), 2);
 
         std::fs::write(root.join("a.vhd"), "entity a is\nend entity a;\n").unwrap();
@@ -134,7 +133,7 @@ mod tests {
         std::fs::write(root.join("c.vhd"), "").unwrap();
         std::fs::write(root.join("vfl.toml"), "").unwrap();
         std::fs::write(root.join("notes.txt"), "").unwrap();
-        let now = list(&root, &Config::default());
+        let now = list(&root, &toml::Table::new());
         let found: Vec<(String, FileChangeType)> = changes(&before, &now)
             .into_iter()
             .map(|e| {
@@ -161,7 +160,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let (sender, inbox) = mpsc::channel();
-        let _watcher = spawn(root.clone(), Config::default(), sender);
+        let _watcher = spawn(root.clone(), toml::Table::new(), sender);
         std::fs::write(root.join("a.vhd"), "").unwrap();
         let Ok(Message::Notification(n)) = inbox.recv_timeout(Duration::from_secs(20)) else {
             panic!("the change is reported");
@@ -176,7 +175,7 @@ mod tests {
     fn the_watcher_stops_with_the_server() {
         let dir = tempfile::tempdir().unwrap();
         let (sender, _inbox) = mpsc::channel();
-        let watcher = spawn(dir.path().to_owned(), Config::default(), sender);
+        let watcher = spawn(dir.path().to_owned(), toml::Table::new(), sender);
         drop(watcher);
     }
 }

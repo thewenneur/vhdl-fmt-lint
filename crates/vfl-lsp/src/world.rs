@@ -56,9 +56,8 @@ pub struct World {
     pub(crate) semantic: crate::semantic::Sent,
     /// Whether every file has the project's config.
     fixed_config: bool,
-    /// The config of files no config file applies to: the editor's
-    /// settings.
-    defaults: Config,
+    /// The editor's settings: `vfl.toml` keys over the config files.
+    settings: toml::Table,
     /// The inlay hints the editor's settings turn on or off, whatever the
     /// config says.
     pub(crate) inlay_overrides: crate::inlay::Overrides,
@@ -76,25 +75,25 @@ pub fn uri_form(path: &Path) -> PathBuf {
 
 impl World {
     pub fn new(root: &Path) -> World {
-        World::with_defaults(root, Config::default())
+        World::with_settings(root, toml::Table::new())
     }
 
-    /// Like [`World::new`], with `defaults` as the config of the files no
-    /// config file applies to: the settings of the editor.
-    pub fn with_defaults(root: &Path, defaults: Config) -> World {
-        World::with_progress(root, defaults, &|_| {})
+    /// Like [`World::new`], with the editor's `settings` (`vfl.toml` keys)
+    /// over the config files.
+    pub fn with_settings(root: &Path, settings: toml::Table) -> World {
+        World::with_progress(root, settings, &|_| {})
     }
 
-    /// Like [`World::with_defaults`], telling `progress` how loading the
+    /// Like [`World::with_settings`], telling `progress` how loading the
     /// project goes, from the threads that do it.
     pub fn with_progress(
         root: &Path,
-        defaults: Config,
+        settings: toml::Table,
         progress: &(dyn Fn(Progress) + Sync),
     ) -> World {
         let root = find_root(root);
         let mut config_file_errors = Vec::new();
-        let (project, load_error) = load(&root, &defaults, &mut config_file_errors, progress);
+        let (project, load_error) = load(&root, &settings, &mut config_file_errors, progress);
         progress(Progress::Analyzing {
             files: project.files.len() + project.verilog.len(),
         });
@@ -118,7 +117,7 @@ impl World {
             dirty: true,
             semantic: Default::default(),
             fixed_config: false,
-            defaults,
+            settings,
             inlay_overrides: Default::default(),
         };
         world.refresh();
@@ -141,7 +140,7 @@ impl World {
         };
         World {
             fixed_config: everywhere,
-            defaults: config.clone(),
+            settings: toml::Table::new(),
             project: empty(&root, config),
             load_error: None,
             config_file_errors: Vec::new(),
@@ -171,7 +170,7 @@ impl World {
         self.root = find_root(&self.root.dir);
         (self.project, self.load_error) = load(
             &self.root,
-            &self.defaults,
+            &self.settings,
             &mut self.config_file_errors,
             &|_| {},
         );
@@ -186,40 +185,42 @@ impl World {
     }
 
     /// The config for a file. A relative path names a document that is not
-    /// saved anywhere, which gets the defaults. An invalid config file is
-    /// left out, as if it were not there, and reported.
+    /// saved anywhere, which gets the editor's settings alone (a world with
+    /// no project: its config). An invalid config file is left out, as if
+    /// it were not there, and reported.
     pub fn config(&mut self, path: &Path) -> &Config {
         let dir = config_dir(path);
         let project = &self.project.config;
-        let fixed = self.fixed_config;
-        let defaults = &self.defaults;
+        let fixed =
+            self.fixed_config || self.root.dir.as_os_str().is_empty() && dir.as_os_str().is_empty();
+        let settings = &self.settings;
         let errors = &mut self.config_file_errors;
         self.configs.entry(dir.clone()).or_insert_with(|| {
             Arc::new(if fixed {
                 project.clone()
             } else if dir.as_os_str().is_empty() {
-                defaults.clone()
+                vfl_config::editor_only(settings)
             } else {
-                let (config, found) = vfl_config::load_for_dir_checked(&dir, defaults);
+                let (config, found) = vfl_config::load_for_dir_checked(&dir, settings);
                 add_errors(errors, found);
                 config
             })
         })
     }
 
-    /// The config of the files no config file applies to.
-    pub fn defaults(&self) -> &Config {
-        &self.defaults
+    /// The editor's settings: `vfl.toml` keys over the config files.
+    pub fn settings(&self) -> &toml::Table {
+        &self.settings
     }
 
-    /// Changes the config of the files no config file applies to, and
-    /// reloads the project when that changes anything.
-    pub fn set_defaults(&mut self, defaults: Config) {
-        if defaults != self.defaults {
-            self.defaults = defaults;
+    /// Changes the editor's settings, and reloads the project when that
+    /// changes anything.
+    pub fn set_settings(&mut self, settings: toml::Table) {
+        if settings != self.settings {
+            self.settings = settings;
             // A world with no project only has the open documents.
             if self.fixed_config || self.root.dir.as_os_str().is_empty() {
-                self.project.config = self.defaults.clone();
+                self.project.config = vfl_config::editor_only(&self.settings);
                 self.configs.clear();
                 self.dirty = true;
             } else {
@@ -812,16 +813,16 @@ pub enum Progress {
 }
 
 /// Loads the project. When its config is invalid, it is loaded with the
-/// valid config files that apply (the editor's settings if none), and
+/// valid config files that apply (under the editor's settings), and
 /// `errors` says what was left out. When it fails otherwise, its sources
 /// are still loaded, and the error is returned to be reported.
 fn load(
     root: &ProjectRoot,
-    defaults: &Config,
+    settings: &toml::Table,
     errors: &mut Vec<vfl_config::FileError>,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> (Project, Option<String>) {
-    let (config, found) = vfl_config::load_for_dir_checked(&root.dir, defaults);
+    let (config, found) = vfl_config::load_for_dir_checked(&root.dir, settings);
     add_errors(errors, found);
     let report = |done, total| progress(Progress::Parsing { done, total });
     match Project::load_with(root.clone(), config.clone(), &report) {

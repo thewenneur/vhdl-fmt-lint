@@ -1380,10 +1380,10 @@ fn associating_ports_keeps_the_format() {
     );
 }
 
-/// The editor's settings are the config of a project without a config
-/// file, and become its `vfl.toml` on request.
+/// The editor's settings win over the config file for the keys they set,
+/// and become its `vfl.toml` on request.
 #[test]
-fn editor_settings_apply_without_a_config_file() {
+fn editor_settings_override_the_config_file() {
     let dir = tempfile::tempdir().unwrap();
     if !vfl_config::config_chain(dir.path()).unwrap().is_empty() {
         return; // A stray config above the temporary directory.
@@ -1442,11 +1442,22 @@ fn editor_settings_apply_without_a_config_file() {
     assert_eq!(changes[0]["kind"], json!("create"));
     assert_eq!(changes[1]["edits"][0]["newText"], json!(text));
 
-    // Once written, the file wins over the editor's settings.
+    // The editor's settings still win over the file once written...
     std::fs::write(&target, "[lint]\npreset = \"none\"\n").unwrap();
     client.notify(
         "workspace/didChangeWatchedFiles",
         json!({ "changes": [{ "uri": url(&target), "type": 1 }] }),
+    );
+    let rules: Vec<Value> = client
+        .diagnostics(&uri)
+        .iter()
+        .map(|d| d["code"].clone())
+        .collect();
+    assert!(rules.contains(&json!("sema/unused-signal")), "{rules:?}");
+    // ... and without settings of the editor's, the file decides.
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({ "settings": { "config": {} } }),
     );
     assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
     let generated = client.request("vfl/projectConfig", Value::Null);

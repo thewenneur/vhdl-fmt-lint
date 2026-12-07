@@ -448,36 +448,40 @@
         "vfl.lint.preset": {
           "type": "string",
           "enum": [
+            "",
             "none",
             "recommended",
             "strict"
           ],
           "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
             "Only syntax errors.",
             "Likely bugs.",
             "Every rule except the naming conventions."
           ],
-          "default": "recommended",
+          "default": "",
           "scope": "window",
-          "markdownDescription": "The lint preset of projects without a `vfl.toml`. A `vfl.toml` replaces this setting and `#vfl.format.style#`; **vfl: Generate Project Config (vfl.toml)** writes one from them."
+          "markdownDescription": "Your own lint preset, over the project's `vfl.toml` (not set by default). Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. **vfl: Generate Project Config (vfl.toml)** writes the settings in effect to `vfl.toml`."
         },
         "vfl.format.style": {
           "type": "string",
           "enum": [
+            "",
             "default",
             "leading-comma",
             "compact",
             "classic"
           ],
           "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
             "The defaults of every key.",
             "`,` and `;` start the next line instead of ending the line; maps one element per line.",
             "Lists stay on one line when they fit; only trailing comments are aligned.",
             "Upper case keywords, `end` repeating the construct keyword and name, maps one element per line."
           ],
-          "default": "default",
+          "default": "",
           "scope": "window",
-          "markdownDescription": "The format style of projects without a `vfl.toml`. A `vfl.toml` replaces this setting and `#vfl.lint.preset#`; **vfl: Generate Project Config (vfl.toml)** writes one from them."
+          "markdownDescription": "Your own format style, over the project's `vfl.toml` (not set by default): the keys of the style win over the file's, the file gives the others. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`."
         },
         "vfl.format.onType": {
           "type": "boolean",

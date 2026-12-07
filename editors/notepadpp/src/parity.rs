@@ -118,8 +118,8 @@ pub const FEATURES: &[(&str, &[&str])] = &[
     (
         "workspace/didChangeConfiguration",
         &[
-            "Lint preset without vfl.toml...",
-            "Format style without vfl.toml...",
+            "My lint preset (over vfl.toml)...",
+            "My format style (over vfl.toml)...",
         ],
     ),
 ];

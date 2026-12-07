@@ -148,20 +148,24 @@ pub struct Engine {
     /// When each file a project reads was last modified, by root
     /// directory, to notice changes made outside the editor.
     stamps: HashMap<PathBuf, Stamps>,
-    /// The config of files no config file applies to: the plugin's lint
-    /// preset and format style.
-    defaults: Config,
+    /// The plugin's settings: `vfl.toml` keys over the config files.
+    settings: toml::Table,
 }
 
-/// The config the plugin's settings give to files no config file applies
-/// to, as if a `vfl.toml` set them.
-pub fn editor_config(preset: Preset, style: Style) -> Config {
-    Config::from_toml_str(&format!(
-        "[lint]\npreset = \"{}\"\n[format]\nstyle = \"{}\"\n",
-        preset.name(),
-        style.name()
-    ))
-    .unwrap_or_default()
+/// The `vfl.toml` keys the plugin's settings set, over the config files:
+/// only the ones the user chose.
+pub fn editor_config(preset: Option<Preset>, style: Option<Style>) -> toml::Table {
+    let mut table = toml::Table::new();
+    let mut section = |name: &str, key: &str, value: Option<&str>| {
+        if let Some(value) = value {
+            let mut inner = toml::Table::new();
+            inner.insert(key.into(), value.into());
+            table.insert(name.into(), inner.into());
+        }
+    };
+    section("lint", "preset", preset.map(Preset::name));
+    section("format", "style", style.map(Style::name));
+    table
 }
 
 #[derive(Default)]
@@ -547,11 +551,11 @@ impl Engine {
         vfl_lsp::settings::project_config(world)
     }
 
-    /// Changes the config of files no config file applies to, reloading
-    /// the projects when that changes anything.
-    pub fn set_defaults(&mut self, defaults: Config) {
-        if defaults != self.defaults {
-            self.defaults = defaults;
+    /// Changes the plugin's settings, reloading the projects when that
+    /// changes anything.
+    pub fn set_defaults(&mut self, settings: toml::Table) {
+        if settings != self.settings {
+            self.settings = settings;
             self.reload();
         }
     }
@@ -619,9 +623,9 @@ impl Engine {
         let (world, file_path) = match path.filter(|p| p.is_absolute()) {
             Some(path) => {
                 let root = find_root(path);
-                let defaults = &self.defaults;
+                let settings = &self.settings;
                 let world = self.worlds.entry(root.dir.clone()).or_insert_with(|| {
-                    let world = World::with_defaults(&root.dir, defaults.clone());
+                    let world = World::with_settings(&root.dir, settings.clone());
                     if let Some(stamps) = Stamps::of(&world) {
                         self.stamps.insert(root.dir.clone(), stamps);
                     }
@@ -630,8 +634,9 @@ impl Engine {
                 (world, path.to_owned())
             }
             None => (
-                self.untitled
-                    .get_or_insert_with(|| World::detached_with(self.defaults.clone(), false)),
+                self.untitled.get_or_insert_with(|| {
+                    World::detached_with(vfl_config::editor_only(&self.settings), false)
+                }),
                 PathBuf::from(UNTITLED),
             ),
         };
@@ -674,12 +679,12 @@ impl Engine {
             .and_then(Path::parent)
             .map(Path::to_owned)
             .unwrap_or_default();
-        let defaults = &self.defaults;
+        let settings = &self.settings;
         self.configs.entry(dir.clone()).or_insert_with(|| {
             if dir.as_os_str().is_empty() {
-                defaults.clone()
+                vfl_config::editor_only(settings)
             } else {
-                vfl_config::load_for_dir_or(&dir, defaults).unwrap_or_default()
+                vfl_config::load_for_dir_with(&dir, settings).unwrap_or_default()
             }
         })
     }
@@ -1012,7 +1017,7 @@ end architecture;
     }
 
     #[test]
-    fn plugin_settings_apply_without_a_config_file() {
+    fn plugin_settings_override_the_config_file() {
         let dir = tempfile::tempdir().unwrap();
         if !vfl_config::config_chain(dir.path()).unwrap().is_empty() {
             return; // A stray config above the temporary directory.
@@ -1024,7 +1029,8 @@ end architecture;
         let unused = |out: &LintOutput| out.findings.iter().any(|f| f.rule == "sema/unused-signal");
         assert!(unused(&engine.lint(Some(&path), UNUSED)));
 
-        engine.set_defaults(editor_config(Preset::None, Style::Classic));
+        assert!(editor_config(None, None).is_empty());
+        engine.set_defaults(editor_config(Some(Preset::None), Some(Style::Classic)));
         assert!(!unused(&engine.lint(Some(&path), UNUSED)));
         let formatted = engine.format(Some(&path), UNUSED).unwrap().unwrap();
         assert!(formatted.starts_with("ENTITY e IS"), "{formatted}");
@@ -1037,10 +1043,13 @@ end architecture;
         assert!(generated.text.contains("preset = \"none\""));
         assert!(engine.project_config(None, UNUSED).is_err());
 
-        // A config file replaces the settings.
+        // The settings win over a config file, for the keys they set.
         std::fs::write(&generated.path, "[lint]\npreset = \"recommended\"\n").unwrap();
         engine.reload();
+        assert!(!unused(&engine.lint(Some(&path), UNUSED)));
+        engine.set_defaults(editor_config(None, Some(Style::Classic)));
         assert!(unused(&engine.lint(Some(&path), UNUSED)));
+        engine.set_defaults(editor_config(None, None));
         assert_eq!(
             engine.format(Some(&path), "entity e is\nend entity;\n"),
             Ok(None)

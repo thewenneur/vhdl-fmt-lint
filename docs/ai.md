@@ -52,9 +52,10 @@ Run them from the project directory. They need no network and change no file.
 - **Prefer config to source comments** for whole files or directories: a `[[lint.waiver]]`
   with a `reason` instead of `-- vfl-ignore-file` in generated or vendor code. Use
   `-- vfl-ignore rule` in the source for a single line.
-- **A vfl.toml replaces editor settings.** Once a project has one, the lint preset and format
-  style set in VS Code, Notepad++ or Zed no longer apply. Carry over anything the user relied
-  on there.
+- **Editor settings override vfl.toml key by key, in the editor only.** A lint preset or
+  format style set in VS Code, Notepad++ or Zed wins over `vfl.toml` for that key; the command
+  line, CI and git hooks read `vfl.toml` alone. Write the team's rules in `vfl.toml`, not in
+  editor settings (see [Team work](configuration.md#team-work)).
 - Optional, for completion in editors with Taplo or Even Better TOML: start the file with
   `#:schema https://raw.githubusercontent.com/thewenneur/vhdl-fmt-lint/main/editors/vscode/schemas/vfl.schema.json`.
 

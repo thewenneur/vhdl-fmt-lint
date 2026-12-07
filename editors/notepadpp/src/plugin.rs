@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
 
-use vfl_config::{Config, Preset, Style};
+use vfl_config::{Preset, Style};
 use vfl_lsp::editor::CompletionKind;
 use vfl_lsp::generate::Kind;
 
@@ -81,8 +81,8 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("About", Some(cmd_about)),
     // Notepad++ keeps shortcuts by menu position: new entries go last.
     ("", None),
-    ("Lint preset without vfl.toml...", Some(cmd_lint_preset)),
-    ("Format style without vfl.toml...", Some(cmd_format_style)),
+    ("My lint preset (over vfl.toml)...", Some(cmd_lint_preset)),
+    ("My format style (over vfl.toml)...", Some(cmd_format_style)),
     (
         "Generate project config (vfl.toml)",
         Some(cmd_generate_config),
@@ -232,9 +232,10 @@ pub(crate) struct Settings {
     name_colors: bool,
     /// Install newer releases from GitHub at startup.
     auto_update: bool,
-    /// The lint preset and format style of files no `vfl.toml` applies to.
-    pub(crate) lint_preset: Preset,
-    pub(crate) format_style: Style,
+    /// The user's own lint preset and format style, over `vfl.toml`; none
+    /// by default, so `vfl.toml` decides.
+    pub(crate) lint_preset: Option<Preset>,
+    pub(crate) format_style: Option<Style>,
 }
 
 impl Default for Settings {
@@ -250,8 +251,8 @@ impl Default for Settings {
             highlight: false,
             name_colors: true,
             auto_update: true,
-            lint_preset: Preset::Recommended,
-            format_style: Style::Default,
+            lint_preset: None,
+            format_style: None,
         }
     }
 }
@@ -2178,8 +2179,7 @@ fn rescan(lint: bool) {
     });
 }
 
-/// Changes the lint preset or format style of files no `vfl.toml` applies
-/// to, and shows the current buffer's problems with it.
+/// Changes the user's lint preset or format style, and shows the current buffer's problems with it.
 pub(crate) fn change_defaults(change: impl FnOnce(&mut Settings)) {
     let mut settings = with(|s| s.settings.get());
     change(&mut settings);
@@ -2196,7 +2196,7 @@ fn apply_defaults() {
     with(|s| s.formatter.borrow_mut().set_defaults(config.clone()));
     // A worker not started yet has the default config: start it only for
     // another one.
-    if with(|s| s.worker.borrow().is_some()) || config != Config::default() {
+    if with(|s| s.worker.borrow().is_some()) || !config.is_empty() {
         post(move |engine| engine.set_defaults(config));
     }
 }
@@ -2320,16 +2320,15 @@ fn load_settings() {
             };
             let value = value.trim();
             match key.trim() {
-                "lint_preset" => {
-                    if let Some(p) = Preset::ALL.into_iter().find(|p| p.name() == value) {
-                        settings.lint_preset = p;
-                    }
+                // Renamed from `lint_preset` and `format_style`, which every
+                // saved file has, at their old defaults: those would now
+                // override every `vfl.toml`.
+                "my_lint_preset" => {
+                    settings.lint_preset = Preset::ALL.into_iter().find(|p| p.name() == value);
                     continue;
                 }
-                "format_style" => {
-                    if let Some(s) = Style::ALL.into_iter().find(|s| s.name() == value) {
-                        settings.format_style = s;
-                    }
+                "my_format_style" => {
+                    settings.format_style = Style::ALL.into_iter().find(|s| s.name() == value);
                     continue;
                 }
                 "format_on_save_max_kb" => {
@@ -2367,8 +2366,8 @@ fn save_settings() {
     let text = format!(
         "format_on_save={}\nformat_on_save_max_kb={}\nformat_on_type={}\n\
          lint_automatically={}\nmessages_under_lines={}\n\
-         code_assistance={}\nhighlight_uses_at_caret={}\ncolor_names={}\nlint_preset={}\n\
-         format_style={}\nupdate_automatically={}\n",
+         code_assistance={}\nhighlight_uses_at_caret={}\ncolor_names={}\nmy_lint_preset={}\n\
+         my_format_style={}\nupdate_automatically={}\n",
         s.format_on_save as u8,
         s.format_on_save_max_kb,
         s.format_on_type as u8,
@@ -2377,8 +2376,8 @@ fn save_settings() {
         s.assist as u8,
         s.highlight as u8,
         s.name_colors as u8,
-        s.lint_preset.name(),
-        s.format_style.name(),
+        s.lint_preset.map_or("", |p| p.name()),
+        s.format_style.map_or("", |s| s.name()),
         s.auto_update as u8
     );
     // A settings file that cannot be written only loses the settings.

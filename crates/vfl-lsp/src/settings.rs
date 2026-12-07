@@ -4,8 +4,9 @@
 //!
 //! An editor passes `vfl.toml` keys as `{ "config": { ... } }`, in
 //! `initializationOptions` or later in `workspace/didChangeConfiguration`.
-//! They are the config of the files no config file applies to; a config
-//! file replaces them all.
+//! Each key they set wins over the config files, which give the others:
+//! the team's `vfl.toml` stays what the command line and CI check, and
+//! each user can change what they like in their own editor.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,13 +28,18 @@ pub const GENERATE_CONFIG_KIND: &str = "source.vfl.generateConfig";
 const REFERENCE: &str =
     "https://github.com/thewenneur/vhdl-fmt-lint/blob/main/docs/configuration.md";
 
-/// The config the editor's settings give, if they have a `config` object.
-pub fn editor_config(settings: &Value) -> Option<Result<Config, String>> {
+/// The `vfl.toml` keys the editor's settings set, if they have a `config`
+/// object, once checked against the schema.
+pub fn editor_config(settings: &Value) -> Option<Result<toml::Table, String>> {
     let config = settings.get("config").filter(|c| !c.is_null())?;
     Some(
         toml::Table::deserialize(config)
             .map_err(|e| e.to_string())
-            .and_then(|table| Config::try_from(table).map_err(|e| e.to_string()))
+            .and_then(|table| {
+                Config::try_from(table.clone())
+                    .map(|_| table)
+                    .map_err(|e| e.to_string())
+            })
             .map_err(|e| format!("invalid editor settings: {}", e.trim())),
     )
 }
@@ -59,19 +65,19 @@ pub fn project_config(world: &mut World) -> Result<ProjectConfig, String> {
     }
     let existing = vfl_config::find_config(&dir);
     let chain = vfl_config::config_chain(&dir).map_err(|e| e.to_string())?;
-    let (config, source) = if chain.is_empty() {
-        (world.defaults().clone(), "the editor's settings".to_owned())
-    } else {
-        let config = vfl_config::load_layered(&chain).map_err(|e| e.to_string())?;
-        let files: Vec<String> = chain
-            .iter()
-            .map(|f| {
-                let shown = f.strip_prefix(&dir).unwrap_or(f);
-                shown.display().to_string().replace('\\', "/")
-            })
-            .collect();
-        (config, files.join(", "))
-    };
+    let config =
+        vfl_config::load_layered_with(&chain, world.settings()).map_err(|e| e.to_string())?;
+    let mut sources: Vec<String> = chain
+        .iter()
+        .map(|f| {
+            let shown = f.strip_prefix(&dir).unwrap_or(f);
+            shown.display().to_string().replace('\\', "/")
+        })
+        .collect();
+    if !world.settings().is_empty() || sources.is_empty() {
+        sources.push("the editor's settings".to_owned());
+    }
+    let source = sources.join(" and ");
     let comment = format!(
         "vfl configuration, generated from {source}.\n\
          Keys at their default value are comments: uncomment one to change it.\n\
@@ -155,7 +161,7 @@ mod tests {
     #[test]
     fn editor_config_reads_vfl_toml_keys() {
         let settings = json!({ "config": { "lint": { "preset": "strict" }, "format": { "style": "compact" } } });
-        let config = editor_config(&settings).unwrap().unwrap();
+        let config = vfl_config::editor_only(&editor_config(&settings).unwrap().unwrap());
         assert_eq!(config.lint.preset, Preset::Strict);
         assert_eq!(config.format.style, Style::Compact);
         assert_eq!(
@@ -175,8 +181,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".git")).unwrap();
         std::fs::write(dir.path().join("a.vhd"), "entity a is\nend entity;\n").unwrap();
-        let defaults = Config::from_toml_str("[lint]\npreset = \"none\"\n").unwrap();
-        let mut world = World::with_defaults(dir.path(), defaults.clone());
+        let settings: toml::Table = "[lint]\npreset = \"none\"\n".parse().unwrap();
+        let defaults = vfl_config::editor_only(&settings);
+        let mut world = World::with_settings(dir.path(), settings);
         if !vfl_config::config_chain(dir.path()).unwrap().is_empty() {
             return; // A stray config above the temporary directory.
         }
@@ -203,11 +210,24 @@ mod tests {
         assert!(code_actions(&world).is_none());
         let again = project_config(&mut world).unwrap();
         assert!(again.exists);
-        assert!(
-            again
-                .text
-                .starts_with("# vfl configuration, generated from vfl.toml.")
-        );
+        assert!(again.text.starts_with(
+            "# vfl configuration, generated from vfl.toml and the editor's settings."
+        ));
         assert_eq!(Config::from_toml_str(&again.text).unwrap(), defaults);
+        // The editor's settings win over the file, for the keys they set.
+        std::fs::write(
+            &generated.path,
+            "[lint]\npreset = \"strict\"\n[format]\nindent = 2\n",
+        )
+        .unwrap();
+        world.reload();
+        let config = world.config(&dir.path().join("a.vhd"));
+        assert_eq!(config.lint.preset, Preset::None);
+        assert_eq!(config.format.indent, 2);
+        world.set_settings(toml::Table::new());
+        assert_eq!(
+            world.config(&dir.path().join("a.vhd")).lint.preset,
+            Preset::Strict
+        );
     }
 }
