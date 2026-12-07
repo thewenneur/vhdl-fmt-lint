@@ -9,8 +9,8 @@
 //! replaces it when Zed next starts the server.
 //!
 //! `lsp.vfl.initialization_options` goes to the server as is: its `config`
-//! object holds `vfl.toml` keys for projects without a `vfl.toml`, such as
-//! the lint preset and format style. It is also the workspace configuration,
+//! object holds the user's own `vfl.toml` keys, over the project's
+//! `vfl.toml`, such as the lint preset and format style. It is also the workspace configuration,
 //! so that a change applies without restarting the server.
 
 use std::fs;

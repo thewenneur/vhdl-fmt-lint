@@ -254,15 +254,15 @@ pub fn run(connection: &Connection) -> Result<()> {
         let _ = sender.send(Message::Notification(exit));
     });
 
-    // The editor's settings: the config of files no config file applies to.
-    let (defaults, settings_error) = match params
+    // The editor's settings: `vfl.toml` keys over the config files.
+    let (settings, settings_error) = match params
         .initialization_options
         .as_ref()
         .and_then(settings::editor_config)
     {
         Some(Ok(config)) => (config, None),
-        Some(Err(error)) => (vfl_config::Config::default(), Some(error)),
-        None => (vfl_config::Config::default(), None),
+        Some(Err(error)) => (toml::Table::new(), Some(error)),
+        None => (toml::Table::new(), None),
     };
 
     let progress = params
@@ -275,11 +275,11 @@ pub fn run(connection: &Connection) -> Result<()> {
     // from before the load: what changes while it lasts is read after.
     let root = world::uri_form(&root);
     let _watcher =
-        (!watch).then(|| watch::spawn(vfl_project::find_root(&root).dir, defaults.clone(), events));
+        (!watch).then(|| watch::spawn(vfl_project::find_root(&root).dir, settings.clone(), events));
     let world = if progress {
-        load_with_progress(connection, &root, defaults)?
+        load_with_progress(connection, &root, settings)?
     } else {
-        World::with_defaults(&root, defaults)
+        World::with_settings(&root, settings)
     };
     let mut server = Server::new(connection, inbox, world);
     server.analyzer = Some(Analyzer::spawn(sender_for_analyzer));
@@ -300,7 +300,7 @@ pub fn run(connection: &Connection) -> Result<()> {
 fn load_with_progress(
     connection: &Connection,
     root: &std::path::Path,
-    defaults: vfl_config::Config,
+    settings: toml::Table,
 ) -> Result<World> {
     use lsp_types::{
         ProgressParams, ProgressParamsValue, WorkDoneProgress, WorkDoneProgressBegin,
@@ -355,7 +355,7 @@ fn load_with_progress(
             cancellable: None,
         }));
     };
-    let world = World::with_progress(root, defaults, &report);
+    let world = World::with_progress(root, settings, &report);
     let files = world.project.files.len() + world.project.verilog.len();
     send(WorkDoneProgress::End(WorkDoneProgressEnd {
         message: Some(format!("{files} files")),
@@ -788,7 +788,7 @@ impl<'a> Server<'a> {
                 {
                     inlay::editor_settings(world, &p.settings);
                     match settings::editor_config(&p.settings) {
-                        Some(Ok(config)) => world.set_defaults(config),
+                        Some(Ok(settings)) => world.set_settings(settings),
                         Some(Err(error)) => self.warn(&error)?,
                         None => {}
                     }

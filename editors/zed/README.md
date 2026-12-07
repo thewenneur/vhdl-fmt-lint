@@ -44,9 +44,10 @@ The extension starts, in order:
 }
 ```
 
-In a project without a `vfl.toml`, the lint preset (`none`, `recommended`, `strict`) and
-the format style (`default`, `leading-comma`, `compact`, `classic`) come from the settings,
-as `vfl.toml` keys under `config` (any other `vfl.toml` key works too):
+Your own lint preset (`none`, `recommended`, `strict`) and format style (`default`,
+`leading-comma`, `compact`, `classic`) can go in the settings, as `vfl.toml` keys under
+`config` (any other `vfl.toml` key works too). They win over the project's `vfl.toml` for
+the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`.
 
 ```json
 {

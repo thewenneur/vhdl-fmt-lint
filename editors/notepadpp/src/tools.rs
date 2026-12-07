@@ -64,10 +64,10 @@ enum Action {
     Fix(QuickFix),
     /// Generate code from an entity, by qualified name.
     Generate(Kind, String),
-    /// Lint files no `vfl.toml` applies to with a preset.
-    Preset(Preset),
-    /// Format files no `vfl.toml` applies to in a style.
-    Style(Style),
+    /// The user's lint preset over `vfl.toml`, or none.
+    Preset(Option<Preset>),
+    /// The user's format style over `vfl.toml`, or none.
+    Style(Option<Style>),
     /// A line that goes nowhere, such as an instance of a vendor
     /// primitive.
     Nothing,
@@ -867,28 +867,37 @@ fn choice(name: &str, current: bool) -> String {
     }
 }
 
-/// Asks for the lint preset of files no `vfl.toml` applies to.
+/// What the "not set" choice of the user's own settings reads.
+const NOT_SET: &str = "not set (vfl.toml decides)";
+
+/// Asks for the user's lint preset, over `vfl.toml`.
 pub(crate) fn choose_preset() {
     let current = with(|s| s.settings.get().lint_preset);
-    let items = Preset::ALL
-        .into_iter()
-        .map(|p| (choice(p.name(), p == current), Action::Preset(p)))
+    let items = std::iter::once(None)
+        .chain(Preset::ALL.into_iter().map(Some))
+        .map(|p| {
+            let name = p.map_or(NOT_SET, |p| p.name());
+            (choice(name, p == current), Action::Preset(p))
+        })
         .collect();
     show_list(&here(), items);
 }
 
-/// Asks for the format style of files no `vfl.toml` applies to.
+/// Asks for the user's format style, over `vfl.toml`.
 pub(crate) fn choose_style() {
     let current = with(|s| s.settings.get().format_style);
-    let items = Style::ALL
-        .into_iter()
-        .map(|st| (choice(st.name(), st == current), Action::Style(st)))
+    let items = std::iter::once(None)
+        .chain(Style::ALL.into_iter().map(Some))
+        .map(|st| {
+            let name = st.map_or(NOT_SET, |st| st.name());
+            (choice(name, st == current), Action::Style(st))
+        })
         .collect();
     show_list(&here(), items);
 }
 
 /// Writes the settings in effect at the root of the current file's project
-/// (the lint preset and format style of this menu, or its `vfl.toml`) to
+/// (its `vfl.toml` under the lint preset and format style of this menu) to
 /// the project's `vfl.toml`, and opens it.
 pub(crate) fn generate_config() {
     here().ask(

@@ -97,8 +97,8 @@ To use another binary, set it in Zed's `settings.json`:
 }
 ```
 
-Zed formats on save with the language server by default. The lint preset and format style of
-projects without a `vfl.toml` go in `lsp.vfl.initialization_options` (see
+Zed formats on save with the language server by default. Your own lint preset and format
+style, over the project's `vfl.toml`, go in `lsp.vfl.initialization_options` (see
 [Editor settings](#editor-settings)).
 
 Zed extensions cannot add commands, so the language server's features are bound through
@@ -380,10 +380,13 @@ entity of the project with whether it is a top, to choose one from; `message` sa
 
 ## Editor settings
 
-In a project without a `vfl.toml`, the server uses the settings the editor gives it: any
-`vfl.toml` keys, as a JSON object under `config`, in the initialization options or later in
-a `workspace/didChangeConfiguration` notification (which applies them at once). The lint
-preset and the format style are the usual ones:
+The editor can give the server `vfl.toml` keys of its own, as a JSON object under
+`config`, in the initialization options or later in a `workspace/didChangeConfiguration`
+notification (which applies them at once). There are none by default. Each key set there
+wins over the project's `vfl.toml`, which gives the others, so that a user can lint and
+format their own way while the team's `vfl.toml` stays what the command line, CI and git
+hooks check (see [Team work](configuration.md#team-work)). The lint preset and the format
+style are the usual ones:
 
 ```json
 { "config": { "lint": { "preset": "strict" }, "format": { "style": "compact" } } }
@@ -397,15 +400,14 @@ user, whatever `[lsp.inlay_hints]` in `vfl.toml` says, under `inlayHints` (outsi
 { "inlayHints": { "parameters": false, "port_types": true } }
 ```
 
-A `vfl.toml` replaces the `config` settings entirely, so that a project is linted and
-formatted the same for everyone. The code action **Generate project config (vfl.toml) from the settings in effect**
+The code action **Generate project config (vfl.toml) from the settings in effect**
 (kind `source.vfl.generateConfig`, offered while the project has no `vfl.toml`) writes them
 to `vfl.toml` at the project root, with the keys at their default value as comments.
 
 | Editor | Lint preset and format style | Generate the config file |
 |--------|------------------------------|--------------------------|
 | VS Code | `vfl.lint.preset`, `vfl.format.style` | **vfl: Generate Project Config (vfl.toml)** |
-| Notepad++ | **Lint preset without vfl.toml...**, **Format style without vfl.toml...** | **Generate project config (vfl.toml)** |
+| Notepad++ | **My lint preset (over vfl.toml)...**, **My format style (over vfl.toml)...** | **Generate project config (vfl.toml)** |
 | Zed | `lsp.vfl.initialization_options`, as above ([README](../editors/zed/README.md)) | The code action |
 | Neovim | `init_options` in `vim.lsp.config("vfl", { ... })` | The code action |
 | Others | The client's initialization options | The code action |

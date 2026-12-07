@@ -139,8 +139,8 @@ commands when the plugin is upgraded.
 | Highlight uses | Highlights the uses of the name at the caret (off by default: filling the highlights could break double-click selection, so copying a word failed). |
 | Color names by meaning | Colors signals, ports, constants, variables, types and subprograms (on by default). Input ports are blue, output ports red, and `inout`/`buffer` ports pink. |
 | Update automatically | At startup, installs a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest) of the plugin, checked against its `SHA256SUMS` (on by default). The new DLL is used from the next start. See [Updates](#updates). |
-| Lint preset without vfl.toml... | Lists the lint presets (`none`, `recommended`, `strict`) for files no `vfl.toml` applies to; `recommended` by default. A `vfl.toml` replaces it, so that a project is linted the same for everyone. |
-| Format style without vfl.toml... | Lists the format styles (`default`, `leading-comma`, `compact`, `classic`) for files no `vfl.toml` applies to; `default` by default. A `vfl.toml` replaces it too. |
+| My lint preset (over vfl.toml)... | Lists the lint presets (`none`, `recommended`, `strict`) for your own work, over the `vfl.toml` of the project; **not set** by default, so `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. |
+| My format style (over vfl.toml)... | Lists the format styles (`default`, `leading-comma`, `compact`, `classic`) the same way; **not set** by default. |
 | Reload project | Re-reads the whole project from disk. Changed files are normally picked up by themselves, so this is rarely needed. |
 | Go to implementation | Opens the architectures of the entity at the caret, the entity a component binds to, the body of a package, or the body of a subprogram; lists them when there are several. |
 | Go to type definition | Opens the declaration of the type of the object, port, record element or function at the caret. |

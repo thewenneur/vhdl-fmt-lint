@@ -117,8 +117,8 @@ from the release of the extension's version).
 |---------|---------|---|
 | `vfl.server.path` | `""` | Path to `vfl`. `~` and `${workspaceFolder}` are expanded. |
 | `vfl.server.extraEnv` | `{}` | Extra environment variables for the server. |
-| `vfl.lint.preset` | `"recommended"` | Lint preset of projects without a `vfl.toml`: `none`, `recommended` or `strict`. |
-| `vfl.format.style` | `"default"` | Format style of projects without a `vfl.toml`: `default`, `leading-comma`, `compact` or `classic`. |
+| `vfl.lint.preset` | `""` (not set) | Your own lint preset, over the project's `vfl.toml`: `none`, `recommended` or `strict`. |
+| `vfl.format.style` | `""` (not set) | Your own format style, over the project's `vfl.toml`: `default`, `leading-comma`, `compact` or `classic`. |
 | `vfl.format.onType` | `false` | Format the line you just finished as you type (`;` or Enter). |
 | `vfl.inlayHints.ports`, `.generics`, `.parameters` | `true` | Inlay hints with the formal name before positional port map, generic map and call actuals. |
 | `vfl.inlayHints.portTypes` | `false` | Inlay hints with the mode and type of the port after each port map actual. |
@@ -130,9 +130,11 @@ The `vfl.inlayHints.*` settings you set win over `[lsp.inlay_hints]` in a projec
 `vfl.toml`; those you leave alone follow it. `editor.inlayHints.enabled` turns all inlay
 hints off, or shows them only while Ctrl+Alt is held.
 
-`vfl.lint.preset` and `vfl.format.style` apply only where no `vfl.toml` does: a project's
-`vfl.toml` replaces them, so that it is linted and formatted the same for everyone. To share
-them with the project, run `vfl: Generate Project Config (vfl.toml)`.
+`vfl.lint.preset` and `vfl.format.style` are not set by default, so the project's
+`vfl.toml` decides. Set one and it wins over `vfl.toml` for that key, in your editor only:
+the command line, CI and git hooks keep checking the team's `vfl.toml` (see
+[Team work](../../docs/configuration.md#team-work)). To share the settings in effect with
+the project, run `vfl: Generate Project Config (vfl.toml)`.
 
 The extension makes itself the default formatter for VHDL. To
 format and fix on save:
