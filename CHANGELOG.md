@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
 ### Added
 
 - **vfl.toml guide for AI assistants** ([docs/ai.md](docs/ai.md)) and an [llms.txt](llms.txt)
