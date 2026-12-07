@@ -6,6 +6,14 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-07
+
+### Added
+
+- The extension updates itself: once a day it installs the `.vsix` of a newer GitHub release
+  (checked against its `SHA256SUMS`) and offers to reload. A server binary it downloaded
+  follows on the next start, without asking again. Off with `vfl.update.automatic`.
+
 ## [0.15.0] - 2026-11-19
 
 ### Added

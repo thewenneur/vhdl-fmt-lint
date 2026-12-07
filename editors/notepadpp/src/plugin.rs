@@ -96,6 +96,8 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("", None),
     ("Generate specification", Some(cmd_generate_spec)),
     ("Generate fixture values", Some(cmd_generate_fixtures)),
+    ("", None),
+    ("Update automatically", Some(cmd_toggle_update)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -149,6 +151,7 @@ const INLINE: usize = item("Show messages under lines");
 const ASSIST: usize = item("Code assistance");
 const HIGHLIGHT: usize = item("Highlight uses");
 const NAME_COLORS: usize = item("Color names by meaning");
+const AUTO_UPDATE: usize = item("Update automatically");
 
 /// How long typing must pause before the buffer is linted again, unless
 /// `lint_delay_ms` under `[lsp]` in `vfl.toml` says otherwise.
@@ -227,6 +230,8 @@ pub(crate) struct Settings {
     pub(crate) highlight: bool,
     /// Color signals, ports, constants, ... by what the analysis found.
     name_colors: bool,
+    /// Install newer releases from GitHub at startup.
+    auto_update: bool,
     /// The lint preset and format style of files no `vfl.toml` applies to.
     pub(crate) lint_preset: Preset,
     pub(crate) format_style: Style,
@@ -244,6 +249,7 @@ impl Default for Settings {
             // Off: filling the uses broke double-click selection in Notepad++.
             highlight: false,
             name_colors: true,
+            auto_update: true,
             lint_preset: Preset::Recommended,
             format_style: Style::Default,
         }
@@ -453,6 +459,10 @@ unsafe extern "system" fn on_window_message(
         guard_as(format_args!("results"), deliver_results);
         return 0;
     }
+    if msg == WM_UPDATE {
+        guard_as(format_args!("update"), show_update);
+        return 0;
+    }
     // SAFETY: the default handling of a message to our window.
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -560,6 +570,7 @@ pub extern "C" fn setInfo(data: NppData) {
         let window = message_window("vfl_npp_results", on_window_message);
         with(|s| s.window.set(window));
         apply_defaults();
+        start_update(window);
     })
 }
 
@@ -600,6 +611,7 @@ pub unsafe extern "C" fn getFuncsArray(count: *mut i32) -> *mut FuncItem {
                             ASSIST => settings.assist,
                             HIGHLIGHT => settings.highlight,
                             NAME_COLORS => settings.name_colors,
+                            AUTO_UPDATE => settings.auto_update,
                             _ => false,
                         },
                         shortcut: ptr::null_mut(),
@@ -899,6 +911,122 @@ extern "C" fn cmd_toggle_name_colors() {
         toggle(NAME_COLORS, |s| &mut s.name_colors);
         lint_current(Trigger::Refresh);
     });
+}
+
+extern "C" fn cmd_toggle_update() {
+    guard(|| {
+        toggle(AUTO_UPDATE, |s| &mut s.auto_update);
+    });
+}
+
+// Updates.
+
+/// The message the update thread posts when it is done.
+const WM_UPDATE: u32 = WM_APP + 0x7F2;
+
+/// What the update thread did: the version installed, or why it could not.
+static UPDATE: std::sync::Mutex<Option<Result<crate::update::Outcome, String>>> =
+    std::sync::Mutex::new(None);
+
+/// Removes the DLL an earlier update replaced and, unless turned off,
+/// installs a newer release on a thread of its own: never the worker's,
+/// whose requests must not wait on the network.
+fn start_update(window: Hwnd) {
+    let Some(dll) = module_path() else {
+        return;
+    };
+    let _ = std::fs::remove_file(crate::update::old_path(&dll));
+    if !with(|s| s.settings.get().auto_update) {
+        return;
+    }
+    let window = window as usize;
+    std::thread::spawn(move || {
+        let result = crate::update::update(&dll, env!("CARGO_PKG_VERSION"), &download, &|zip| {
+            extract_dll(zip)
+        });
+        let done = match result {
+            Ok(crate::update::Outcome::UpToDate) => return,
+            done => done,
+        };
+        if let Ok(mut slot) = UPDATE.lock() {
+            *slot = Some(done);
+        }
+        // SAFETY: posting to a window that lives as long as Notepad++.
+        unsafe { PostMessageW(window as Hwnd, WM_UPDATE, 0, 0) };
+    });
+}
+
+fn show_update() {
+    use crate::update::Outcome;
+    let Some(done) = UPDATE.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    match done {
+        Ok(Outcome::UpToDate) => {}
+        Ok(Outcome::Installed(version)) => message_box(
+            npp(),
+            &format!("vfl was updated to {version}. Restart Notepad++ to use it."),
+            MB_ICONINFORMATION,
+        ),
+        Ok(Outcome::NeedsAdmin { version, staged }) => {
+            let asked = once_per(&format!("admin {version}"))
+                && confirm(
+                    npp(),
+                    &format!(
+                        "vfl {version} is out. Notepad++ is in a folder only an administrator \
+                         can change: install it now? Windows asks for permission.\n\n\
+                         Plugins > vfl > Update automatically turns updates off."
+                    ),
+                );
+            let launched = asked
+                && module_path().is_some_and(|dll| {
+                    run_as_admin(npp(), "cmd.exe", &crate::update::admin_swap(&staged, &dll))
+                });
+            if launched {
+                message_box(
+                    npp(),
+                    &format!("vfl was updated to {version}. Restart Notepad++ to use it."),
+                    MB_ICONINFORMATION,
+                );
+            } else {
+                let _ = std::fs::remove_file(staged);
+            }
+        }
+        // Offline, say: try again at the next start, without a message.
+        Err(e) if e.starts_with("download") || e.contains(": download") => {}
+        Err(e) => {
+            if once_per(&e) {
+                message_box(
+                    npp(),
+                    &format!(
+                        "vfl could not install a newer release: {e}\n\n\
+                         Download the zip from \
+                         https://github.com/thewenneur/vhdl-fmt-lint/releases/latest. \
+                         Plugins > vfl > Update automatically turns updates off."
+                    ),
+                    MB_ICONWARNING,
+                )
+            }
+        }
+    }
+}
+
+/// Whether `what` differs from the last update question or warning: one
+/// that comes back at every start is shown once.
+fn once_per(what: &str) -> bool {
+    let note = settings_path().map(|p| p.with_file_name("vfl_npp.update"));
+    if note
+        .as_ref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .as_deref()
+        == Some(what)
+    {
+        return false;
+    }
+    if let Some(note) = note {
+        let _ = std::fs::write(note, what);
+    }
+    true
 }
 
 extern "C" fn cmd_show_type() {
@@ -2223,6 +2351,7 @@ fn load_settings() {
                 // on: the new default (off) applies to everyone.
                 "highlight_uses_at_caret" => settings.highlight = value,
                 "color_names" => settings.name_colors = value,
+                "update_automatically" => settings.auto_update = value,
                 _ => {}
             }
         }
@@ -2239,7 +2368,7 @@ fn save_settings() {
         "format_on_save={}\nformat_on_save_max_kb={}\nformat_on_type={}\n\
          lint_automatically={}\nmessages_under_lines={}\n\
          code_assistance={}\nhighlight_uses_at_caret={}\ncolor_names={}\nlint_preset={}\n\
-         format_style={}\n",
+         format_style={}\nupdate_automatically={}\n",
         s.format_on_save as u8,
         s.format_on_save_max_kb,
         s.format_on_type as u8,
@@ -2249,7 +2378,8 @@ fn save_settings() {
         s.highlight as u8,
         s.name_colors as u8,
         s.lint_preset.name(),
-        s.format_style.name()
+        s.format_style.name(),
+        s.auto_update as u8
     );
     // A settings file that cannot be written only loses the settings.
     let _ = std::fs::write(path, text);

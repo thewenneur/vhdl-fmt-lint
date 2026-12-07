@@ -62,6 +62,8 @@ pub const NAMES: &[&str] = &[
     "",
     "Generate specification",
     "Generate fixture values",
+    "",
+    "Update automatically",
 ];
 
 #[cfg(test)]

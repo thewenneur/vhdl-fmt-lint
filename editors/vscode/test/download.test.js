@@ -167,3 +167,29 @@ test("downloadServer checks the archive and keeps only its binary", async () => 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("isNewer compares release versions", () => {
+  assert.equal(dl.isNewer("0.16.0", "0.15.0"), true);
+  assert.equal(dl.isNewer("0.15.10", "0.15.9"), true);
+  assert.equal(dl.isNewer("1.0.0", "0.99.99"), true);
+  assert.equal(dl.isNewer("0.15.0", "0.15.0"), false);
+  assert.equal(dl.isNewer("0.14.1", "0.15.0"), false);
+});
+
+test("latestVersion reads the tag of the latest release", async () => {
+  const serve = (body) => async () => Buffer.from(JSON.stringify(body));
+  assert.equal(await dl.latestVersion(serve({ tag_name: "v0.16.0" })), "0.16.0");
+  await assert.rejects(dl.latestVersion(serve({ tag_name: "nightly" })), /unexpected tag/);
+});
+
+test("anyDownload tells whether a release binary was downloaded", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vfl-any-"));
+  try {
+    assert.equal(dl.anyDownload(path.join(dir, "missing")), false);
+    assert.equal(dl.anyDownload(dir), false);
+    fs.mkdirSync(path.join(dir, "vfl-v0.1.0-x86_64-unknown-linux-musl"));
+    assert.equal(dl.anyDownload(dir), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
