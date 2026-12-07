@@ -335,6 +335,7 @@ fn lint_file(
     let mut errors: Vec<String> = rules::unknown_rules(lint_config)
         .into_iter()
         .map(|id| format!("unknown lint rule `{id}`"))
+        .chain(rules::unknown_options(lint_config))
         .collect();
     let mut levels: FxHashMap<&str, Level> = FxHashMap::default();
     let mut level = |id: &str| -> Level {

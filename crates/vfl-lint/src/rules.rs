@@ -1350,6 +1350,61 @@ pub fn unknown_rules(config: &LintConfig) -> Vec<String> {
         .collect()
 }
 
+/// The options rule `id` reads, besides `level`. Kept in step with the config
+/// schema by `the_config_schema_lists_every_rule_option`.
+fn known_options(id: &str) -> &'static [&'static str] {
+    if id.starts_with("naming/") {
+        return &["prefix", "suffix", "case", "pattern"];
+    }
+    match id {
+        "project/layering" => &["deny"],
+        "sema/unassociated-port" => &["undeclared"],
+        "sema/width-mismatch" | "sema/index-range" | "sema/comparison-width" => &["generics"],
+        "sema/missing-branch-assignment" => &["clocked"],
+        "sema/multiple-drivers" => &["resolved"],
+        "sema/constant-condition" => &["constants"],
+        "sema/unused-subprogram" => &["public"],
+        "sema/logic-depth" => &["family", "clocks", "level-delay"],
+        "style/line-length" | "style/nesting-depth" => &["max"],
+        "style/identifier-case" => &["libraries"],
+        "style/magic-number" => &["allow"],
+        "style/file-header" => &["pattern"],
+        "style/port-order" => &["clocks", "resets"],
+        "style/shared-variable" => &["protected"],
+        "style/missing-label" => &["statements"],
+        "style/prohibited" => &["keywords", "operators", "attributes", "pragmas"],
+        "style/range-direction" => &["direction"],
+        "vendor/unknown-command" => &["strict"],
+        "vendor/inference" => &["family"],
+        _ => &[],
+    }
+}
+
+/// Messages for the options in `config` that their (existing) rule does not have.
+pub fn unknown_options(config: &LintConfig) -> Vec<String> {
+    let mut out = Vec::new();
+    for (id, setting) in &config.rules {
+        let RuleSetting::Detailed { options, .. } = setting else {
+            continue;
+        };
+        if !exists(id) {
+            continue; // reported by `unknown_rules`
+        }
+        let known = known_options(id);
+        for key in options.keys().filter(|k| !known.contains(&k.as_str())) {
+            out.push(if known.is_empty() {
+                format!("lint rule `{id}` has no option `{key}`; it only takes `level`")
+            } else {
+                format!(
+                    "lint rule `{id}` has no option `{key}`; expected `level`, `{}`",
+                    known.join("`, `")
+                )
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1485,6 +1540,56 @@ mod tests {
                 "docs/lints.md does not list naming/{kind}"
             );
         }
+    }
+
+    #[test]
+    fn the_config_schema_lists_every_rule_option() {
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../editors/vscode/schemas/vfl.schema.json"
+        ))
+        .unwrap();
+        let listed = schema["properties"]["lint"]["properties"]["rules"]["properties"]
+            .as_object()
+            .unwrap();
+        for (id, rule) in listed {
+            let table = rule["anyOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["type"] == "object")
+                .unwrap();
+            let mut options: Vec<&str> = table["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .filter(|k| *k != "level")
+                .collect();
+            let mut known = known_options(id).to_vec();
+            options.sort_unstable();
+            known.sort_unstable();
+            assert_eq!(options, known, "options of {id}");
+        }
+    }
+
+    #[test]
+    fn unknown_options_are_reported() {
+        let config: LintConfig = toml::from_str(
+            "[rules]\n\"naming/signal\" = { prefx = \"s_\" }\n\
+             \"style/line-length\" = { level = \"error\", max = 100 }\n\
+             \"sema/unused-signal\" = { level = \"warn\", max = 1 }\n\
+             \"sema/nope\" = { x = 1 }",
+        )
+        .unwrap();
+        let mut messages = unknown_options(&config);
+        messages.sort();
+        assert_eq!(
+            messages,
+            [
+                "lint rule `naming/signal` has no option `prefx`; expected `level`, `prefix`, `suffix`, `case`, `pattern`",
+                "lint rule `sema/unused-signal` has no option `max`; it only takes `level`",
+            ]
+        );
     }
 
     #[test]

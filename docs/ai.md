@@ -12,8 +12,8 @@ it at this file, or copy it into the project's `AGENTS.md`, `CLAUDE.md` or a ski
 2. Write only the keys that differ from the defaults. An empty `vfl.toml` is valid and
    means "all defaults".
 3. Put the file at the project root, with `root = true`.
-4. Check: `vfl config show` must succeed, `vfl lint` must print no `unknown lint rule`
-   warning, and `vfl fmt --check` / `vfl lint` must give the result the user asked for.
+4. Check: `vfl config show` must succeed, `vfl lint` must print no `unknown lint rule` or
+   `has no option` warning, and `vfl fmt --check` / `vfl lint` must give the result the user asked for.
 
 ## Commands to inspect a project
 
@@ -176,15 +176,16 @@ the outer one would absorb the inner one.
 
 ```sh
 vfl config show            # must succeed; an invalid key or type names itself and stops here
-vfl lint                   # "warning: unknown lint rule `...`" means a misspelt rule id
+vfl lint                   # "unknown lint rule" / "has no option" warnings: a misspelt id or option
 vfl fmt --check            # files the new [format] would change
 vfl project                # root, standard and libraries
 ```
 
 - An unknown key, or a value of the wrong type, is an error and every command stops: fix it
   before anything else.
-- An unknown rule id is only a warning, and the rule is ignored. Not every misspelt rule
-  *option* is reported: compare option names with `vfl rules --explain RULE`.
+- An unknown rule id or rule option is only a warning (`unknown lint rule`, `has no option`),
+  and it is ignored: the command still runs, so read the warnings. `vfl rules --explain RULE`
+  lists a rule's options.
 - `vfl config show` prints the merged result. Check there that the value you wrote is the one
   in effect for the files concerned, since a nested file or `extends` can override it.
 
