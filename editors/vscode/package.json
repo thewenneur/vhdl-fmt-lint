@@ -2,7 +2,7 @@
   "name": "vfl",
   "displayName": "vfl: VHDL and Verilog formatter and linter",
   "description": "Formatting, linting, navigation and syntax highlighting for VHDL, Verilog and SystemVerilog, powered by the vfl language server.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "publisher": "thewenneur",
   "license": "MIT OR Apache-2.0",
   "icon": "images/icon.png",
@@ -185,7 +185,7 @@
           "vfl.toml",
           ".vfl.toml"
         ],
-        "url": "https://raw.githubusercontent.com/thewenneur/vhdl-fmt-lint/v0.15.0/editors/vscode/schemas/vfl.schema.json"
+        "url": "https://raw.githubusercontent.com/thewenneur/vhdl-fmt-lint/v0.16.0/editors/vscode/schemas/vfl.schema.json"
       }
     ],
     "semanticTokenTypes": [
@@ -429,6 +429,12 @@
           "default": "",
           "scope": "machine-overridable",
           "markdownDescription": "Path to the `vfl` executable. Leave empty to use `vfl` from `PATH`, or from `~/.cargo/bin`, or else the release binary of the extension's version, which the extension offers to download. `~` and `${workspaceFolder}` are expanded. Ignored in workspaces you do not trust, when set by the workspace."
+        },
+        "vfl.update.automatic": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "markdownDescription": "Once a day, look for a newer vfl release on GitHub and install its extension (checked against the release's `SHA256SUMS`); a server binary the extension downloaded follows on the next start. Turn off to update by hand."
         },
         "vfl.server.extraEnv": {
           "type": "object",

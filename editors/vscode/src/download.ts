@@ -10,6 +10,47 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 
 const RELEASES = "https://github.com/thewenneur/vhdl-fmt-lint/releases/download";
+const LATEST = "https://api.github.com/repos/thewenneur/vhdl-fmt-lint/releases/latest";
+
+/** Whether version `a` (`x.y.z`) comes after `b`. */
+export function isNewer(a: string, b: string): boolean {
+  const parts = (v: string) => v.split(".").map((n) => parseInt(n, 10) || 0);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) {
+      return (x[i] ?? 0) > (y[i] ?? 0);
+    }
+  }
+  return false;
+}
+
+/** The version of the latest GitHub release, without its `v`. */
+export async function latestVersion(get: (url: string) => Promise<Buffer> = fetch): Promise<string> {
+  const tag = JSON.parse((await get(LATEST)).toString("utf8")).tag_name;
+  if (typeof tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(tag)) {
+    throw new Error(`the latest release has an unexpected tag ${tag}`);
+  }
+  return tag.slice(1);
+}
+
+/** The asset `file` of release `version`, checked against its SHA256SUMS. */
+export async function downloadAsset(
+  version: string,
+  file: string,
+  get: (url: string) => Promise<Buffer> = fetch,
+): Promise<Buffer> {
+  const base = `${RELEASES}/v${version}`;
+  const [checksums, data] = await Promise.all([get(`${base}/SHA256SUMS`), get(`${base}/${file}`)]);
+  const expected = checksumOf(checksums.toString("utf8"), file);
+  if (!expected) {
+    throw new Error(`the SHA256SUMS of v${version} has no line for ${file}`);
+  }
+  const actual = sha256(data);
+  if (actual !== expected) {
+    throw new Error(`${file} does not match SHA256SUMS: its SHA-256 is ${actual}, not ${expected}`);
+  }
+  return data;
+}
 
 /** The target triple of the release archive for a platform, if there is one. */
 export function releaseTarget(platform: string, arch: string): string | undefined {
@@ -166,19 +207,7 @@ export async function downloadServer(
   if (isFile(binary)) {
     return binary;
   }
-  const base = `${RELEASES}/v${version}`;
-  const [checksums, archive] = await Promise.all([
-    get(`${base}/SHA256SUMS`),
-    get(`${base}/${rel.archive}`),
-  ]);
-  const expected = checksumOf(checksums.toString("utf8"), rel.archive);
-  if (!expected) {
-    throw new Error(`the SHA256SUMS of v${version} has no line for ${rel.archive}`);
-  }
-  const actual = sha256(archive);
-  if (actual !== expected) {
-    throw new Error(`${rel.archive} does not match SHA256SUMS: its SHA-256 is ${actual}, not ${expected}`);
-  }
+  const archive = await downloadAsset(version, rel.archive, get);
   const content = rel.archive.endsWith(".zip") ? unzip(archive, rel.binary) : untar(archive, rel.binary);
   if (!content) {
     throw new Error(`${rel.archive} has no ${rel.binary}`);
@@ -200,6 +229,15 @@ export async function downloadServer(
 export function downloadedServer(dir: string, version: string, target: string): string | undefined {
   const binary = path.join(dir, release(version, target).binary);
   return isFile(binary) ? binary : undefined;
+}
+
+/** Whether a binary of any release was downloaded into `dir`: the user chose downloads. */
+export function anyDownload(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).some((entry) => entry.startsWith("vfl-v"));
+  } catch {
+    return false;
+  }
 }
 
 function isFile(file: string): boolean {

@@ -3,9 +3,10 @@
 //!
 //! The server binary is, in order: `lsp.vfl.binary.path` from the Zed
 //! settings, `vfl` on the `PATH` of the worktree's shell, or the binary of
-//! the GitHub release of this extension's version, downloaded into the
-//! extension's directory once its archive matches the release's
-//! `SHA256SUMS`.
+//! the latest GitHub release (that of this extension's version when the
+//! latest cannot be looked up), downloaded into the extension's directory
+//! once its archive matches the release's `SHA256SUMS`. A newer release
+//! replaces it when Zed next starts the server.
 //!
 //! `lsp.vfl.initialization_options` goes to the server as is: its `config`
 //! object holds `vfl.toml` keys for projects without a `vfl.toml`, such as
@@ -23,7 +24,7 @@ use zed_extension_api::{
 
 const REPO: &str = "thewenneur/vhdl-fmt-lint";
 const SERVER: &str = "vfl";
-/// The release whose binary is downloaded: the one the extension comes from.
+/// The release whose binary is downloaded when the latest cannot be looked up.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHECKSUMS: &str = "SHA256SUMS";
 
@@ -47,7 +48,30 @@ impl Vfl {
              and put it on the PATH, or set lsp.vfl.binary.path"
                 .to_string()
         })?;
-        let name = format!("vfl-v{VERSION}-{target}");
+        zed::set_language_server_installation_status(
+            id,
+            &LanguageServerInstallationStatus::CheckingForUpdate,
+        );
+        let release = zed::latest_github_release(
+            REPO,
+            zed::GithubReleaseOptions {
+                require_assets: true,
+                pre_release: false,
+            },
+        )
+        .or_else(|_| zed::github_release_by_tag_name(REPO, &format!("v{VERSION}")));
+        let release = match release {
+            Ok(release) => release,
+            // Offline, say: keep using a binary downloaded earlier.
+            Err(err) => {
+                zed::set_language_server_installation_status(
+                    id,
+                    &LanguageServerInstallationStatus::None,
+                );
+                return newest_download(os).ok_or(err);
+            }
+        };
+        let name = format!("vfl-{}-{target}", release.version);
         let binary = format!("{name}/{}", binary_name(os));
 
         if !is_file(&binary) {
@@ -55,7 +79,7 @@ impl Vfl {
                 id,
                 &LanguageServerInstallationStatus::Downloading,
             );
-            if let Err(err) = download(&name, &binary, os) {
+            if let Err(err) = download(&release, &name, &binary, os) {
                 // Offline, say: keep using a binary downloaded earlier.
                 if let Some(earlier) = newest_download(os) {
                     zed::set_language_server_installation_status(
@@ -90,9 +114,8 @@ impl Vfl {
 /// Downloads the release archive `name` and the release's checksums, checks
 /// the one against the other, and writes the binary in the archive to
 /// `binary`. Only the binary stays on disk.
-fn download(name: &str, binary: &str, os: Os) -> Result<()> {
-    let tag = format!("v{VERSION}");
-    let release = zed::github_release_by_tag_name(REPO, &tag)?;
+fn download(release: &zed::GithubRelease, name: &str, binary: &str, os: Os) -> Result<()> {
+    let tag = &release.version;
     let url = |file: &str| {
         release
             .assets

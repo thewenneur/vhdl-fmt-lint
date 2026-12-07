@@ -10,6 +10,7 @@ pub mod engine;
 pub mod menu;
 pub mod parity;
 pub mod trace;
+pub mod update;
 pub mod worker;
 
 #[cfg(windows)]

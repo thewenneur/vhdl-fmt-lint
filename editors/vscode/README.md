@@ -67,6 +67,14 @@ The project root, sources and libraries are discovered from the code, so there i
 set up. Configuration lives in `vfl.toml`, shared with the `vfl` command line; see the
 [main README](https://github.com/thewenneur/vhdl-fmt-lint#configuration).
 
+## Updates
+
+Once a day the extension looks for a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases),
+installs its `.vsix` (checked against the release's `SHA256SUMS`) and offers to reload the
+window. A `vfl` binary the extension downloaded is replaced by the new version's on the next
+start; one you installed yourself is left alone. Set `vfl.update.automatic` to `false` to
+update by hand.
+
 ## Requirements
 
 The extension runs `vfl lsp`. It is looked up in `vfl.server.path`, then on `PATH`, then
@@ -248,4 +256,4 @@ npm run test:e2e     # runs VS Code against target/debug/vfl (build it first)
 npm run package      # builds vfl-<version>.vsix
 ```
 
-Install the package with `code --install-extension vfl-0.15.0.vsix`.
+Install the package with `code --install-extension vfl-0.16.0.vsix`.
