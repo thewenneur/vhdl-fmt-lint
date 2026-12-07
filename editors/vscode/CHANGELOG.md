@@ -6,6 +6,14 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
+### Changed
+
+- `vfl.lint.preset` and `vfl.format.style` are not set by default. Set one and it wins over
+  the project's `vfl.toml` for that key, in your editor only; `vfl.toml` gives the others.
+  The language status shows the settings of yours in effect.
+
 ## [0.16.0] - 2026-12-07
 
 ### Added
