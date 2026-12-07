@@ -1428,6 +1428,35 @@ mod tests {
     }
 
     #[test]
+    fn ai_guide_examples_are_valid_configs() {
+        // Assistants copy these blocks, so a renamed key or rule must fail here.
+        let doc = include_str!("../../../docs/ai.md").replace("\r\n", "\n");
+        let blocks: Vec<&str> = doc
+            .split("```toml\n")
+            .skip(1)
+            .map(|b| b.split("```").next().unwrap())
+            .collect();
+        assert!(blocks.len() >= 5, "docs/ai.md lost its examples");
+        for block in blocks {
+            // `root` and `extends` are read by the layering, not by `Config`.
+            let block: String = block
+                .lines()
+                .filter(|l| !l.starts_with("root =") && !l.starts_with("extends ="))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let config = vfl_config::Config::from_toml_str(&block)
+                .unwrap_or_else(|e| panic!("docs/ai.md example does not load: {e}\n{block}"));
+            assert_eq!(unknown_rules(&config.lint), Vec::<String>::new(), "{block}");
+        }
+        // Rule ids quoted in the key table, such as `"sema/unused-signal" = "off"`.
+        for id in doc.split('"').skip(1).step_by(2) {
+            if id.contains('/') && !id.contains(['*', ' ', '.']) && find(id).is_none() {
+                assert!(id.starts_with("naming/"), "docs/ai.md names unknown rule {id}");
+            }
+        }
+    }
+
+    #[test]
     fn every_rule_is_documented_with_its_levels() {
         // Git may check the doc out with CRLF line endings on Windows.
         let doc = include_str!("../../../docs/lints.md").replace("\r\n", "\n");

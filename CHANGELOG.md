@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- **vfl.toml guide for AI assistants** ([docs/ai.md](docs/ai.md)) and an [llms.txt](llms.txt)
+  index: how an assistant inspects a project, writes a minimal `vfl.toml`, changes one and
+  checks it. A test checks that its examples load and name existing rules.
+
 ## [0.15.0] - 2026-11-19
 
 ### Added
