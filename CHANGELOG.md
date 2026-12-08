@@ -8,7 +8,8 @@
 
 - **`[project.libraries]` outside the root**: entries such as `"../shared/**/*.vhd"` or
   absolute paths outside the project root now load the files they match, as
-  dependencies; before, they matched nothing. The language server watches those folders
+  dependencies; before, they matched nothing. The same goes for `vhdl_ls.toml` entries
+  (`$VAR` expanded) and tool file lists (`.f`, `.qsf`, `run.py`, ...). The language server watches those folders
   too, through the editor's watchers or its own.
 
 ## [0.18.2] - 2026-12-08

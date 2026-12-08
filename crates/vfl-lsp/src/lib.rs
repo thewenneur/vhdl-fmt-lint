@@ -748,7 +748,7 @@ impl<'a> Server<'a> {
         const SOURCES: &str = "**/*.{vhd,vhdl,vho,vht,v,vh,sv,svh}";
         let project = &self.world.project;
         let outside =
-            vfl_project::outside_dirs(&self.world.root.dir, &project.config.project.libraries);
+            vfl_project::outside_dirs(&self.world.root.dir, &project.config, &project.tool_files);
         match self.watched_outside.replace(outside.clone()) {
             Some(previous) if previous == outside => return Ok(()),
             Some(_) => self.send_request(

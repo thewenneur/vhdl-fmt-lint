@@ -355,7 +355,7 @@ impl World {
         };
         let root = &self.root.dir;
         // Library folders outside the root, from `[project.libraries]`.
-        let outside = vfl_project::outside_dirs(root, &project.config.project.libraries);
+        let outside = vfl_project::outside_dirs(root, &project.config, &project.tool_files);
         let new: Vec<&PathBuf> = paths
             .iter()
             .filter(|p| {

@@ -147,7 +147,7 @@ pub fn collect_project(
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ignore::Error> {
     let extensions = project_extensions(config);
     let (mut sources, tools) = walk(root, &config.project, &extensions, true)?;
-    let outside = explicit::outside_sources(root, &config.project.libraries, &extensions);
+    let outside = explicit::outside_sources(root, config, &tools, &extensions);
     if !outside.is_empty() {
         sources.extend(outside);
         sources.sort();
@@ -299,11 +299,13 @@ pub fn collect_watched(root: &Path, config: &Config) -> Result<Vec<PathBuf>, ign
             files.push(entry.into_path());
         }
     }
-    files.extend(explicit::outside_sources(
-        root,
-        &config.project.libraries,
-        &extensions,
-    ));
+    // Tool files are among them, found by the same walk.
+    let tools: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| import::is_tool_file(p))
+        .cloned()
+        .collect();
+    files.extend(explicit::outside_sources(root, config, &tools, &extensions));
     files.sort();
     files.dedup();
     Ok(files)
@@ -572,7 +574,7 @@ mod tests {
                 .contains(&sources[1])
         );
         assert_eq!(
-            outside_dirs(&root, &config.project.libraries),
+            outside_dirs(&root, &config, &[]),
             vec![dir.path().join("shared")]
         );
     }
