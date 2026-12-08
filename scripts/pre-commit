@@ -6,7 +6,7 @@
 # run `git config core.hooksPath .githooks` once), and make it executable.
 #
 # Failing level: `git config vfl.failOn warn` (default: warnings and errors block the
-# commit) or `git config vfl.failOn error` (only errors). VFL_FAIL_ON overrides it.
+# commit), `error` (only errors) or `info` (any finding). VFL_FAIL_ON overrides it.
 # Skip once with `git commit --no-verify`.
 set -eu
 
@@ -15,9 +15,8 @@ command -v "$vfl" >/dev/null 2>&1 || { echo "pre-commit: '$vfl' not found on PAT
 
 fail_on=${VFL_FAIL_ON:-$(git config --get vfl.failOn || echo warn)}
 case $fail_on in
-    warn | warning) deny=--deny-warnings ;;
-    error) deny= ;;
-    *) echo "pre-commit: vfl.failOn must be 'warn' or 'error', not '$fail_on'" >&2; exit 1 ;;
+    info | warn | error) ;;
+    *) echo "pre-commit: vfl.failOn must be 'info', 'warn' or 'error', not '$fail_on'" >&2; exit 1 ;;
 esac
 
 cd "$(git rev-parse --show-toplevel)"
@@ -53,7 +52,7 @@ if [ -n "$files" ]; then
 fi
 
 # The whole repository, so names resolve across files and every finding counts.
-if ! "$vfl" lint $deny; then
+if ! "$vfl" lint --fail-on "$fail_on"; then
     echo "pre-commit: commit refused by vfl lint (failing level: $fail_on)." >&2
     exit 1
 fi

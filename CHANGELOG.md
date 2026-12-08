@@ -4,11 +4,13 @@
 
 ### Added
 
+- **`vfl lint --fail-on info|warn|error`**: the lowest level of finding that fails
+  (default `error`; `--deny-warnings` is `--fail-on warn`).
 - **`vfl update`** replaces `vfl` with the latest release for this platform, checked
   against its `SHA256SUMS`, like the editor plugins; `--check` only reports.
 - **Git pre-commit hook** ([scripts/pre-commit](scripts/pre-commit)): formats the staged
   VHDL/Verilog files, then refuses the commit when `vfl lint` on the repository finds
-  syntax errors or findings at the failing level (`git config vfl.failOn warn|error`,
+  syntax errors or findings at the failing level (`git config vfl.failOn info|warn|error`,
   default `warn`).
 
 ## [0.17.0] - 2026-12-07

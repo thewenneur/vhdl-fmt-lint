@@ -90,7 +90,7 @@ they work, from their editor's settings, without touching the shared file:
    clone). It formats the staged VHDL and Verilog files and stages the result, then runs
    `vfl lint` on the whole repository and refuses the commit on syntax errors or on lint
    findings at the failing level: warnings and errors by default,
-   `git config vfl.failOn error` for errors only. A partly staged file is not rewritten;
+   `git config vfl.failOn error` for errors only, `info` for any finding. A partly staged file is not rewritten;
    its staged content must already be formatted. `git commit --no-verify` skips the hook.
 
 4. While working, each member picks their own lint preset or format style in the editor
@@ -661,7 +661,7 @@ Each entry is either a level, or a table with an optional `level` and rule optio
   setting their options turns them on.
 
 `info` findings are shown as notes. `vfl lint` exits with a failure status when there are
-`error` findings, or `warn` findings too with `--deny-warnings`.
+`error` findings, or from a lower level with `--fail-on warn` or `--fail-on info`.
 
 ### `[[lint.waiver]]`
 

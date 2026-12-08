@@ -73,8 +73,12 @@ enum Command {
         /// How to print diagnostics.
         #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
         output_format: OutputFormat,
-        /// Fail on warnings too.
-        #[arg(long)]
+        /// The lowest level of finding that fails: `error` (default), `warn`
+        /// or `info`.
+        #[arg(long, value_enum, value_name = "LEVEL", default_value_t = lint::FailOn::Error)]
+        fail_on: lint::FailOn,
+        /// Fail on warnings too: the same as `--fail-on warn`.
+        #[arg(long, conflicts_with = "fail_on")]
         deny_warnings: bool,
         /// Colorize output (default: when printing to a terminal).
         #[arg(long, value_name = "WHEN", default_value = "auto")]
@@ -362,6 +366,7 @@ fn run(cli: Cli) -> Result<bool> {
             unsafe_fixes,
             fix_only,
             output_format,
+            fail_on,
             deny_warnings,
             color,
             baseline,
@@ -382,7 +387,11 @@ fn run(cli: Cli) -> Result<bool> {
                 OutputFormat::Junit => Format::Junit,
                 OutputFormat::Gitlab => Format::Gitlab,
             },
-            deny_warnings,
+            fail_on: if deny_warnings {
+                lint::FailOn::Warn
+            } else {
+                fail_on
+            },
             color: match color {
                 ColorChoice::Auto => None,
                 ColorChoice::Always => Some(true),

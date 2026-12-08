@@ -89,7 +89,8 @@ every rule is described in [lints.md](lints.md).
 | `--unsafe-fixes` | With `--fix`, also apply fixes that may change behavior. |
 | `--fix-only RULES` | Apply the fixes of these rules only: a comma-separated list of rule ids or categories (`style`, `style/*`). Implies `--fix`. |
 | `--output-format FORMAT` | `human` (default: source excerpts), `concise` (one line per finding), `json`, `sarif` (for code scanning dashboards), `github` (annotations in GitHub Actions), `junit` (JUnit XML: a test suite per file, a failed test case per finding) or `gitlab` (a GitLab Code Quality report). |
-| `--deny-warnings` | Exit with `1` on warnings too, not only on errors. |
+| `--fail-on LEVEL` | The lowest level of finding that makes the exit status `1`: `error` (default), `warn` or `info`. |
+| `--deny-warnings` | The same as `--fail-on warn`. |
 | `--color WHEN` | `auto` (default: when printing to a terminal), `always` or `never`. |
 | `--baseline FILE` | Do not report the findings listed in this baseline file (default: [`lint.baseline`](configuration.md#lint)). See [Baselines](#baselines). |
 | `--write-baseline FILE` | Write every finding to this baseline file instead of reporting them, and exit with `0`. |
