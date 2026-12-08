@@ -89,8 +89,8 @@ they work, from their editor's settings, without touching the shared file:
    `git config core.hooksPath .githooks` (or copy it to `.git/hooks/pre-commit` for one
    clone). It formats the staged VHDL and Verilog files and stages the result, then runs
    `vfl lint` on the whole repository and refuses the commit on syntax errors or on lint
-   findings at the failing level: warnings and errors by default,
-   `git config vfl.failOn error` for errors only, `info` for any finding. A partly staged file is not rewritten;
+   findings at the failing level: errors by default, `git config vfl.failOn warn` for
+   warnings too, `info` for any finding. A partly staged file is not rewritten;
    its staged content must already be formatted. `git commit --no-verify` skips the hook.
 
 4. While working, each member picks their own lint preset or format style in the editor

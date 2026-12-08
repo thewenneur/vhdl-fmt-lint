@@ -11,7 +11,7 @@
 - **Git pre-commit hook** ([scripts/pre-commit](scripts/pre-commit)): formats the staged
   VHDL/Verilog files, then refuses the commit when `vfl lint` on the repository finds
   syntax errors or findings at the failing level (`git config vfl.failOn info|warn|error`,
-  default `warn`).
+  default `error`).
 
 ## [0.17.0] - 2026-12-07
 

@@ -5,15 +5,15 @@
 # Install in a repository: copy to .git/hooks/pre-commit (or to .githooks/pre-commit and
 # run `git config core.hooksPath .githooks` once), and make it executable.
 #
-# Failing level: `git config vfl.failOn warn` (default: warnings and errors block the
-# commit), `error` (only errors) or `info` (any finding). VFL_FAIL_ON overrides it.
+# Failing level: `git config vfl.failOn error` (default: only errors block the
+# commit), `warn` (warnings too) or `info` (any finding). VFL_FAIL_ON overrides it.
 # Skip once with `git commit --no-verify`.
 set -eu
 
 vfl=${VFL:-vfl}
 command -v "$vfl" >/dev/null 2>&1 || { echo "pre-commit: '$vfl' not found on PATH" >&2; exit 1; }
 
-fail_on=${VFL_FAIL_ON:-$(git config --get vfl.failOn || echo warn)}
+fail_on=${VFL_FAIL_ON:-$(git config --get vfl.failOn || echo error)}
 case $fail_on in
     info | warn | error) ;;
     *) echo "pre-commit: vfl.failOn must be 'info', 'warn' or 'error', not '$fail_on'" >&2; exit 1 ;;
