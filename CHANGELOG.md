@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-08
+
+### Fixed
+
+- **`[project.libraries]` outside the root**: entries such as `"../shared/**/*.vhd"` or
+  absolute paths outside the project root now load the files they match, as
+  dependencies; before, they matched nothing. The language server watches those folders
+  too, through the editor's watchers or its own.
+
 ## [0.18.2] - 2026-12-08
 
 ### Fixed
