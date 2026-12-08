@@ -583,6 +583,16 @@ fn unused_bits() {
         found[1].contains("bits 7 downto 4 of `half` are never assigned"),
         "{found:#?}"
     );
+    // A generic index reads any bit: only its default is known here.
+    let generic = "library ieee;\nuse ieee.std_logic_1164.all;\n\
+        entity t is\n  generic (num_module : natural := 0);\n\
+        port (d : in std_logic_vector(31 downto 0); o : out std_logic);\nend entity;\n\
+        architecture rtl of t is\n  signal c_field : std_logic_vector(31 downto 0);\nbegin\n\
+        c_field <= d;\n\
+        o <= '1' when c_field(num_module) = '1' or c_field(31) = '1' else '0';\n\
+        end architecture;\n";
+    let found = findings(generic, "sema/unused-bits");
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 // ---- N13 sema/process-restarts, N14 sema/unbounded-wait -----------------------------------

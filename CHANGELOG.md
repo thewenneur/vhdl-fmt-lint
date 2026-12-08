@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-08
+
+### Fixed
+
+- **`sema/unused-bits`**: an index or slice that uses a generic, such as
+  `c_field(num_module)`, no longer counts as reading only the bit of the
+  generic's default value; it may read any bit.
+
 ## [0.18.0] - 2026-12-08
 
 ### Added

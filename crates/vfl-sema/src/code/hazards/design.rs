@@ -396,6 +396,14 @@ impl Hazards<'_, '_, '_> {
                     return Some((bounds.lo(), bounds.hi()));
                 }
                 let [index] = call_args(&call).try_into().ok()?;
+                // A generic changes per instance: only its default is known here.
+                if self.c.refs_in(index.text_range()).iter().any(|r| {
+                    super::super::single_decl(r)
+                        .and_then(|id| self.c.decl(id))
+                        .is_some_and(|d| matches!(d.kind, DeclKind::Generic { .. }))
+                }) {
+                    return None;
+                }
                 if index.kind() == SyntaxKind::RANGE_EXPR {
                     let slice = self.c.values.range(&index, unit, 0)?;
                     Some((slice.lo(), slice.hi()))
@@ -404,7 +412,7 @@ impl Hazards<'_, '_, '_> {
                     Some((i, i))
                 }
             })();
-            // A dynamic index may touch any bit.
+            // A dynamic or generic index may touch any bit.
             let (lo, hi) = bits.unwrap_or((bounds.lo(), bounds.hi()));
             let mark = |set: &mut Vec<bool>| {
                 for i in lo.max(bounds.lo())..=hi.min(bounds.hi()) {
