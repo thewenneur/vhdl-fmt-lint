@@ -24,6 +24,7 @@ apply to each file ([configuration.md](configuration.md#lookup)).
 | [`vfl schema`](#vfl-schema) | Draw one diagram |
 | [`vfl new`](#vfl-new) | Generate a testbench, an instantiation or a component declaration |
 | [`vfl lsp`](#vfl-lsp) | Run the language server over standard input and output |
+| [`vfl update`](#vfl-update) | Replace `vfl` with the latest release |
 
 ## Exit status
 
@@ -409,3 +410,22 @@ client. It offers:
   ([configuration.md](configuration.md#project)).
 
 Setup for each editor is in [editors.md](editors.md).
+
+## `vfl update`
+
+```sh
+vfl update [--check]
+```
+
+Replaces the running `vfl` with the binary of the latest
+[GitHub release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest) for this
+platform, as the editor plugins update themselves: the archive is checked against the
+release's `SHA256SUMS` before anything is replaced, and the new binary takes the old one's
+place in one rename. It needs `curl` and `tar` on the `PATH` (both come with Linux, macOS
+and Windows 10 and later). A `vfl` in a folder you cannot write, such as `/usr/local/bin`,
+needs `sudo vfl update`. On Windows the replaced binary stays as `vfl.old` until the next
+update, since a running program cannot be deleted.
+
+| Option | |
+|--------|---|
+| `--check` | Do not install; say whether a newer release exists and exit with `1` if one does. |

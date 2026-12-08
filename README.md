@@ -104,8 +104,10 @@ cargo install --git https://github.com/thewenneur/vhdl-fmt-lint vfl-cli
 vfl --version
 ```
 
-This puts the `vfl` binary in `~/.cargo/bin`, which rustup adds to the `PATH`. To update, run
-the same command with `--force`. From a clone, `cargo install --path crates/vfl-cli` does the
+This puts the `vfl` binary in `~/.cargo/bin`, which rustup adds to the `PATH`.
+
+However it was installed, `vfl update` replaces `vfl` with the latest release (checked
+against its `SHA256SUMS`); `cargo install` users can also run the same command with `--force`. From a clone, `cargo install --path crates/vfl-cli` does the
 same.
 
 ### VS Code

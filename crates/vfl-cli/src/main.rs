@@ -6,6 +6,7 @@ mod doc;
 mod lint;
 mod new;
 mod order;
+mod update;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -262,6 +263,13 @@ enum Command {
     },
     /// Run the language server over stdio.
     Lsp,
+    /// Replace this binary with the latest GitHub release, checked against
+    /// its SHA256SUMS.
+    Update {
+        /// Only say whether a newer release exists; exit with `1` if one does.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -393,6 +401,7 @@ fn run(cli: Cli) -> Result<bool> {
             }
         },
         Command::Lsp => vfl_lsp::run_stdio().map(|()| true),
+        Command::Update { check } => update::run(check),
         Command::Doc {
             path,
             out,

@@ -983,6 +983,7 @@ dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "sha2",
  "similar",
  "tempfile",
  "toml",
