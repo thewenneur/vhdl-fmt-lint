@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-08
+
 ### Added
 
 - **`vfl lint --fail-on info|warn|error`**: the lowest level of finding that fails
