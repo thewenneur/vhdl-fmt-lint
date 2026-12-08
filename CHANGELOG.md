@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-08
+
 ### Fixed
 
 - **Notepad++ updates**: the plugin reads the latest version from the `releases/latest`

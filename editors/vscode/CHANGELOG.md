@@ -6,6 +6,10 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-08
+
+No changes to the extension itself; it follows vfl 0.18.2.
+
 ## [0.18.1] - 2026-12-08
 
 No changes to the extension itself; it follows vfl 0.18.1.
