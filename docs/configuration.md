@@ -210,6 +210,11 @@ In these globs `*` also matches `/`, so `src/*.vhd` matches files in subdirector
 A file can be listed in several libraries; it is then analyzed once per library. A file no
 entry matches is still placed by the lower-priority sources.
 
+An entry may point outside the project root, as `../shared/**/*.vhd` or an absolute path:
+the files it matches are loaded as well, as dependencies. They are analyzed in their
+library, but `vfl fmt` and `vfl lint` without file arguments only touch the files under the
+root, and the language server does not watch them for changes made outside the editor.
+
 `vfl project --vhdl-ls` prints the libraries vfl found as a `vhdl_ls.toml`, for use with
 rust_hdl.
 

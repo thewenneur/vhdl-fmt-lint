@@ -343,9 +343,7 @@ impl Project {
         (self.files.iter().map(|f| &f.path))
             .chain(self.verilog.iter().map(|f| &f.path))
             .map(|path| {
-                path.strip_prefix(root)
-                    .map(path_to_slash)
-                    .unwrap_or_else(|_| path_to_slash(path))
+                crate::explicit::relative(root, path).unwrap_or_else(|| path_to_slash(path))
             })
             .collect()
     }

@@ -226,10 +226,7 @@ fn relative_pattern(base: &Path, root: &Path, pattern: &str) -> String {
     let pattern = pattern.replace('\\', "/");
     let pattern = pattern.strip_prefix("./").unwrap_or(&pattern);
     if Path::new(pattern).is_absolute() {
-        return match Path::new(pattern).strip_prefix(root) {
-            Ok(rest) => path_to_slash(rest),
-            Err(_) => pattern.to_owned(),
-        };
+        return relative(root, Path::new(pattern)).unwrap_or_else(|| pattern.to_owned());
     }
     let prefix = base
         .strip_prefix(root)
@@ -256,6 +253,86 @@ fn normalize(pattern: &str) -> String {
         }
     }
     segments.join("/")
+}
+
+/// `path` relative to `root`, `/`-separated, with leading `..` when it is
+/// outside: as library lists match it. Lexical: both are absolute, or
+/// both relative. `None` when they share nothing (another drive).
+pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
+    let root = clean(root);
+    let root: Vec<_> = root.components().collect();
+    let path = clean(path);
+    let path: Vec<_> = path.components().collect();
+    let common = root.iter().zip(&path).take_while(|(a, b)| a == b).count();
+    if common == 0 && !root.is_empty() {
+        return None;
+    }
+    let up = std::iter::repeat_n("..".to_owned(), root.len() - common);
+    let down = path[common..]
+        .iter()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned());
+    Some(up.chain(down).collect::<Vec<_>>().join("/"))
+}
+
+/// `path` with its `.` and `..` resolved, without touching the disk.
+fn clean(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The sources outside `root` that `[project.libraries]` entries starting
+/// with `..` (or absolute ones) name: the walk of the project only sees
+/// the files under the root. Unsorted.
+pub(crate) fn outside_sources(
+    root: &Path,
+    libraries: &BTreeMap<String, Vec<String>>,
+    extensions: &[String],
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for pattern in libraries.values().flatten() {
+        let pattern = relative_pattern(root, root, pattern);
+        if !pattern.starts_with("../") {
+            continue;
+        }
+        if !is_glob(&pattern) {
+            let file = clean(&root.join(&pattern));
+            if file.is_file() {
+                out.push(file);
+            }
+            continue;
+        }
+        let Ok(set) = glob_set(std::iter::once(&pattern), false) else {
+            continue;
+        };
+        // Walk only the plain directories before the first wildcard.
+        let fixed: Vec<&str> = pattern.split('/').take_while(|s| !is_glob(s)).collect();
+        let dir = clean(&root.join(fixed.join("/")));
+        for entry in ignore::WalkBuilder::new(&dir)
+            .require_git(false)
+            .build()
+            .flatten()
+        {
+            let path = entry.path();
+            let wanted = entry.file_type().is_some_and(|t| t.is_file())
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)));
+            if wanted && relative(root, path).is_some_and(|r| set.is_match(r.as_str())) {
+                out.push(entry.into_path());
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn path_to_slash(path: &Path) -> String {

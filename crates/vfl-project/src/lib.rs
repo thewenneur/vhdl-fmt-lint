@@ -144,7 +144,15 @@ pub fn collect_project(
     root: &Path,
     config: &Config,
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ignore::Error> {
-    walk(root, &config.project, &project_extensions(config), true)
+    let extensions = project_extensions(config);
+    let (mut sources, tools) = walk(root, &config.project, &extensions, true)?;
+    let outside = explicit::outside_sources(root, &config.project.libraries, &extensions);
+    if !outside.is_empty() {
+        sources.extend(outside);
+        sources.sort();
+        sources.dedup();
+    }
+    Ok((sources, tools))
 }
 
 /// Lists the VHDL sources and the Verilog and SystemVerilog sources under
@@ -523,6 +531,33 @@ mod tests {
         let (vhdl_too, verilog) = collect_all_sources(root, &config, &full).unwrap();
         assert_eq!(vhdl_too, vhdl);
         assert_eq!(verilog.len(), 3);
+    }
+
+    #[test]
+    fn library_entries_outside_the_root_add_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        touch(&root.join("rtl/top.vhd"));
+        touch(&dir.path().join("shared/sub/p.vhd"));
+        touch(&dir.path().join("shared/notes.txt"));
+        touch(&dir.path().join("other/q.vhd"));
+        let mut config = Config::default();
+        config
+            .project
+            .libraries
+            .insert("foo".into(), vec!["../shared/**/*.vhd".into()]);
+        let (sources, _) = collect_project(&root, &config).unwrap();
+        assert_eq!(
+            sources,
+            vec![
+                root.join("rtl/top.vhd"),
+                dir.path().join("shared/sub/p.vhd")
+            ]
+        );
+        assert_eq!(
+            explicit::relative(&root, &sources[1]).unwrap(),
+            "../shared/sub/p.vhd"
+        );
     }
 
     #[test]
