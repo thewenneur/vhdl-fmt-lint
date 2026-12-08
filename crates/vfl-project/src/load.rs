@@ -704,7 +704,9 @@ mod tests {
     #[test]
     fn vhdl_ls_toml_and_tool_files_reach_outside_the_root() {
         let dir = tempfile::tempdir().unwrap();
-        let top = fs::canonicalize(dir.path()).unwrap();
+        // Not canonicalized: on Windows that gives a `\\?\` path, which
+        // nobody writes in a vhdl_ls.toml.
+        let top = dir.path().to_owned();
         let root = top.join("proj");
         for (name, text) in [
             ("proj/src/a.vhd", "entity a is end;"),
