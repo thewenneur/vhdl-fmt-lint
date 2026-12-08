@@ -8,6 +8,7 @@
 pub mod docs;
 pub mod engine;
 pub mod menu;
+pub mod overrides;
 pub mod parity;
 pub mod trace;
 pub mod update;

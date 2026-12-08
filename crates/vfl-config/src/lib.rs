@@ -1897,6 +1897,53 @@ mod tests {
         .unwrap()
     }
 
+    /// Every `[format]` key has a `vfl.format.<key>` setting in the VS Code
+    /// extension, with the same values (scripts/format-settings.py writes
+    /// them), so users can override each one there.
+    #[test]
+    fn vscode_has_a_setting_per_format_key() {
+        let package: serde_json::Value =
+            serde_json::from_str(include_str!("../../../editors/vscode/package.json")).unwrap();
+        let settings = package["contributes"]["configuration"]["properties"]
+            .as_object()
+            .unwrap();
+        fn leaves(
+            node: &serde_json::Value,
+            prefix: &str,
+            out: &mut Vec<(String, serde_json::Value)>,
+        ) {
+            for (name, value) in node["properties"].as_object().unwrap() {
+                let path = format!("{prefix}{name}");
+                if value["type"] == "object" && value["properties"].is_object() {
+                    leaves(value, &format!("{path}."), out);
+                } else if path != "on_type" {
+                    out.push((path, value.clone()));
+                }
+            }
+        }
+        let mut keys = Vec::new();
+        leaves(&schema()["properties"]["format"], "", &mut keys);
+        let run = "run `python3 editors/vscode/scripts/format-settings.py`";
+        for (path, value) in &keys {
+            let setting = settings
+                .get(&format!("vfl.format.{path}"))
+                .unwrap_or_else(|| panic!("no vfl.format.{path} setting: {run}"));
+            if let Some(values) = value["enum"].as_array() {
+                let offered = setting["enum"].as_array().unwrap();
+                assert_eq!(offered[0], "", "vfl.format.{path} must offer \"not set\"");
+                assert_eq!(&offered[1..], values.as_slice(), "vfl.format.{path}: {run}");
+            }
+        }
+        for name in settings.keys() {
+            if let Some(path) = name.strip_prefix("vfl.format.") {
+                assert!(
+                    path == "onType" || keys.iter().any(|(k, _)| k == path),
+                    "{name} is not a [format] key"
+                );
+            }
+        }
+    }
+
     /// A config whose every optional key is set, as a TOML table.
     fn full_config_table() -> toml::Table {
         let mut config = Config::default();

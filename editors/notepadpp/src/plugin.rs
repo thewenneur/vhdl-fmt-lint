@@ -99,6 +99,12 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("", None),
     ("Update automatically", Some(cmd_toggle_update)),
     ("Check for updates now", Some(cmd_check_update)),
+    ("", None),
+    (
+        "My format settings (over vfl.toml)...",
+        Some(cmd_format_settings),
+    ),
+    ("My settings file (over vfl.toml)", Some(cmd_settings_file)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -308,6 +314,8 @@ pub(crate) struct State {
     /// Buffers showing our messages under lines.
     annotated: RefCell<HashSet<usize>>,
     pub(crate) settings: Cell<Settings>,
+    /// The user's settings file (`vfl_npp.toml`): any `vfl.toml` key.
+    pub(crate) mine: RefCell<toml::Table>,
     indicators: Cell<Option<[usize; INDICATORS]>>,
     name_indicators: Cell<Option<[usize; NameColor::ALL.len()]>>,
     /// The first of our three annotation styles, per view.
@@ -351,6 +359,7 @@ thread_local! {
         problems: RefCell::default(),
         annotated: RefCell::default(),
         settings: Cell::default(),
+        mine: RefCell::default(),
         indicators: Cell::new(None),
         name_indicators: Cell::new(None),
         styles: Cell::new([None, None]),
@@ -568,6 +577,7 @@ pub extern "C" fn setInfo(data: NppData) {
     guard(|| {
         with(|s| s.npp.set(data));
         load_settings();
+        load_mine(false);
         pin_module();
         let window = message_window("vfl_npp_results", on_window_message);
         with(|s| s.window.set(window));
@@ -699,6 +709,10 @@ fn on_notification(n: &ScNotification) {
         }
         NPPN_FILESAVED if from_npp => {
             let id = n.nmhdr.id_from;
+            if buffer_path(id).is_some_and(|p| Some(p) == mine_path()) {
+                load_mine(true);
+                apply_defaults();
+            }
             if buffer_path(id).is_some_and(|p| is_project_file(&p)) {
                 reload();
             }
@@ -901,6 +915,14 @@ extern "C" fn cmd_lint_preset() {
 
 extern "C" fn cmd_format_style() {
     guard(tools::choose_style);
+}
+
+extern "C" fn cmd_format_settings() {
+    guard(tools::format_settings);
+}
+
+extern "C" fn cmd_settings_file() {
+    guard(tools::open_settings_file);
 }
 
 extern "C" fn cmd_show_diagrams() {
@@ -2203,7 +2225,13 @@ pub(crate) fn change_defaults(change: impl FnOnce(&mut Settings)) {
 /// Hands the lint preset and format style to both engines.
 fn apply_defaults() {
     let settings = with(|s| s.settings.get());
-    let config = editor_config(settings.lint_preset, settings.format_style);
+    let config = with(|s| {
+        editor_config(
+            settings.lint_preset,
+            settings.format_style,
+            &s.mine.borrow(),
+        )
+    });
     with(|s| s.formatter.borrow_mut().set_defaults(config.clone()));
     // A worker not started yet has the default config: start it only for
     // another one.
@@ -2367,6 +2395,47 @@ fn load_settings() {
         }
     }
     with(|s| s.settings.set(settings));
+}
+
+/// `vfl_npp.toml`, the user's settings over `vfl.toml`.
+pub(crate) fn mine_path() -> Option<PathBuf> {
+    Some(settings_path()?.with_file_name(crate::overrides::FILE_NAME))
+}
+
+/// Reads `vfl_npp.toml`. An invalid file keeps the settings in effect, and
+/// says why when `tell` (it was just saved) or at startup.
+fn load_mine(tell: bool) {
+    let Some(text) = mine_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return;
+    };
+    match crate::overrides::parse(&text) {
+        Ok(table) => with(|s| *s.mine.borrow_mut() = table),
+        Err(why) => {
+            let when = if tell { "saved" } else { "loaded" };
+            message_box(
+                npp(),
+                &format!("vfl: {} is not {when}: {why}", crate::overrides::FILE_NAME),
+                MB_ICONWARNING,
+            );
+        }
+    }
+}
+
+/// Replaces the user's settings, writes them to `vfl_npp.toml`, and shows
+/// the current buffer's problems with them.
+pub(crate) fn set_mine(table: toml::Table) {
+    if let Some(path) = mine_path()
+        && let Err(err) = std::fs::write(&path, crate::overrides::text(&table))
+    {
+        message_box(
+            npp(),
+            &format!("vfl: could not write {}: {err}", path.display()),
+            MB_ICONWARNING,
+        );
+    }
+    with(|s| *s.mine.borrow_mut() = table);
+    apply_defaults();
+    lint_current(Trigger::Refresh);
 }
 
 fn save_settings() {

@@ -65,6 +65,9 @@ pub const NAMES: &[&str] = &[
     "",
     "Update automatically",
     "Check for updates now",
+    "",
+    "My format settings (over vfl.toml)...",
+    "My settings file (over vfl.toml)",
 ];
 
 #[cfg(test)]

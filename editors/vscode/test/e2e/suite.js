@@ -204,6 +204,28 @@ async function run() {
   const written = await vscode.commands.executeCommand("vfl.generateConfig");
   assert.equal(written, path.join(folder, "vfl.toml"));
   assert.match(fs.readFileSync(written, "utf8"), /^preset = "none"$/m);
+
+  // Every `[format]` key has its own setting, over the `vfl.toml`, and
+  // `vfl.config` takes any key.
+  const vfl = vscode.workspace.getConfiguration("vfl");
+  await vfl.update("format.keyword_case", "upper", vscode.ConfigurationTarget.Workspace);
+  await vfl.update(
+    "config",
+    { format: { keyword_case: "lower", indent: 3 } },
+    vscode.ConfigurationTarget.Workspace,
+  );
+  const upper = await until("upper case keywords from the settings", async () => {
+    const edits = await vscode.commands.executeCommand(
+      "vscode.executeFormatDocumentProvider",
+      uri,
+      { tabSize: 4, insertSpaces: true },
+    );
+    const text = (edits ?? []).map((e) => e.newText).join("");
+    return /ENTITY/.test(text) && /\n {3}[A-Za-z]/.test(text) ? text : undefined;
+  });
+  assert.ok(!/\bentity\b/.test(upper), upper);
+  await vfl.update("format.keyword_case", undefined, vscode.ConfigurationTarget.Workspace);
+  await vfl.update("config", undefined, vscode.ConfigurationTarget.Workspace);
 }
 
 module.exports = { run };

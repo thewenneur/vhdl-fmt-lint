@@ -153,7 +153,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         void restart();
       } else if (
         e.affectsConfiguration("vfl.lint.preset") ||
-        e.affectsConfiguration("vfl.format.style") ||
+        e.affectsConfiguration("vfl.config") ||
+        e.affectsConfiguration("vfl.format") ||
         e.affectsConfiguration("vfl.inlayHints")
       ) {
         for (const client of clients.values()) {
@@ -335,12 +336,32 @@ function runningClient(): LanguageClient | undefined {
   return client;
 }
 
+/** The `[format]` keys that have a `vfl.format.<key>` setting. */
+function formatKeys(): string[] {
+  const properties = extensionContext.extension.packageJSON.contributes.configuration.properties;
+  return Object.keys(properties)
+    .filter((name) => name.startsWith("vfl.format.") && name !== "vfl.format.onType")
+    .map((name) => name.slice("vfl.format.".length));
+}
+
+/** `vfl.toml` keys as `section.key = value` lines' text, for the status. */
+function flatten(table: Record<string, unknown>, prefix = ""): string[] {
+  return Object.entries(table).flatMap(([key, value]) =>
+    value !== null && typeof value === "object" && !(prefix === "format.blank_lines.")
+      ? flatten(value as Record<string, unknown>, `${prefix}${key}.`)
+      : [`${prefix}${key} = ${JSON.stringify(value)}`],
+  );
+}
+
 /**
  * The user's own settings the server applies over the `vfl.toml`, as
  * `vfl.toml` keys under `config` (only the ones set); and the kinds of inlay hints the user
  * turned on or off, which win over `[lsp.inlay_hints]` in `vfl.toml`.
  */
-function editorSettings(): { config: object; inlayHints: Record<string, boolean> } {
+function editorSettings(): {
+  config: Record<string, unknown>;
+  inlayHints: Record<string, boolean>;
+} {
   const settings = vscode.workspace.getConfiguration("vfl");
   // Only the hints set somewhere: the others follow the project.
   const inlayHints: Record<string, boolean> = {};
@@ -351,15 +372,30 @@ function editorSettings(): { config: object; inlayHints: Record<string, boolean>
       inlayHints[key] = set;
     }
   }
-  // Only the keys the user set: `vfl.toml` gives the others.
-  const config: Record<string, Record<string, string>> = {};
+  // Only the keys the user set: `vfl.toml` gives the others. `vfl.config`
+  // holds any key; the settings of single keys win over it.
+  // A copy: VS Code's value is read-only (and cannot be structured-cloned).
+  const config: Record<string, unknown> = JSON.parse(JSON.stringify(settings.get("config") ?? {}));
+  const put = (path: string[], value: unknown) => {
+    let table = config;
+    for (const part of path.slice(0, -1)) {
+      const inner = table[part];
+      table[part] = inner !== null && typeof inner === "object" ? inner : {};
+      table = table[part] as Record<string, unknown>;
+    }
+    table[path[path.length - 1]] = value;
+  };
   const preset = settings.get<string>("lint.preset", "");
-  const style = settings.get<string>("format.style", "");
   if (preset) {
-    config.lint = { preset };
+    put(["lint", "preset"], preset);
   }
-  if (style) {
-    config.format = { style };
+  // Every `[format]` key has a `vfl.format.<key>` setting (`align.scope`...).
+  for (const key of formatKeys()) {
+    const value = settings.inspect(`format.${key}`);
+    const set = value?.workspaceFolderValue ?? value?.workspaceValue ?? value?.globalValue;
+    if (set !== undefined && set !== null && set !== "") {
+      put(["format", ...key.split(".")], set);
+    }
   }
   return { config, inlayHints };
 }
@@ -643,10 +679,7 @@ function updateStatus(): void {
   serverStatus.command = restartCommand;
 
   const config = doc?.uri.scheme === "file" ? nearestConfig(doc.uri.fsPath) : undefined;
-  const own = Object.entries(editorSettings().config)
-    .map(([section, keys]) => Object.entries(keys).map(([k, v]) => `${section}.${k} = ${v}`))
-    .flat()
-    .join(", ");
+  const own = flatten(editorSettings().config).join(", ");
   const over = own ? `, under your settings: ${own}` : "";
   if (config) {
     configStatus.text = vscode.workspace.asRelativePath(config);

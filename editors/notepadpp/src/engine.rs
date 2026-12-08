@@ -153,14 +153,22 @@ pub struct Engine {
 }
 
 /// The `vfl.toml` keys the plugin's settings set, over the config files:
-/// only the ones the user chose.
-pub fn editor_config(preset: Option<Preset>, style: Option<Style>) -> toml::Table {
-    let mut table = toml::Table::new();
+/// the user's settings file (`mine`, any key), under the lint preset and
+/// format style picked in the menu.
+pub fn editor_config(
+    preset: Option<Preset>,
+    style: Option<Style>,
+    mine: &toml::Table,
+) -> toml::Table {
+    let mut table = mine.clone();
     let mut section = |name: &str, key: &str, value: Option<&str>| {
         if let Some(value) = value {
-            let mut inner = toml::Table::new();
-            inner.insert(key.into(), value.into());
-            table.insert(name.into(), inner.into());
+            let inner = table
+                .entry(name)
+                .or_insert_with(|| toml::Table::new().into());
+            if let Some(inner) = inner.as_table_mut() {
+                inner.insert(key.into(), value.into());
+            }
         }
     };
     section("lint", "preset", preset.map(Preset::name));
@@ -1029,8 +1037,13 @@ end architecture;
         let unused = |out: &LintOutput| out.findings.iter().any(|f| f.rule == "sema/unused-signal");
         assert!(unused(&engine.lint(Some(&path), UNUSED)));
 
-        assert!(editor_config(None, None).is_empty());
-        engine.set_defaults(editor_config(Some(Preset::None), Some(Style::Classic)));
+        let none = toml::Table::new();
+        assert!(editor_config(None, None, &none).is_empty());
+        engine.set_defaults(editor_config(
+            Some(Preset::None),
+            Some(Style::Classic),
+            &none,
+        ));
         assert!(!unused(&engine.lint(Some(&path), UNUSED)));
         let formatted = engine.format(Some(&path), UNUSED).unwrap().unwrap();
         assert!(formatted.starts_with("ENTITY e IS"), "{formatted}");
@@ -1047,9 +1060,22 @@ end architecture;
         std::fs::write(&generated.path, "[lint]\npreset = \"recommended\"\n").unwrap();
         engine.reload();
         assert!(!unused(&engine.lint(Some(&path), UNUSED)));
-        engine.set_defaults(editor_config(None, Some(Style::Classic)));
+        engine.set_defaults(editor_config(None, Some(Style::Classic), &none));
         assert!(unused(&engine.lint(Some(&path), UNUSED)));
-        engine.set_defaults(editor_config(None, None));
+        // Any key of the user's settings file, nested ones included.
+        let mine = crate::overrides::parse(
+            "[lint]\npreset = \"none\"\n[format]\nkeyword_case = \"upper\"\nalign.port_colon = false\n",
+        )
+        .unwrap();
+        engine.set_defaults(editor_config(None, None, &mine));
+        assert!(!unused(&engine.lint(Some(&path), UNUSED)));
+        let formatted = engine.format(Some(&path), UNUSED).unwrap().unwrap();
+        assert!(formatted.starts_with("ENTITY e IS"), "{formatted}");
+        // The menu's preset wins over the file's.
+        let both = editor_config(Some(Preset::Recommended), None, &mine);
+        assert_eq!(both["lint"]["preset"].as_str(), Some("recommended"));
+        assert_eq!(both["format"]["keyword_case"].as_str(), Some("upper"));
+        engine.set_defaults(editor_config(None, None, &none));
         assert_eq!(
             engine.format(Some(&path), "entity e is\nend entity;\n"),
             Ok(None)
