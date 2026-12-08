@@ -14,6 +14,14 @@ use crate::ConfigCache;
 use crate::baseline::{self, Baseline};
 use crate::changed::Changed;
 
+/// The lowest level of finding that makes `vfl lint` fail.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+pub enum FailOn {
+    Info,
+    Warn,
+    Error,
+}
+
 pub struct Options {
     pub paths: Vec<PathBuf>,
     pub fix: bool,
@@ -21,7 +29,7 @@ pub struct Options {
     /// Rules or categories whose fixes alone are applied (all if empty).
     pub fix_only: Vec<String>,
     pub format: Format,
-    pub deny_warnings: bool,
+    pub fail_on: FailOn,
     pub color: Option<bool>,
     pub baseline: Option<PathBuf>,
     pub write_baseline: Option<PathBuf>,
@@ -414,7 +422,9 @@ pub fn run(options: Options) -> Result<bool> {
             plural(totals.baselined, "finding")
         );
     }
-    Ok(totals.errors == 0 && !(options.deny_warnings && totals.warnings > 0))
+    Ok(totals.errors == 0
+        && !(options.fail_on <= FailOn::Warn && totals.warnings > 0)
+        && !(options.fail_on == FailOn::Info && totals.infos > 0))
 }
 
 fn plural(n: usize, word: &str) -> String {

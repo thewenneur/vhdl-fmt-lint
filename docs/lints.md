@@ -20,8 +20,8 @@ table of `vfl.toml`; see [configuration.md](configuration.md#lint).
 ## Levels, presets and fixes
 
 Every rule has a level: `off`, `info` (shown as a note), `warn` or `error`. `vfl lint` exits
-with a failure status when there is an `error` finding, or a `warn` finding with
-`--deny-warnings`.
+with a failure status when there is an `error` finding, or a finding from a lower level
+with `--fail-on warn` or `--fail-on info`.
 
 The preset gives every rule its starting level:
 

@@ -104,8 +104,10 @@ cargo install --git https://github.com/thewenneur/vhdl-fmt-lint vfl-cli
 vfl --version
 ```
 
-This puts the `vfl` binary in `~/.cargo/bin`, which rustup adds to the `PATH`. To update, run
-the same command with `--force`. From a clone, `cargo install --path crates/vfl-cli` does the
+This puts the `vfl` binary in `~/.cargo/bin`, which rustup adds to the `PATH`.
+
+However it was installed, `vfl update` replaces `vfl` with the latest release (checked
+against its `SHA256SUMS`); `cargo install` users can also run the same command with `--force`. From a clone, `cargo install --path crates/vfl-cli` does the
 same.
 
 ### VS Code
@@ -115,9 +117,9 @@ The extension ([editors/vscode](editors/vscode/README.md)) runs `vfl lsp`. When 
 release's `SHA256SUMS`), so installing `vfl` first (above) is optional. It updates itself
 from later releases (`vfl.update.automatic`). Then:
 
-1. Download `vfl-0.17.0.vsix` from the
+1. Download `vfl-0.18.0.vsix` from the
    [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest).
-2. Install it with `code --install-extension vfl-0.17.0.vsix`, or in VS Code with
+2. Install it with `code --install-extension vfl-0.18.0.vsix`, or in VS Code with
    **Extensions > ... > Install from VSIX...**.
 3. Open a folder with VHDL files. If `vfl` is not on the `PATH` or in `~/.cargo/bin`, set
    `vfl.server.path` to it, or accept the download.
@@ -129,7 +131,7 @@ To build the `.vsix` yourself: `cd editors/vscode && npm ci && npm run package`.
 The plugin ([editors/notepadpp](editors/notepadpp/README.md)) has the formatter, the linter
 and the editor features of the language server (types on hover, parameter hints, completion,
 quick fixes, go to definition, references, rename, symbols) built in, so it does not need
-`vfl` installed. Download `vfl_npp-v0.17.0-x64.zip` (`-x86.zip` for 32-bit Notepad++,
+`vfl` installed. Download `vfl_npp-v0.18.0-x64.zip` (`-x86.zip` for 32-bit Notepad++,
 `-arm64.zip` for ARM64) from the
 [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest), close Notepad++,
 unzip it into the `plugins` folder of its install directory (usually

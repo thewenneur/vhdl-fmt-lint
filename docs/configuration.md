@@ -83,16 +83,15 @@ they work, from their editor's settings, without touching the shared file:
    vfl lint .
    ```
 
-3. Check it before each commit too, with a hook in the repository that everyone turns on
-   once with `git config core.hooksPath .githooks`. `.githooks/pre-commit`:
-
-   ```sh
-   #!/bin/sh
-   # The staged VHDL files must pass the team's vfl.toml.
-   files=$(git diff --cached --name-only --diff-filter=ACM -- '*.vhd' '*.vhdl')
-   [ -z "$files" ] && exit 0
-   vfl fmt --check $files && vfl lint $files
-   ```
+3. Check it before each commit too, with
+   [`scripts/pre-commit`](../scripts/pre-commit): copy it to `.githooks/pre-commit` in the
+   repository, make it executable, and have everyone turn it on once with
+   `git config core.hooksPath .githooks` (or copy it to `.git/hooks/pre-commit` for one
+   clone). It formats the staged VHDL and Verilog files and stages the result, then runs
+   `vfl lint` on the whole repository and refuses the commit on syntax errors or on lint
+   findings at the failing level: errors by default, `git config vfl.failOn warn` for
+   warnings too, `info` for any finding. A partly staged file is not rewritten;
+   its staged content must already be formatted. `git commit --no-verify` skips the hook.
 
 4. While working, each member picks their own lint preset or format style in the editor
    (`vfl.lint.preset` and `vfl.format.style` in VS Code, **My lint preset** and **My format
@@ -662,7 +661,7 @@ Each entry is either a level, or a table with an optional `level` and rule optio
   setting their options turns them on.
 
 `info` findings are shown as notes. `vfl lint` exits with a failure status when there are
-`error` findings, or `warn` findings too with `--deny-warnings`.
+`error` findings, or from a lower level with `--fail-on warn` or `--fail-on info`.
 
 ### `[[lint.waiver]]`
 

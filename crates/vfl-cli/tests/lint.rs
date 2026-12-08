@@ -497,3 +497,25 @@ fn a_verilog_parameter_in_a_vhdl_expression() {
     let (_, _, stderr) = vfl(dir.path(), &["lint"]);
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+#[test]
+fn fail_on_level() {
+    let dir = project(&[
+        (
+            "vfl.toml",
+            "[lint]\npreset = \"none\"\n[lint.rules]\n\"style/trailing-whitespace\" = \"info\"\n",
+        ),
+        ("e.vhd", "entity e is end;  \n"),
+    ]);
+    assert!(vfl(dir.path(), &["lint"]).0);
+    assert!(vfl(dir.path(), &["lint", "--fail-on", "warn"]).0);
+    assert!(!vfl(dir.path(), &["lint", "--fail-on", "info"]).0);
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[lint]\npreset = \"none\"\n[lint.rules]\n\"style/trailing-whitespace\" = \"warn\"\n",
+    )
+    .unwrap();
+    assert!(vfl(dir.path(), &["lint", "--fail-on", "error"]).0);
+    assert!(!vfl(dir.path(), &["lint", "--fail-on", "warn"]).0);
+    assert!(!vfl(dir.path(), &["lint", "--deny-warnings"]).0);
+}

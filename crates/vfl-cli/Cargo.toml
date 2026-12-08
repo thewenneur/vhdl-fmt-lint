@@ -27,6 +27,7 @@ vfl-verilog-syntax.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 similar.workspace = true
 toml.workspace = true
 

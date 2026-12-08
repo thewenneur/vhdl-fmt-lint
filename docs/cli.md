@@ -24,6 +24,7 @@ apply to each file ([configuration.md](configuration.md#lookup)).
 | [`vfl schema`](#vfl-schema) | Draw one diagram |
 | [`vfl new`](#vfl-new) | Generate a testbench, an instantiation or a component declaration |
 | [`vfl lsp`](#vfl-lsp) | Run the language server over standard input and output |
+| [`vfl update`](#vfl-update) | Replace `vfl` with the latest release |
 
 ## Exit status
 
@@ -88,7 +89,8 @@ every rule is described in [lints.md](lints.md).
 | `--unsafe-fixes` | With `--fix`, also apply fixes that may change behavior. |
 | `--fix-only RULES` | Apply the fixes of these rules only: a comma-separated list of rule ids or categories (`style`, `style/*`). Implies `--fix`. |
 | `--output-format FORMAT` | `human` (default: source excerpts), `concise` (one line per finding), `json`, `sarif` (for code scanning dashboards), `github` (annotations in GitHub Actions), `junit` (JUnit XML: a test suite per file, a failed test case per finding) or `gitlab` (a GitLab Code Quality report). |
-| `--deny-warnings` | Exit with `1` on warnings too, not only on errors. |
+| `--fail-on LEVEL` | The lowest level of finding that makes the exit status `1`: `error` (default), `warn` or `info`. |
+| `--deny-warnings` | The same as `--fail-on warn`. |
 | `--color WHEN` | `auto` (default: when printing to a terminal), `always` or `never`. |
 | `--baseline FILE` | Do not report the findings listed in this baseline file (default: [`lint.baseline`](configuration.md#lint)). See [Baselines](#baselines). |
 | `--write-baseline FILE` | Write every finding to this baseline file instead of reporting them, and exit with `0`. |
@@ -409,3 +411,22 @@ client. It offers:
   ([configuration.md](configuration.md#project)).
 
 Setup for each editor is in [editors.md](editors.md).
+
+## `vfl update`
+
+```sh
+vfl update [--check]
+```
+
+Replaces the running `vfl` with the binary of the latest
+[GitHub release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest) for this
+platform, as the editor plugins update themselves: the archive is checked against the
+release's `SHA256SUMS` before anything is replaced, and the new binary takes the old one's
+place in one rename. It needs `curl` and `tar` on the `PATH` (both come with Linux, macOS
+and Windows 10 and later). A `vfl` in a folder you cannot write, such as `/usr/local/bin`,
+needs `sudo vfl update`. On Windows the replaced binary stays as `vfl.old` until the next
+update, since a running program cannot be deleted.
+
+| Option | |
+|--------|---|
+| `--check` | Do not install; say whether a newer release exists and exit with `1` if one does. |

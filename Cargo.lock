@@ -978,11 +978,12 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vfl-cli"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "sha2",
  "similar",
  "tempfile",
  "toml",
@@ -999,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-config"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1011,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-doc"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "globset",
  "tempfile",
@@ -1023,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-fmt"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "insta",
  "rowan",
@@ -1038,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-gen"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "regex",
  "rowan",
@@ -1049,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-lint"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "globset",
  "rayon",
@@ -1069,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-lsp"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "lsp-server",
@@ -1093,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-npp"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "serde_json",
  "sha2",
@@ -1109,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-project"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "globset",
  "ignore",
@@ -1128,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-sema"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "insta",
  "rayon",
@@ -1143,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-syntax"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "insta",
  "rowan",
@@ -1151,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-vendor"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "rustc-hash",
  "tempfile",
@@ -1160,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-verilog-syntax"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "insta",
  "rowan",

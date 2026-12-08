@@ -294,7 +294,7 @@ Guarantees, enforced in tests, in the corpus job and at runtime:
 - `vfl lint` analyzes the whole project around the given paths but reports only the given
   files. `--fix` applies safe fixes (`--unsafe-fixes` also the others) and re-lints.
   Output formats: human (with source excerpts), concise, JSON, SARIF, GitHub annotations.
-  The exit code is non-zero on errors, or on warnings with `--deny-warnings`.
+  The exit code is non-zero on errors, or on lower levels with `--fail-on warn|info`.
 
 ### Language server
 
