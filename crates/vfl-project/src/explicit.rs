@@ -289,6 +289,45 @@ fn clean(path: &Path) -> PathBuf {
     out
 }
 
+/// The `[project.libraries]` entries starting with `..` (or absolute
+/// ones outside `root`), relative to the root, each with the directory
+/// that holds what it matches: its plain directories before the first
+/// wildcard, or the directory of a plain file.
+fn outside_patterns<'a>(
+    root: &'a Path,
+    libraries: &'a BTreeMap<String, Vec<String>>,
+) -> impl Iterator<Item = (String, PathBuf)> + 'a {
+    libraries.values().flatten().filter_map(move |pattern| {
+        let pattern = relative_pattern(root, root, pattern);
+        if !pattern.starts_with("../") {
+            return None;
+        }
+        let dir = if is_glob(&pattern) {
+            let fixed: Vec<&str> = pattern.split('/').take_while(|s| !is_glob(s)).collect();
+            clean(&root.join(fixed.join("/")))
+        } else {
+            clean(&root.join(&pattern)).parent()?.to_owned()
+        };
+        Some((pattern, dir))
+    })
+}
+
+/// The directories outside `root` that `[project.libraries]` takes files
+/// from, as [`outside_sources`] walks them: to watch them too. Sorted.
+pub fn outside_dirs(root: &Path, libraries: &BTreeMap<String, Vec<String>>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = outside_patterns(root, libraries).map(|(_, d)| d).collect();
+    dirs.sort();
+    dirs.dedup();
+    // A directory under another one is watched with it.
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if !kept.last().is_some_and(|k| dir.starts_with(k)) {
+            kept.push(dir);
+        }
+    }
+    kept
+}
+
 /// The sources outside `root` that `[project.libraries]` entries starting
 /// with `..` (or absolute ones) name: the walk of the project only sees
 /// the files under the root. Unsorted.
@@ -298,11 +337,7 @@ pub(crate) fn outside_sources(
     extensions: &[String],
 ) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for pattern in libraries.values().flatten() {
-        let pattern = relative_pattern(root, root, pattern);
-        if !pattern.starts_with("../") {
-            continue;
-        }
+    for (pattern, dir) in outside_patterns(root, libraries) {
         if !is_glob(&pattern) {
             let file = clean(&root.join(&pattern));
             if file.is_file() {
@@ -313,9 +348,6 @@ pub(crate) fn outside_sources(
         let Ok(set) = glob_set(std::iter::once(&pattern), false) else {
             continue;
         };
-        // Walk only the plain directories before the first wildcard.
-        let fixed: Vec<&str> = pattern.split('/').take_while(|s| !is_glob(s)).collect();
-        let dir = clean(&root.join(fixed.join("/")));
         for entry in ignore::WalkBuilder::new(&dir)
             .require_git(false)
             .build()

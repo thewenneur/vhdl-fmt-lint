@@ -13,6 +13,7 @@ mod verilog;
 
 use std::path::{Path, PathBuf};
 
+pub use explicit::outside_dirs;
 pub use import::is_tool_file;
 pub use infer::{BUNDLED_LIBRARIES, Inference, Reason, infer_libraries, library_conflicts};
 pub use load::{
@@ -298,7 +299,13 @@ pub fn collect_watched(root: &Path, config: &Config) -> Result<Vec<PathBuf>, ign
             files.push(entry.into_path());
         }
     }
+    files.extend(explicit::outside_sources(
+        root,
+        &config.project.libraries,
+        &extensions,
+    ));
     files.sort();
+    files.dedup();
     Ok(files)
 }
 
@@ -557,6 +564,16 @@ mod tests {
         assert_eq!(
             explicit::relative(&root, &sources[1]).unwrap(),
             "../shared/sub/p.vhd"
+        );
+        // The server's own watcher lists them too.
+        assert!(
+            collect_watched(&root, &config)
+                .unwrap()
+                .contains(&sources[1])
+        );
+        assert_eq!(
+            outside_dirs(&root, &config.project.libraries),
+            vec![dir.path().join("shared")]
         );
     }
 
