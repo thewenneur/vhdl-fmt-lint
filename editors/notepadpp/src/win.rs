@@ -634,8 +634,18 @@ fn system_tool(name: &str) -> std::process::Command {
 
 /// GETs `url` with Windows' `curl.exe`. Errors start with "downloading".
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
+    curl(&["-fsSL", "--max-time", "300"], url)
+}
+
+/// The response headers of `url`, redirects not followed.
+pub fn head(url: &str) -> Result<Vec<u8>, String> {
+    curl(&["-fsSI", "--max-time", "60"], url)
+}
+
+fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
     let output = system_tool("curl.exe")
-        .args(["-fsSL", "--max-time", "300", "-A", "vfl-npp", url])
+        .args(args)
+        .args(["-A", "vfl-npp", url])
         .output()
         .map_err(|e| format!("downloading {url}: {e}"))?;
     if !output.status.success() {
@@ -691,4 +701,25 @@ pub fn run_as_admin(owner: Hwnd, tool: &str, parameters: &str) -> bool {
     };
     // Values above 32 mean success; a declined prompt is ERROR_CANCELLED.
     result as usize > 32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::update::{LATEST, asset, latest_version};
+
+    /// Windows' own curl.exe and tar.exe read the real latest release as
+    /// the plugin does (CI runs it on Windows, where it needs the network).
+    #[test]
+    fn update_from_github() {
+        let headers = String::from_utf8(head(LATEST).unwrap()).unwrap();
+        let version = latest_version(&headers).unwrap_or_else(|| panic!("{headers}"));
+        let zip = download(&format!(
+            "https://github.com/thewenneur/vhdl-fmt-lint/releases/download/v{version}/{}",
+            asset(&version)
+        ))
+        .unwrap();
+        let dll = extract_dll(&zip).unwrap();
+        assert!(dll.starts_with(b"MZ"), "not a DLL");
+    }
 }

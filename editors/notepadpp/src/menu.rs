@@ -64,6 +64,7 @@ pub const NAMES: &[&str] = &[
     "Generate fixture values",
     "",
     "Update automatically",
+    "Check for updates now",
 ];
 
 #[cfg(test)]

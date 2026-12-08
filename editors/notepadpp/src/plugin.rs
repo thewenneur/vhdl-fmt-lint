@@ -98,6 +98,7 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("Generate fixture values", Some(cmd_generate_fixtures)),
     ("", None),
     ("Update automatically", Some(cmd_toggle_update)),
+    ("Check for updates now", Some(cmd_check_update)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -571,7 +572,13 @@ pub extern "C" fn setInfo(data: NppData) {
         let window = message_window("vfl_npp_results", on_window_message);
         with(|s| s.window.set(window));
         apply_defaults();
-        start_update(window);
+        let Some(dll) = module_path() else {
+            return;
+        };
+        let _ = std::fs::remove_file(crate::update::old_path(&dll));
+        if with(|s| s.settings.get().auto_update) {
+            start_update(window, false);
+        }
     })
 }
 
@@ -925,32 +932,32 @@ extern "C" fn cmd_toggle_update() {
 /// The message the update thread posts when it is done.
 const WM_UPDATE: u32 = WM_APP + 0x7F2;
 
-/// What the update thread did: the version installed, or why it could not.
-static UPDATE: std::sync::Mutex<Option<Result<crate::update::Outcome, String>>> =
+/// What the update thread did, and whether the user asked for it (then
+/// every outcome is told, network errors included).
+static UPDATE: std::sync::Mutex<Option<(Result<crate::update::Outcome, String>, bool)>> =
     std::sync::Mutex::new(None);
 
-/// Removes the DLL an earlier update replaced and, unless turned off,
-/// installs a newer release on a thread of its own: never the worker's,
+extern "C" fn cmd_check_update() {
+    guard(|| start_update(with(|s| s.window.get()), true));
+}
+
+/// Installs a newer release on a thread of its own: never the worker's,
 /// whose requests must not wait on the network.
-fn start_update(window: Hwnd) {
+fn start_update(window: Hwnd, asked: bool) {
     let Some(dll) = module_path() else {
         return;
     };
-    let _ = std::fs::remove_file(crate::update::old_path(&dll));
-    if !with(|s| s.settings.get().auto_update) {
-        return;
-    }
     let window = window as usize;
     std::thread::spawn(move || {
-        let result = crate::update::update(&dll, env!("CARGO_PKG_VERSION"), &download, &|zip| {
-            extract_dll(zip)
-        });
-        let done = match result {
-            Ok(crate::update::Outcome::UpToDate) => return,
-            done => done,
-        };
+        let result =
+            crate::update::update(&dll, env!("CARGO_PKG_VERSION"), &head, &download, &|zip| {
+                extract_dll(zip)
+            });
+        if !asked && result == Ok(crate::update::Outcome::UpToDate) {
+            return;
+        }
         if let Ok(mut slot) = UPDATE.lock() {
-            *slot = Some(done);
+            *slot = Some((result, asked));
         }
         // SAFETY: posting to a window that lives as long as Notepad++.
         unsafe { PostMessageW(window as Hwnd, WM_UPDATE, 0, 0) };
@@ -959,18 +966,22 @@ fn start_update(window: Hwnd) {
 
 fn show_update() {
     use crate::update::Outcome;
-    let Some(done) = UPDATE.lock().ok().and_then(|mut slot| slot.take()) else {
+    let Some((done, asked)) = UPDATE.lock().ok().and_then(|mut slot| slot.take()) else {
         return;
     };
     match done {
-        Ok(Outcome::UpToDate) => {}
+        Ok(Outcome::UpToDate) => message_box(
+            npp(),
+            &format!("vfl {} is the latest release.", env!("CARGO_PKG_VERSION")),
+            MB_ICONINFORMATION,
+        ),
         Ok(Outcome::Installed(version)) => message_box(
             npp(),
             &format!("vfl was updated to {version}. Restart Notepad++ to use it."),
             MB_ICONINFORMATION,
         ),
         Ok(Outcome::NeedsAdmin { version, staged }) => {
-            let asked = once_per(&format!("admin {version}"))
+            let asked = (asked | once_per(&format!("admin {version}")))
                 && confirm(
                     npp(),
                     &format!(
@@ -994,9 +1005,9 @@ fn show_update() {
             }
         }
         // Offline, say: try again at the next start, without a message.
-        Err(e) if e.starts_with("download") || e.contains(": download") => {}
+        Err(e) if !asked && (e.starts_with("download") || e.contains(": download")) => {}
         Err(e) => {
-            if once_per(&e) {
+            if asked || once_per(&e) {
                 message_box(
                     npp(),
                     &format!(
