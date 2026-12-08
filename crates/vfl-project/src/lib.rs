@@ -13,6 +13,7 @@ mod verilog;
 
 use std::path::{Path, PathBuf};
 
+pub use explicit::outside_dirs;
 pub use import::is_tool_file;
 pub use infer::{BUNDLED_LIBRARIES, Inference, Reason, infer_libraries, library_conflicts};
 pub use load::{
@@ -144,7 +145,15 @@ pub fn collect_project(
     root: &Path,
     config: &Config,
 ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), ignore::Error> {
-    walk(root, &config.project, &project_extensions(config), true)
+    let extensions = project_extensions(config);
+    let (mut sources, tools) = walk(root, &config.project, &extensions, true)?;
+    let outside = explicit::outside_sources(root, config, &tools, &extensions);
+    if !outside.is_empty() {
+        sources.extend(outside);
+        sources.sort();
+        sources.dedup();
+    }
+    Ok((sources, tools))
 }
 
 /// Lists the VHDL sources and the Verilog and SystemVerilog sources under
@@ -290,7 +299,15 @@ pub fn collect_watched(root: &Path, config: &Config) -> Result<Vec<PathBuf>, ign
             files.push(entry.into_path());
         }
     }
+    // Tool files are among them, found by the same walk.
+    let tools: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| import::is_tool_file(p))
+        .cloned()
+        .collect();
+    files.extend(explicit::outside_sources(root, config, &tools, &extensions));
     files.sort();
+    files.dedup();
     Ok(files)
 }
 
@@ -523,6 +540,43 @@ mod tests {
         let (vhdl_too, verilog) = collect_all_sources(root, &config, &full).unwrap();
         assert_eq!(vhdl_too, vhdl);
         assert_eq!(verilog.len(), 3);
+    }
+
+    #[test]
+    fn library_entries_outside_the_root_add_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("proj");
+        touch(&root.join("rtl/top.vhd"));
+        touch(&dir.path().join("shared/sub/p.vhd"));
+        touch(&dir.path().join("shared/notes.txt"));
+        touch(&dir.path().join("other/q.vhd"));
+        let mut config = Config::default();
+        config
+            .project
+            .libraries
+            .insert("foo".into(), vec!["../shared/**/*.vhd".into()]);
+        let (sources, _) = collect_project(&root, &config).unwrap();
+        assert_eq!(
+            sources,
+            vec![
+                root.join("rtl/top.vhd"),
+                dir.path().join("shared/sub/p.vhd")
+            ]
+        );
+        assert_eq!(
+            explicit::relative(&root, &sources[1]).unwrap(),
+            "../shared/sub/p.vhd"
+        );
+        // The server's own watcher lists them too.
+        assert!(
+            collect_watched(&root, &config)
+                .unwrap()
+                .contains(&sources[1])
+        );
+        assert_eq!(
+            outside_dirs(&root, &config, &[]),
+            vec![dir.path().join("shared")]
+        );
     }
 
     #[test]

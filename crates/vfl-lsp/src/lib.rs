@@ -234,6 +234,13 @@ pub fn run(connection: &Connection) -> Result<()> {
         .and_then(|w| w.did_change_watched_files)
         .and_then(|d| d.dynamic_registration)
         .unwrap_or(false);
+    let relative_patterns = params
+        .capabilities
+        .workspace
+        .as_ref()
+        .and_then(|w| w.did_change_watched_files)
+        .and_then(|d| d.relative_pattern_support)
+        .unwrap_or(false);
 
     // `lsp_server` hands messages over a rendezvous channel, which always
     // looks empty: read them into a queue of our own so the loop can see
@@ -290,6 +297,7 @@ pub fn run(connection: &Connection) -> Result<()> {
         server.warn(&error)?;
     }
     if watch {
+        server.relative_patterns = relative_patterns;
         server.register_watchers()?;
     }
     server.publish()?;
@@ -395,6 +403,11 @@ struct Server<'a> {
     late: bool,
     /// The open FPGA vendor files, linted apart from the project.
     vendor: vendor::Documents,
+    /// The library folders outside the root that the editor watches for
+    /// the server, if it watches files for it.
+    watched_outside: Option<Vec<PathBuf>>,
+    /// Whether the editor takes watchers relative to a folder.
+    relative_patterns: bool,
 }
 
 /// The internal notification the analyzer wakes the server with when an
@@ -450,6 +463,8 @@ impl<'a> Server<'a> {
             quiet_until: None,
             late: false,
             vendor: vendor::Documents::default(),
+            watched_outside: None,
+            relative_patterns: false,
         }
     }
 
@@ -458,6 +473,11 @@ impl<'a> Server<'a> {
         if std::mem::take(&mut self.reload) {
             self.changed_files.clear();
             self.world.reload();
+            // The library folders outside the root may have changed with
+            // the config.
+            if self.watched_outside.is_some() {
+                let _ = self.register_watchers();
+            }
         } else if !self.changed_files.is_empty() {
             let mut paths = std::mem::take(&mut self.changed_files);
             paths.sort();
@@ -722,7 +742,42 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// Asks the editor to watch the project's files, and the library
+    /// folders outside its root (again when they changed).
     fn register_watchers(&mut self) -> Result<()> {
+        const SOURCES: &str = "**/*.{vhd,vhdl,vho,vht,v,vh,sv,svh}";
+        let project = &self.world.project;
+        let outside =
+            vfl_project::outside_dirs(&self.world.root.dir, &project.config, &project.tool_files);
+        match self.watched_outside.replace(outside.clone()) {
+            Some(previous) if previous == outside => return Ok(()),
+            Some(_) => self.send_request(
+                "client/unregisterCapability",
+                lsp_types::UnregistrationParams {
+                    unregisterations: vec![lsp_types::Unregistration {
+                        id: "vfl-watch".into(),
+                        method: n::DidChangeWatchedFiles::METHOD.into(),
+                    }],
+                },
+            )?,
+            None => {}
+        }
+        let relative = self.relative_patterns;
+        let outside_watchers = outside.iter().filter_map(|dir| {
+            let glob_pattern = if relative {
+                GlobPattern::Relative(lsp_types::RelativePattern {
+                    base_uri: OneOf::Right(lsp_types::Url::from_directory_path(dir).ok()?),
+                    pattern: SOURCES.into(),
+                })
+            } else {
+                let dir = dir.to_string_lossy().replace('\\', "/");
+                GlobPattern::String(format!("{}/{SOURCES}", dir.trim_end_matches('/')))
+            };
+            Some(FileSystemWatcher {
+                glob_pattern,
+                kind: None,
+            })
+        });
         let watchers = [
             "**/*.{vhd,vhdl,vho,vht}",
             "**/*.{v,vh,sv,svh}",
@@ -735,6 +790,7 @@ impl<'a> Server<'a> {
             glob_pattern: GlobPattern::String(glob.to_string()),
             kind: None,
         })
+        .chain(outside_watchers)
         .collect();
         let params = RegistrationParams {
             registrations: vec![Registration {
@@ -745,12 +801,13 @@ impl<'a> Server<'a> {
                 )?),
             }],
         };
+        self.send_request("client/registerCapability", params)
+    }
+
+    /// Sends a request to the editor, whose answer is not waited for.
+    fn send_request(&mut self, method: &str, params: impl serde::Serialize) -> Result<()> {
         self.next_request += 1;
-        let request = Request::new(
-            self.next_request.into(),
-            "client/registerCapability".into(),
-            params,
-        );
+        let request = Request::new(self.next_request.into(), method.into(), params);
         self.connection.sender.send(Message::Request(request))?;
         Ok(())
     }
@@ -1308,6 +1365,58 @@ mod tests {
                 && n.params["uri"] == json!(Url::from_file_path(&path).unwrap())))
             .count();
         assert_eq!(count, 1);
+    }
+
+    /// Library folders outside the root are watched too, and their new
+    /// files join the project.
+    #[test]
+    fn library_folders_outside_the_root_are_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = world::tests::real_dir(dir.path());
+        let root = top.join("proj");
+        std::fs::create_dir_all(root.join("rtl")).unwrap();
+        std::fs::create_dir_all(top.join("shared/sub")).unwrap();
+        std::fs::write(
+            root.join("vfl.toml"),
+            "root = true\n[project.libraries]\nfoo = [\"../shared/**/*.vhd\"]\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("rtl/a.vhd"), "entity a is\nend entity;\n").unwrap();
+        std::fs::write(top.join("shared/p.vhd"), "package p is\nend package;\n").unwrap();
+        let (server, client) = Connection::memory();
+        let (_, inbox) = mpsc::channel();
+        let mut server = Server::new(&server, inbox, World::new(&root));
+        assert_eq!(server.world.project.files.len(), 2);
+        server.relative_patterns = true;
+        server.register_watchers().unwrap();
+        let Message::Request(register) = client.receiver.try_recv().unwrap() else {
+            panic!("a registration");
+        };
+        let watchers = &register.params["registrations"][0]["registerOptions"]["watchers"];
+        let base = Url::from_directory_path(top.join("shared")).unwrap();
+        assert!(
+            watchers
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["globPattern"]["baseUri"] == json!(base)),
+            "{watchers}"
+        );
+        // Unchanged folders: no new registration.
+        server.register_watchers().unwrap();
+        assert!(client.receiver.try_recv().is_err());
+
+        let new = top.join("shared/sub/q.vhd");
+        std::fs::write(&new, "package q is\nend package;\n").unwrap();
+        let ignored = top.join("elsewhere.vhd");
+        std::fs::write(&ignored, "package r is\nend package;\n").unwrap();
+        step(
+            &mut server,
+            &client,
+            vec![watched(&[(&new, 1)]), watched(&[(&ignored, 1)])],
+        );
+        assert!(server.world.project.file_index(&new).is_some());
+        assert!(server.world.project.file_index(&ignored).is_none());
     }
 
     /// The client of [`run`] on another thread, for its whole life.

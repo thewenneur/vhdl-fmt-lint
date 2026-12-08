@@ -343,9 +343,7 @@ impl Project {
         (self.files.iter().map(|f| &f.path))
             .chain(self.verilog.iter().map(|f| &f.path))
             .map(|path| {
-                path.strip_prefix(root)
-                    .map(path_to_slash)
-                    .unwrap_or_else(|_| path_to_slash(path))
+                crate::explicit::relative(root, path).unwrap_or_else(|| path_to_slash(path))
             })
             .collect()
     }
@@ -701,6 +699,48 @@ mod tests {
         })
         .unwrap();
         assert_eq!(project.libraries[0][0].0, "mylib");
+    }
+
+    #[test]
+    fn vhdl_ls_toml_and_tool_files_reach_outside_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        // Not canonicalized: on Windows that gives a `\\?\` path, which
+        // nobody writes in a vhdl_ls.toml.
+        let top = dir.path().to_owned();
+        let root = top.join("proj");
+        for (name, text) in [
+            ("proj/src/a.vhd", "entity a is end;"),
+            ("uvvm/util/p.vhd", "package p is end;"),
+            ("ip/core.vhd", "entity core is end;"),
+            ("ip/other.vhd", "entity other is end;"),
+        ] {
+            fs::create_dir_all(top.join(name).parent().unwrap()).unwrap();
+            fs::write(top.join(name), text).unwrap();
+        }
+        let uvvm = top.join("uvvm").display().to_string().replace('\\', "/");
+        fs::write(
+            root.join("vhdl_ls.toml"),
+            format!("[libraries]\nuvvm_util.files = ['{uvvm}/**/*.vhd']\n"),
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("sim")).unwrap();
+        fs::write(root.join("sim/files.f"), "-work ip\n../../ip/core.vhd\n").unwrap();
+        let project = Project::load(ProjectRoot {
+            dir: root.clone(),
+            kind: RootKind::Vcs,
+        })
+        .unwrap();
+        assert_eq!(
+            libraries_of(&project, &top, "uvvm/util/p.vhd"),
+            ["uvvm_util"]
+        );
+        assert_eq!(libraries_of(&project, &top, "ip/core.vhd"), ["ip"]);
+        // Only what the lists name is loaded.
+        assert!(project.file_index(&top.join("ip/other.vhd")).is_none());
+        assert_eq!(
+            crate::outside_dirs(&root, &project.config, &project.tool_files),
+            [top.join("ip"), top.join("uvvm")]
+        );
     }
 
     #[test]

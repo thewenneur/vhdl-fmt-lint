@@ -353,11 +353,14 @@ impl World {
             (project.file_index(p).is_some() || project.verilog_index(p).is_some())
                 && !self.outside.contains(p)
         };
+        let root = &self.root.dir;
+        // Library folders outside the root, from `[project.libraries]`.
+        let outside = vfl_project::outside_dirs(root, &project.config, &project.tool_files);
         let new: Vec<&PathBuf> = paths
             .iter()
             .filter(|p| {
                 !self.overlays.contains_key(*p)
-                    && p.starts_with(&self.root.dir)
+                    && (p.starts_with(root) || outside.iter().any(|d| p.starts_with(d)))
                     && !loaded(p)
                     && p.is_file()
             })
@@ -375,8 +378,12 @@ impl World {
             .filter_map(|p| p.parent())
             .collect();
         let dirs: FxHashSet<&Path> = new.iter().filter_map(|p| p.parent()).collect();
-        let root = &self.root.dir;
-        let found: Vec<PathBuf> = if dirs.iter().all(|d| walked.contains(d)) {
+        // A directory outside the root is not listed alone: its files
+        // belong to the project only as its library globs take them.
+        let found: Vec<PathBuf> = if dirs
+            .iter()
+            .all(|d| walked.contains(d) && d.starts_with(root))
+        {
             dirs.iter()
                 .flat_map(|dir| {
                     vfl_project::collect_project_in(root, dir, &project.config).unwrap_or_default()
