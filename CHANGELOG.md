@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Notepad++ updates**: the plugin reads the latest version from the `releases/latest`
+  redirect instead of the GitHub API, whose limit of 60 requests an hour per IP failed
+  silently. New **Plugins > vfl > Check for updates now** reports every outcome, network
+  errors included, which the automatic check at startup keeps quiet.
+
 ## [0.18.1] - 2026-12-08
 
 ### Fixed

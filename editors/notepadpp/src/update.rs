@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-pub const LATEST: &str = "https://api.github.com/repos/thewenneur/vhdl-fmt-lint/releases/latest";
+/// Redirects to the latest release's tag page: read from its `location`
+/// header rather than the API, which allows 60 requests an hour per IP.
+pub const LATEST: &str = "https://github.com/thewenneur/vhdl-fmt-lint/releases/latest";
 const RELEASES: &str = "https://github.com/thewenneur/vhdl-fmt-lint/releases/download";
 
 /// Whether version `a` (`x.y.z`) comes after `b`.
@@ -20,10 +22,15 @@ pub fn is_newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
-/// The version of the latest release, from the GitHub API's answer.
-pub fn latest_version(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let version = value.get("tag_name")?.as_str()?.strip_prefix('v')?;
+/// The version of the latest release, from the headers of [`LATEST`].
+pub fn latest_version(headers: &str) -> Option<String> {
+    let location = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("location")
+            .then(|| value.trim())
+    })?;
+    let version = location.rsplit_once("/tag/v")?.1;
     let valid = version.split('.').count() == 3
         && version
             .split('.')
@@ -75,11 +82,17 @@ pub enum Outcome {
 }
 
 /// Installs the latest release over `dll` when it is newer than `current`.
-/// `get` downloads a URL; `extract` takes `vfl_npp/vfl_npp.dll` out of a
-/// release zip.
-pub fn update(dll: &Path, current: &str, get: Fetch, extract: Extract) -> Result<Outcome, String> {
-    let json = String::from_utf8_lossy(&get(LATEST)?).into_owned();
-    let latest = latest_version(&json).ok_or("the latest release has no version tag")?;
+/// `head` gives the response headers of a URL, unfollowed; `get` downloads
+/// a URL; `extract` takes `vfl_npp/vfl_npp.dll` out of a release zip.
+pub fn update(
+    dll: &Path,
+    current: &str,
+    head: Fetch,
+    get: Fetch,
+    extract: Extract,
+) -> Result<Outcome, String> {
+    let headers = String::from_utf8_lossy(&head(LATEST)?).into_owned();
+    let latest = latest_version(&headers).ok_or("GitHub named no latest release")?;
     if !is_newer(&latest, current) {
         return Ok(Outcome::UpToDate);
     }
@@ -161,12 +174,15 @@ mod tests {
         assert!(is_newer("0.15.10", "0.15.9"));
         assert!(!is_newer("0.15.0", "0.15.0"));
         assert!(!is_newer("0.14.1", "0.15.0"));
-        assert_eq!(
-            latest_version(r#"{"tag_name":"v1.2.3"}"#).as_deref(),
-            Some("1.2.3")
-        );
-        assert_eq!(latest_version(r#"{"tag_name":"nightly"}"#), None);
-        assert_eq!(latest_version(r#"{"tag_name":"v1.2"}"#), None);
+        let headers = |tag: &str| {
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: https://github.com/o/r/releases/tag/{tag}\r\n\r\n"
+            )
+        };
+        assert_eq!(latest_version(&headers("v1.2.3")).as_deref(), Some("1.2.3"));
+        assert_eq!(latest_version(&headers("nightly")), None);
+        assert_eq!(latest_version(&headers("v1.2")), None);
+        assert_eq!(latest_version("HTTP/1.1 200 OK\r\n\r\n"), None);
     }
 
     /// The tests that update share the staged file in the temp directory.
@@ -175,7 +191,7 @@ mod tests {
     fn serve(zip: &'static [u8], sum: String) -> impl Fn(&str) -> Result<Vec<u8>, String> {
         move |url: &str| {
             Ok(if url == LATEST {
-                br#"{"tag_name":"v99.0.0"}"#.to_vec()
+                b"location: https://github.com/o/r/releases/tag/v99.0.0\r\n".to_vec()
             } else if url.ends_with("/SHA256SUMS") {
                 format!("{sum}  {}\n", asset("99.0.0")).into_bytes()
             } else {
@@ -199,17 +215,17 @@ mod tests {
         // Up to date: nothing is downloaded but the version.
         let up_to_date = |url: &str| {
             assert_eq!(url, LATEST);
-            Ok(br#"{"tag_name":"v0.1.0"}"#.to_vec())
+            Ok(b"location: https://github.com/o/r/releases/tag/v0.1.0\r\n".to_vec())
         };
         assert_eq!(
-            update(&dll, "0.1.0", &up_to_date, &extract),
+            update(&dll, "0.1.0", &up_to_date, &up_to_date, &extract),
             Ok(Outcome::UpToDate)
         );
 
         // A zip that does not match its checksum is not installed.
         let bad = serve(b"wen", "0".repeat(64));
         assert!(
-            update(&dll, "0.1.0", &bad, &extract)
+            update(&dll, "0.1.0", &bad, &bad, &extract)
                 .unwrap_err()
                 .contains("does not match")
         );
@@ -217,7 +233,7 @@ mod tests {
 
         let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
         assert_eq!(
-            update(&dll, "0.1.0", &good, &extract),
+            update(&dll, "0.1.0", &good, &good, &extract),
             Ok(Outcome::Installed("99.0.0".into()))
         );
         assert_eq!(std::fs::read(&dll).unwrap(), b"new");
@@ -239,7 +255,7 @@ mod tests {
         }
         let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
         let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
-        let outcome = update(&dll, "0.1.0", &good, &extract);
+        let outcome = update(&dll, "0.1.0", &good, &good, &extract);
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         let Ok(Outcome::NeedsAdmin { version, staged }) = outcome else {
             panic!("{outcome:?}");
@@ -279,7 +295,7 @@ mod tests {
         let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
         let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
         assert_eq!(
-            update(&dll, "0.1.0", &good, &extract),
+            update(&dll, "0.1.0", &good, &good, &extract),
             Ok(Outcome::Installed("99.0.0".into()))
         );
         assert_eq!(std::fs::read(&dll).unwrap(), b"new");
