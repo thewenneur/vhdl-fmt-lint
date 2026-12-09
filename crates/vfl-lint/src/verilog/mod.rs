@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use vfl_sema::{Analysis, ForeignModule};
+use vfl_sema::{Analysis, ForeignModule, foreign_key};
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::Finding;
@@ -77,6 +77,18 @@ impl Exports {
         let root = &parse.expanded_syntax();
         let file = Scope::collect(root);
         out.globals = file.decls.iter().map(|d| d.name.clone()).collect();
+        // A primitive, a checker and an `extern` module can be instantiated.
+        let instantiable = |n: &SyntaxNode| {
+            matches!(
+                n.kind(),
+                K::PRIMITIVE_DECL | K::CHECKER_DECL | K::EXTERN_DECL
+            )
+        };
+        for declaration in root.children().filter(instantiable) {
+            if let Some(name) = all_tokens(&declaration).find(|t| scope::is_ident(t.kind())) {
+                out.globals.push(scope::ident(&name));
+            }
+        }
         out.names.extend(out.globals.iter().cloned());
         out.imports.extend(file.imports.iter().cloned());
         for unit in root.descendants().filter(|n| is_unit(n.kind())) {
@@ -132,6 +144,35 @@ impl Exports {
 }
 
 /// What the Verilog files of a project declare, for the rules of each.
+/// A module an instance instantiates.
+#[derive(Clone, Copy, Hash)]
+pub struct Target<'p> {
+    pub module: &'p ForeignModule,
+    /// Whether it is a VHDL entity, whose names have no case.
+    pub vhdl: bool,
+}
+
+impl Target<'_> {
+    fn same(&self, declared: &str, written: &str) -> bool {
+        if self.vhdl {
+            foreign_key(declared) == foreign_key(written)
+        } else {
+            declared == written
+        }
+    }
+
+    /// The index of the port `name`.
+    pub fn port(&self, name: &str) -> Option<usize> {
+        let ports = &self.module.ports;
+        ports.iter().position(|p| self.same(&p.name, name))
+    }
+
+    pub fn has_parameter(&self, name: &str) -> bool {
+        let generics = &self.module.generics;
+        generics.iter().any(|g| self.same(&g.name, name))
+    }
+}
+
 pub struct Project<'a> {
     files: Vec<(PathBuf, Arc<Exports>)>,
     packages: FxHashMap<String, Vec<String>>,
@@ -141,6 +182,12 @@ pub struct Project<'a> {
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
+    /// The VHDL entities the Verilog files instantiate, by name in lower
+    /// case. `None` for a name two libraries have.
+    entities: FxHashMap<String, Option<ForeignModule>>,
+    /// The units declared more than once in a library, by whether they
+    /// are packages and by name: the files that declare each.
+    duplicates: FxHashMap<(bool, String), Vec<usize>>,
     /// The files that another file includes.
     included: FxHashSet<PathBuf>,
     /// A hash of what every file sees: the globals and the units.
@@ -176,13 +223,67 @@ impl<'a> Project<'a> {
         // A module defined twice (two test benches), or whose macros may
         // declare more ports and parameters, is not looked up.
         let mut modules: FxHashMap<&str, Option<&ForeignModule>> = FxHashMap::default();
-        for id in 0..analysis.files().len() {
-            for module in analysis.foreign_modules(id as u32).unwrap_or(&[]) {
+        let mut libraries: FxHashMap<&Path, &[String]> = FxHashMap::default();
+        for (id, file) in analysis.files().iter().enumerate() {
+            let Some(foreign) = analysis.foreign_modules(id as u32) else {
+                continue;
+            };
+            libraries.insert(&file.path, &file.libraries);
+            for module in foreign {
                 let known = !open.contains(module.name.as_str());
                 modules
                     .entry(module.name.as_str())
                     .and_modify(|m| *m = None)
                     .or_insert(known.then_some(module));
+            }
+        }
+        // The units declared more than once in a library: a package and a
+        // module may share a name.
+        let mut declared: FxHashMap<(bool, &str), Vec<usize>> = FxHashMap::default();
+        for (index, (_, exports)) in files.iter().enumerate() {
+            for name in &exports.units {
+                let package = exports.packages.iter().any(|(p, _)| p == name);
+                declared.entry((package, name)).or_default().push(index);
+            }
+        }
+        let mut duplicates: FxHashMap<(bool, String), Vec<usize>> = FxHashMap::default();
+        for ((package, name), list) in declared {
+            let library = |i: usize| libraries.get(files[i].0.as_path()).copied();
+            let shared = |a: usize, b: usize| match (library(a), library(b)) {
+                (Some(a), Some(b)) => a.iter().any(|l| b.contains(l)),
+                _ => true,
+            };
+            let clash = |&a: &usize| list.iter().filter(|&&b| shared(a, b)).count() > 1;
+            let clashing: Vec<usize> = list.iter().copied().filter(clash).collect();
+            if !clashing.is_empty() {
+                duplicates.insert((package, name.to_owned()), clashing);
+            }
+        }
+        // The VHDL entities the Verilog files instantiate, as modules. A
+        // project without VHDL files, or whose Verilog files instantiate
+        // only Verilog, looks nothing up.
+        let mut entities: FxHashMap<String, Option<ForeignModule>> = FxHashMap::default();
+        if !analysis.user_files().is_empty() {
+            let wanted: FxHashSet<String> = (files.iter())
+                .flat_map(|(_, e)| &e.instantiated)
+                .filter(|name| !units.contains(*name))
+                .map(|name| foreign_key(name))
+                .collect();
+            for (unit, info) in analysis.units().iter().enumerate() {
+                let file = &analysis.files()[info.file as usize];
+                if wanted.is_empty()
+                    || info.kind != vfl_sema::DeclKind::Entity
+                    || file.builtin
+                    || file.foreign.is_some()
+                    || !wanted.contains(&info.name)
+                {
+                    continue;
+                }
+                let module = analysis.entity_as_module(unit as u32);
+                entities
+                    .entry(info.name.clone())
+                    .and_modify(|m| *m = None)
+                    .or_insert(module);
             }
         }
         let mut sorted_globals: Vec<&String> = globals.iter().collect();
@@ -209,6 +310,8 @@ impl<'a> Project<'a> {
             globals,
             units,
             modules,
+            entities,
+            duplicates,
             included,
             shared: hasher.finish(),
         }
@@ -249,8 +352,43 @@ impl<'a> Project<'a> {
             .map(|(_, e)| &**e)
     }
 
-    pub fn module(&self, name: &str) -> Option<&'a ForeignModule> {
-        self.modules.get(name).copied().flatten()
+    /// The module `name` instantiates: a Verilog module, or else a VHDL
+    /// entity, whose names are compared without case.
+    pub fn module(&self, name: &str) -> Option<Target<'_>> {
+        match self.modules.get(name) {
+            Some(module) => module.map(|module| Target {
+                module,
+                vhdl: false,
+            }),
+            None => {
+                let module = self.entities.get(&foreign_key(name))?.as_ref()?;
+                Some(Target { module, vhdl: true })
+            }
+        }
+    }
+
+    /// Whether `name` is something of the project an instantiation can
+    /// name: a unit, a primitive, or a VHDL entity.
+    pub fn instantiable(&self, name: &str) -> bool {
+        self.units.contains(name)
+            || self.globals.contains(name)
+            || (!self.entities.is_empty() && self.entities.contains_key(&foreign_key(name)))
+    }
+
+    /// The other files of its library that declare the unit `name` of the
+    /// file at `path` too, and whether that file declares it again.
+    pub fn duplicates(&self, path: &Path, package: bool, name: &str) -> (Vec<&Path>, bool) {
+        let Some(files) = self.duplicates.get(&(package, name.to_owned())) else {
+            return (Vec::new(), false);
+        };
+        let mut others: Vec<&Path> = (files.iter())
+            .map(|&i| self.files[i].0.as_path())
+            .filter(|p| *p != path)
+            .collect();
+        others.sort();
+        others.dedup();
+        let own = files.iter().filter(|&&i| self.files[i].0 == path).count();
+        (others, own > 1)
     }
 
     /// A hash of what the findings of the file at `path` depend on beyond
@@ -270,6 +408,10 @@ impl<'a> Project<'a> {
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);
+        }
+        for name in &exports.units {
+            let package = exports.packages.iter().any(|(p, _)| p == name);
+            self.duplicates(path, package, name).hash(&mut hasher);
         }
         // The packages and interfaces it names, and those they name.
         let mut seen = FxHashSet::default();
@@ -449,6 +591,9 @@ fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Find
     if enabled("verilog/default-nettype") {
         default_nettype(ctx, &units, out);
     }
+    if enabled(vfl_sema::codes::DUPLICATE_UNIT) {
+        duplicate_units(ctx, &units, out);
+    }
     for node in units {
         if enabled("style/process-label") {
             process_labels(&node, out);
@@ -505,6 +650,60 @@ fn file_name(ctx: &Context, units: &[SyntaxNode], out: &mut Vec<Finding>) {
             *range,
             format!(
                 "file name does not match the unit it declares; expected `{first}.{extension}`"
+            ),
+        ));
+    }
+}
+
+/// Units of the file that it, or another file of its library, declares
+/// again.
+fn duplicate_units(ctx: &Context, units: &[SyntaxNode], out: &mut Vec<Finding>) {
+    let top = |u: &&SyntaxNode| u.parent().is_some_and(|p| p.kind() == K::SOURCE_FILE);
+    let named: Vec<(&SyntaxNode, SyntaxToken)> = (units.iter().filter(top))
+        .filter_map(|u| Some((u, name_token(u)?)))
+        .collect();
+    for (unit, name) in &named {
+        let package = unit.kind() == K::PACKAGE_DECL;
+        let (files, again) = ctx
+            .project
+            .duplicates(ctx.path, package, &scope::ident(name));
+        let mut places: Vec<String> = Vec::new();
+        if again {
+            let same = |(u, n): &&(&SyntaxNode, SyntaxToken)| {
+                u != unit && (u.kind() == K::PACKAGE_DECL) == package && n.text() == name.text()
+            };
+            for (_, other) in named.iter().filter(same) {
+                places.push(format!("at line {}", ctx.line(other.text_range().start())));
+            }
+        }
+        // Each file from where its path leaves that of this one.
+        let shown = 3;
+        for file in files.iter().take(shown) {
+            let common = (file.components().zip(ctx.path.components()))
+                .take_while(|(a, b)| a == b)
+                .count();
+            let rest: std::path::PathBuf = file.components().skip(common).collect();
+            places.push(format!("in `{}`", rest.display()));
+        }
+        if files.len() > shown {
+            places.push(format!("and in {} more files", files.len() - shown));
+        }
+        if places.is_empty() {
+            continue;
+        }
+        let what = match unit.kind() {
+            K::PACKAGE_DECL => "package",
+            K::INTERFACE_DECL => "interface",
+            K::PROGRAM_DECL => "program",
+            _ => "module",
+        };
+        out.push(Finding::new(
+            vfl_sema::codes::DUPLICATE_UNIT,
+            name.text_range(),
+            format!(
+                "{what} `{}` is also declared {}",
+                scope::ident(name),
+                places.join(", ")
             ),
         ));
     }

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use vfl_syntax::TextRange;
 
-use crate::analysis::UnitResult;
+use crate::analysis::{Analysis, UnitResult};
 use crate::decl::{Decl, DeclId, DeclKind, FileId, Mode, Region, UnitId};
 
 /// A file of another language whose modules VHDL can instantiate.
@@ -37,6 +37,42 @@ pub struct ForeignModule {
     /// The parameters an instance can set, as generics.
     pub generics: Vec<ForeignObject>,
     pub ports: Vec<ForeignObject>,
+    /// What the module instantiates, for the analyses of the whole
+    /// project: a Verilog instance of a VHDL entity counts among the
+    /// entity's instances.
+    pub instances: Vec<ForeignInstance>,
+}
+
+/// An instance in a module of another language.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ForeignInstance {
+    /// The instantiated unit's name, as written.
+    pub module: String,
+    pub module_range: TextRange,
+    /// `(port, value)` of each connection. The port is empty for a
+    /// connection by position and `*` for `.*`. The value is the constant
+    /// the port is tied to, as VHDL writes it when a bit (`'1'`), and
+    /// `None` for anything else.
+    pub connections: Vec<(String, Option<String>)>,
+}
+
+impl ForeignInstance {
+    /// The constant a connected expression of Verilog is, if it is a
+    /// literal: `1'b1` is `'1'`, as VHDL ties a port to it.
+    pub fn constant(expression: &str) -> Option<String> {
+        let text = expression.trim();
+        let digits = text.split_once('\'').map_or(text, |(_, rest)| rest);
+        let literal = !text.is_empty()
+            && text.starts_with(|c: char| c.is_ascii_digit() || c == '\'')
+            && digits
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '?');
+        literal.then(|| match text.to_ascii_lowercase().as_str() {
+            "1'b0" | "1'h0" | "1'd0" => "'0'".to_owned(),
+            "1'b1" | "1'h1" | "1'd1" => "'1'".to_owned(),
+            other => other.to_owned(),
+        })
+    }
 }
 
 /// A parameter or a port of a module.
@@ -136,5 +172,56 @@ pub(crate) fn module_result(file: FileId, unit: UnitId, module: &ForeignModule) 
         decls,
         region,
         ..UnitResult::default()
+    }
+}
+
+impl Analysis {
+    /// The VHDL entity `unit` as a module of another language sees it:
+    /// its generics and ports, in order. A scalar port of a bit type is
+    /// one bit wide; the width of a vector is known when its bounds are
+    /// literal.
+    pub fn entity_as_module(&self, unit: UnitId) -> Option<ForeignModule> {
+        let decls = self.unit_decls(unit);
+        let entity = decls.first().filter(|d| d.kind == DeclKind::Entity)?;
+        let own = |d: &&Decl| d.parent == Some(DeclId { unit, index: 0 });
+        let object = |d: &Decl, mode, has_default| {
+            let bit = || {
+                let subtype = self.decl(d.subtype?)?;
+                matches!(subtype.name.as_str(), "std_logic" | "std_ulogic" | "bit").then_some(1)
+            };
+            ForeignObject {
+                name: d.spelling.clone(),
+                name_range: d.range,
+                range: d.full_range,
+                mode,
+                has_default,
+                width: d.width.or_else(bit),
+                value: d.value,
+                declaration: String::new(),
+            }
+        };
+        let mut module = ForeignModule {
+            name: entity.spelling.clone(),
+            name_range: entity.range,
+            range: entity.full_range,
+            generics: Vec::new(),
+            ports: Vec::new(),
+            instances: Vec::new(),
+        };
+        for d in decls.iter().filter(own) {
+            match d.kind {
+                DeclKind::Generic { has_default } => {
+                    module.generics.push(object(d, None, has_default));
+                }
+                DeclKind::GenericType | DeclKind::GenericSubprogram | DeclKind::GenericPackage => {
+                    module.generics.push(object(d, None, true));
+                }
+                DeclKind::Port { mode, has_default } => {
+                    module.ports.push(object(d, Some(mode), has_default));
+                }
+                _ => {}
+            }
+        }
+        Some(module)
     }
 }

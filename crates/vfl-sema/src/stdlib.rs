@@ -160,3 +160,20 @@ pub const VENDOR_LIBRARIES: &[&str] = &[
     "machxo2",
     "sb_ice40_components_syn",
 ];
+
+/// Whether `name` is a primitive the bundled vendor stubs declare
+/// (`IBUFDS`, `altsyncram`): a design instantiates it without its source.
+pub fn vendor_primitive(name: &str) -> bool {
+    static NAMES: std::sync::OnceLock<rustc_hash::FxHashSet<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        (VENDOR.iter())
+            .flat_map(|(_, _, text)| text.lines())
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next()?.eq_ignore_ascii_case("component"))
+                    .then(|| words.next().map(str::to_ascii_lowercase))?
+            })
+            .collect()
+    });
+    names.contains(&name.to_ascii_lowercase())
+}

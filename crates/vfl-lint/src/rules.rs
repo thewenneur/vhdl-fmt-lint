@@ -542,6 +542,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        "verilog/unknown-module",
+        "An instance names a module that no file of the project declares.",
+        Info,
+        Warn,
+        false,
+    ),
+    rule(
         "verilog/unconnected-input",
         "An instance leaves an input port of a project module without a default unconnected.",
         Off,

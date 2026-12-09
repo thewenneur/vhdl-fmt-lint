@@ -35,10 +35,22 @@ pub struct Found {
 }
 
 /// Lints `files` (name, text) together, with the rules `rules` on and the
-/// naming conventions of `lint` (a `[lint]` table).
+/// naming conventions of `lint` (a `[lint]` table). A `.vhd` file is
+/// analyzed with them and not linted.
 pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Found, Finding)> {
     let root = Path::new("/project");
     let config = Config::default();
+    let (vhdl, files): (Vec<_>, Vec<_>) = files.iter().partition(|(n, _)| n.ends_with(".vhd"));
+    let files = files.as_slice();
+    let vhdl = vhdl
+        .iter()
+        .map(|(name, text)| vfl_sema::FileInput {
+            path: root.join(name),
+            text: (*text).into(),
+            green: (vfl_syntax::parse(text, vfl_syntax::Standard::Vhdl2008).green()).clone(),
+            libraries: vec!["work".into()],
+        })
+        .collect();
     let parsed: Vec<VerilogFile> = files
         .iter()
         .map(|(name, text)| {
@@ -61,7 +73,7 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
             modules: f.foreign.clone(),
         })
         .collect();
-    let analysis = Analysis::with_foreign(Vec::new(), foreign);
+    let analysis = Analysis::with_foreign(vhdl, foreign);
     let exports: Vec<(PathBuf, Arc<Exports>)> = parsed
         .iter()
         .map(|f| {

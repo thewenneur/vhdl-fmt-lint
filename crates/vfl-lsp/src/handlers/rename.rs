@@ -120,7 +120,20 @@ pub(crate) fn rename_edits(
     if let Some(conflict) = refactor::rename_conflict(world, symbol, new_name) {
         return Err(format!("cannot rename to `{new_name}`: {conflict}"));
     }
-    Ok(rename_ranges(world, symbol)
+    let mut ranges = rename_ranges(world, symbol);
+    let verilog = verilog_ranges(world, symbol)?;
+    if !verilog.is_empty() {
+        let keyword =
+            vfl_verilog_syntax::SyntaxKind::keyword(new_name, vfl_verilog_syntax::Standard::Sv2023);
+        if new_name.starts_with('\\') || keyword.is_some() {
+            return Err(format!(
+                "cannot rename to `{new_name}`: a Verilog file names this too, and `{new_name}` \
+                 is not a name there"
+            ));
+        }
+        ranges.extend(verilog);
+    }
+    Ok(ranges
         .into_iter()
         .map(|(file, range)| (file, range, new_name.to_owned()))
         .collect())
@@ -167,4 +180,107 @@ pub(crate) fn rename_ranges(world: &World, symbol: &Symbol) -> Vec<(FileId, Text
     out.sort_by_key(|(f, r)| (*f, r.start()));
     out.dedup();
     out
+}
+
+/// What Verilog files name of the VHDL entities, ports and generics of
+/// `symbol`: the module of an instance of the entity, and the ports and
+/// parameters it connects by name. An error when an instance connects a
+/// port without writing its name, or from a macro: renaming would break it.
+fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRange)>, String> {
+    use vfl_sema::{DeclKind, foreign_key};
+    use vfl_verilog_syntax::SyntaxKind as K;
+
+    let Symbol::Decls(ids) = symbol else {
+        return Ok(Vec::new());
+    };
+    // (entity, port or generic, whether it is a generic).
+    let mut wanted: Vec<(&str, Option<(&str, bool)>)> = Vec::new();
+    for id in ids {
+        let Some(decl) = world.analysis.decl(*id) else {
+            continue;
+        };
+        let entity = |d: &vfl_sema::Decl| d.kind == DeclKind::Entity;
+        match decl.kind {
+            DeclKind::Entity => wanted.push((&decl.name, None)),
+            DeclKind::Port { .. } | DeclKind::Generic { .. } => {
+                let parent = decl.parent.and_then(|p| world.analysis.decl(p));
+                if let Some(parent) = parent.filter(|p| entity(p)) {
+                    let generic = matches!(decl.kind, DeclKind::Generic { .. });
+                    wanted.push((&parent.name, Some((&decl.name, generic))));
+                }
+            }
+            _ => {}
+        }
+    }
+    let verilog = &world.project.verilog;
+    let mut out = Vec::new();
+    for (entity, object) in wanted {
+        // A Verilog module of the name is what the instances name.
+        if (verilog.iter()).any(|f| f.modules.iter().any(|m| foreign_key(&m.name) == *entity)) {
+            continue;
+        }
+        for file in verilog {
+            let instantiates = (file.modules.iter())
+                .flat_map(|m| &m.instances)
+                .any(|i| foreign_key(&i.module) == *entity);
+            let Some(id) = world.analysis.file_id(&file.path).filter(|_| instantiates) else {
+                continue;
+            };
+            let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+            let expanded = file.parse.expanded();
+            let mut push = |range: TextRange| match expanded {
+                Some(e) if !e.written(range) => Err(format!(
+                    "`{name}` names this from a macro, which renaming does not change"
+                )),
+                Some(e) => Ok(out.push((id, e.range(range)))),
+                None => Ok(out.push((id, range))),
+            };
+            let ident = |k: K| matches!(k, K::IDENT | K::ESC_IDENT);
+            let root = file.parse.expanded_syntax();
+            for instantiation in root.descendants().filter(|n| n.kind() == K::INSTANTIATION) {
+                let module = (instantiation.first_child())
+                    .filter(|n| n.kind() == K::NAME_REF)
+                    .and_then(|n| n.first_token())
+                    .filter(|t| ident(t.kind()) && foreign_key(t.text()) == *entity);
+                let Some(module) = module else {
+                    continue;
+                };
+                let Some((object, generic)) = object else {
+                    push(module.text_range())?;
+                    continue;
+                };
+                let list = if generic {
+                    K::PARAM_VALUES
+                } else {
+                    K::INSTANCE
+                };
+                let connections = (instantiation.children())
+                    .filter(|n| n.kind() == list)
+                    .flat_map(|l| l.children().filter(|n| n.kind() == K::CONNECTION));
+                for connection in connections {
+                    let has = |kind: K| connection.children_with_tokens().any(|e| e.kind() == kind);
+                    if has(K::DOT_STAR) {
+                        return Err(format!(
+                            "`{name}` connects the ports of `{entity}` with `.*`, by their names"
+                        ));
+                    }
+                    let connected = (connection.children())
+                        .find(|n| n.kind() == K::NAME)
+                        .and_then(|n| n.first_token())
+                        .filter(|t| has(K::DOT) && foreign_key(t.text()) == object);
+                    let Some(connected) = connected else {
+                        continue;
+                    };
+                    if !has(K::LPAREN) {
+                        return Err(format!(
+                            "`{name}` connects `{object}` with `.{}`, to the signal of that name",
+                            connected.text()
+                        ));
+                    }
+                    push(connected.text_range())?;
+                }
+            }
+        }
+    }
+    Ok(out)
 }
