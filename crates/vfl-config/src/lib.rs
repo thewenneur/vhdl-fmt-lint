@@ -521,6 +521,8 @@ pub struct FormatConfig {
     pub declaration_case: DeclarationCase,
     /// Blank lines around `begin`, `end`, processes and declaration groups.
     pub blank_lines: BlankLinesConfig,
+    /// Layout choices only Verilog and SystemVerilog have.
+    pub verilog: VerilogFormatConfig,
 }
 
 impl Default for FormatConfig {
@@ -551,6 +553,7 @@ impl Default for FormatConfig {
             align: AlignConfig::default(),
             declaration_case: DeclarationCase::default(),
             blank_lines: BlankLinesConfig::default(),
+            verilog: VerilogFormatConfig::default(),
         }
     }
 }
@@ -757,6 +760,31 @@ impl BlankLinesConfig {
     pub fn is_empty(&self) -> bool {
         *self == BlankLinesConfig::default()
     }
+}
+
+/// `[format.verilog]`: layout choices only Verilog and SystemVerilog have.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VerilogFormatConfig {
+    /// Where the `begin` of a block goes after `if (...)`, `else`, a loop,
+    /// `always` or the label of a case item.
+    pub begin: Placement,
+    /// Where `else` goes after `end`.
+    #[serde(rename = "else")]
+    pub else_: Placement,
+}
+
+/// Where a keyword goes after what it follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    /// Where it is written.
+    #[default]
+    Preserve,
+    /// On the line of what it follows: `if (a) begin`, `end else`.
+    SameLine,
+    /// On a line of its own.
+    OwnLine,
 }
 
 /// A number of blank lines: exactly `n`, or a range.

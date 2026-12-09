@@ -99,7 +99,10 @@ printf '%s\n' \
   'after_begin = 0' \
   'before_end = { max = 0 }' \
   'before_process = { min = 1 }' \
-  'between_declaration_groups = 1' >"$alt_config"
+  'between_declaration_groups = 1' \
+  '[format.verilog]' \
+  'begin = "same-line"' \
+  'else = "same-line"' >"$alt_config"
 # Leading separators, with lists broken up and laid out as written.
 leading_config=$(mktemp)
 trap 'rm -f "$alt_config" "$leading_config"' EXIT
@@ -108,7 +111,10 @@ printf '%s\n' \
   'style = "leading-comma"' \
   'max_width = 60' \
   'operator_position = "leading"' \
-  'association_list = "preserve"' >"$leading_config"
+  'association_list = "preserve"' \
+  '[format.verilog]' \
+  'begin = "own-line"' \
+  'else = "own-line"' >"$leading_config"
 for config in "" "--config $alt_config" "--config $leading_config"; do
   # shellcheck disable=SC2086 # $config is meant to split.
   {

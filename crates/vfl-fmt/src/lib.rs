@@ -47,6 +47,7 @@
 mod align;
 mod elems;
 mod escape;
+mod kept;
 mod kinds;
 mod lang;
 mod layout;
@@ -108,7 +109,7 @@ pub fn format(text: &str, config: &FormatConfig, std: Standard) -> Result<String
 /// decide how macro uses parse.
 ///
 /// Verilog is case sensitive: `keyword_case` and `identifier_case` do not
-/// apply, nor do `end_label` and `end_keyword`.
+/// apply, nor does `end_keyword`. `end_label` applies to SystemVerilog.
 pub fn format_verilog(
     text: &str,
     config: &FormatConfig,
@@ -210,7 +211,7 @@ pub(crate) fn lay_out<L: Lang>(
 ) -> Result<Option<Laid<L>>, FormatError> {
     let whole = window.is_none();
     let elems = elems::collect(root, config, window);
-    let mut elems = L::edit_end_clauses(elems, config);
+    let mut elems = L::edit_end_clauses(elems, config, std);
     if !config.declaration_case.is_empty() {
         L::apply_declaration_case(&mut elems, root, config);
     }
@@ -233,7 +234,15 @@ pub(crate) fn lay_out<L: Lang>(
         line.verbatim = protected[line.start..line.end].iter().any(|&p| p);
     }
     layout::indent_before_verbatim(&elems, &an, &mut lines, &line_of, config);
-    let (pads, runs) = align::align(&elems, &an, &mut lines, &line_of, &config.align);
+    let (pads, runs) = align::align(
+        &elems,
+        &an,
+        &mut lines,
+        &line_of,
+        &config.align,
+        config.max_width as usize,
+    );
+    L::reindent_kept(&mut elems, &an, &lines, &line_of, &pads, config, std);
     let (raw, positions) = layout::render(&elems, &an, &lines, &pads, config);
     let mut out = String::new();
     if whole {
@@ -245,8 +254,8 @@ pub(crate) fn lay_out<L: Lang>(
                 error.message
             )));
         }
-        let before = verify::fingerprint(root);
-        let after = verify::fingerprint(&reparsed);
+        let before = verify::fingerprint(root, std);
+        let after = verify::fingerprint(&reparsed, std);
         if before != after {
             return Err(FormatError::Internal(verify::first_difference(
                 &before, &after,

@@ -251,6 +251,33 @@
           "type": "boolean",
           "default": true
         },
+        "verilog": {
+          "type": "object",
+          "description": "Settings that only Verilog and SystemVerilog files have.",
+          "properties": {
+            "begin": {
+              "description": "Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `\"same-line\"` (`if (x) begin`), `\"own-line\"` (on the next line, under the `if`) or `\"preserve\"` (where it is written).",
+              "type": "string",
+              "enum": [
+                "preserve",
+                "same-line",
+                "own-line"
+              ],
+              "default": "preserve"
+            },
+            "else": {
+              "description": "Where an `else` that follows `end` goes: `\"same-line\"` (`end else`), `\"own-line\"` or `\"preserve\"`.",
+              "type": "string",
+              "enum": [
+                "preserve",
+                "same-line",
+                "own-line"
+              ],
+              "default": "preserve"
+            }
+          },
+          "additionalProperties": false
+        },
         "align": {
           "type": "object",
           "description": "Column alignment.",

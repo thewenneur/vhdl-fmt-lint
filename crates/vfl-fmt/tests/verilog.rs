@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use vfl_config::{AlignConfig, AlignScope, Config, FormatConfig};
+use vfl_config::{AlignConfig, AlignScope, Config, FormatConfig, Style};
 use vfl_fmt::{FormatError, apply_edits, format_ranges_verilog, format_verilog};
 use vfl_verilog_syntax::{Options, Standard};
 
@@ -69,12 +69,23 @@ fn config(toml: &str) -> FormatConfig {
     config
 }
 
+/// Each file in each style: the default one is the snapshot without a
+/// name.
 #[test]
 fn snapshots() {
     insta::glob!("verilog_data/*.*v", |path| {
         let text = std::fs::read_to_string(path).unwrap();
-        let out = format_verilog(&text, &FormatConfig::default(), &options(path)).unwrap();
-        insta::assert_snapshot!(out);
+        let options = options(path);
+        for style in Style::ALL {
+            let config = FormatConfig::preset(style);
+            let out = format_verilog(&text, &config, &options).unwrap_or_else(|e| panic!("{e}"));
+            let again = format_verilog(&out, &config, &options).unwrap();
+            assert_eq!(again, out, "{} is not stable", style.name());
+            match style {
+                Style::Default => insta::assert_snapshot!(out),
+                _ => insta::assert_snapshot!(style.name(), out),
+            }
+        }
     });
 }
 
@@ -167,9 +178,231 @@ fn ports_and_connections_line_up() {
 }
 
 #[test]
-fn code_that_is_not_compiled_is_kept() {
-    let text = "module m;\n`ifdef X\n    wire   a;\n`else\n  wire b;\n`endif\nendmodule\n";
-    assert_eq!(fmt(text), text);
+fn long_expressions_break_at_operators() {
+    let text = "module m; assign y = (alpha_valid && beta_ready) || (gamma_valid && delta_ready) || epsilon; endmodule";
+    assert_eq!(
+        fmt_with(text, &config("max_width = 40")),
+        "module m;\n  assign y = (alpha_valid && beta_ready) ||\n    (gamma_valid && delta_ready) ||\n    epsilon;\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(
+            text,
+            &config("max_width = 40\noperator_position = \"leading\"")
+        ),
+        "module m;\n  assign y = (alpha_valid && beta_ready)\n    || (gamma_valid && delta_ready)\n    || epsilon;\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(text, &config("max_width = 40\nbreak_expressions = false")),
+        "module m;\n  assign y = (alpha_valid && beta_ready) || (gamma_valid && delta_ready) || epsilon;\nendmodule\n"
+    );
+    // The names of a declaration and the events of an event list.
+    let text = "module m; wire first_long_name, second_long_name, third_long_name; always @(posedge clock_a or negedge reset_n or posedge other) x <= 1; endmodule";
+    assert_eq!(
+        fmt_with(text, &config("max_width = 40")),
+        "module m;\n  wire first_long_name,\n    second_long_name,\n    third_long_name;\n  always @(posedge clock_a or\n    negedge reset_n or\n    posedge other) x <= 1;\nendmodule\n"
+    );
+}
+
+#[test]
+fn conditional_values_continue_under_the_first() {
+    let text = "module m; assign y = sel_a ? value_a : sel_b ? value_b : value_c; endmodule";
+    assert_eq!(
+        fmt_with(text, &config("max_width = 30")),
+        "module m;\n  assign y = sel_a ? value_a :\n             sel_b ? value_b :\n             value_c;\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(
+            text,
+            &config("max_width = 30\n[format.align]\nconditional_continuation = false")
+        ),
+        "module m;\n  assign y = sel_a ? value_a :\n    sel_b ? value_b :\n    value_c;\nendmodule\n"
+    );
+}
+
+#[test]
+fn braces_hold_lists() {
+    let text = "module m;\nassign y = {a,\nb, c,\n   d};\nassign z = '{default: 0, first_member: 1, second_member: 2};\ntypedef enum logic [1:0] {IDLE_STATE, BUSY_STATE, DONE_STATE, FAIL_STATE} state_t;\nendmodule";
+    // The line breaks written in a concatenation stay.
+    assert_eq!(
+        fmt(text),
+        "module m;\n  assign y = {a,\n    b, c,\n    d};\n  assign z = '{default: 0, first_member: 1, second_member: 2};\n  typedef enum logic [1:0] {IDLE_STATE, BUSY_STATE, DONE_STATE, FAIL_STATE} state_t;\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(text, &config("max_width = 40")),
+        "module m;\n  assign y = {a,\n    b, c,\n    d};\n  assign z = '{\n    default: 0,\n    first_member: 1,\n    second_member: 2\n  };\n  typedef enum logic [1:0] {\n    IDLE_STATE,\n    BUSY_STATE,\n    DONE_STATE,\n    FAIL_STATE\n  } state_t;\nendmodule\n"
+    );
+}
+
+#[test]
+fn headers_are_joined() {
+    let text = "module m #(parameter W = 1)\n(input a, output b);\nsub #(.W(W))\nu (.a(a), .b(b));\nendmodule";
+    assert_eq!(
+        fmt(text),
+        "module m #(\n  parameter W = 1\n) (\n  input  a,\n  output b\n);\n  sub #(\n    .W(W)\n  ) u (\n    .a(a),\n    .b(b)\n  );\nendmodule\n"
+    );
+    // One level for the ports, not one from the `)` before them.
+    assert_eq!(
+        fmt_with(text, &config("close_paren = \"attached\"")),
+        "module m #(\n  parameter W = 1) (\n  input  a,\n  output b);\n  sub #(\n    .W(W)) u (\n    .a(a),\n    .b(b));\nendmodule\n"
+    );
+}
+
+#[test]
+fn connections_by_position_stay_on_their_lines() {
+    let text = "module m;\nsub u (a, b, c);\nand g (y, a, b);\nsub #(1, 2) v (a,\nb, c);\nsub w (first_signal, second_signal, third_signal);\nendmodule";
+    assert_eq!(
+        fmt(text),
+        "module m;\n  sub u (a, b, c);\n  and g (y, a, b);\n  sub #(1, 2) v (a,\n    b, c);\n  sub w (first_signal, second_signal, third_signal);\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(text, &config("max_width = 30")),
+        "module m;\n  sub u (a, b, c);\n  and g (y, a, b);\n  sub #(1, 2) v (a,\n    b, c);\n  sub w (\n    first_signal,\n    second_signal,\n    third_signal\n  );\nendmodule\n"
+    );
+}
+
+#[test]
+fn long_lines_are_not_aligned() {
+    let text = "module m;\nwire a;\nwire first_long_name, second_long_name, third_long_name_x;\nwire [1:0] b;\nassign a = 1;\nassign bb = first_long_name_____________________________;\nendmodule";
+    let mut config = FormatConfig {
+        max_width: 40,
+        break_expressions: false,
+        ..FormatConfig::default()
+    };
+    assert_eq!(
+        fmt_with(text, &config),
+        "module m;\n    wire       a;\n    wire first_long_name, second_long_name, third_long_name_x;\n    wire [1:0] b;\n    assign a = 1;\n    assign bb = first_long_name_____________________________;\nendmodule\n"
+    );
+    config.max_width = 120;
+    assert_eq!(
+        fmt_with(text, &config),
+        "module m;\n    wire       a                                                   ;\n    wire       first_long_name, second_long_name, third_long_name_x;\n    wire [1:0] b                                                   ;\n    assign a  = 1                                           ;\n    assign bb = first_long_name_____________________________;\nendmodule\n"
+    );
+}
+
+#[test]
+fn blank_lines() {
+    let text = "module m;\nimport p::*;\nparameter A = 1;\nwire a;\nwire b;\nalways @* begin\n\nx = 1;\n\nend\nalways @* y = 1;\nendmodule";
+    let config = config(
+        "[format.blank_lines]\nafter_begin = 0\nbefore_end = 0\nbefore_process = 1\nbetween_declaration_groups = 1",
+    );
+    assert_eq!(
+        fmt_with(text, &config),
+        "module m;\n  import p::*;\n\n  parameter A = 1;\n\n  wire a;\n  wire b;\n\n  always @* begin\n    x = 1;\n  end\n\n  always @* y = 1;\nendmodule\n"
+    );
+}
+
+#[test]
+fn end_labels() {
+    let text = "module m;\nfunction f; f = 1; endfunction\nalways @* begin : blk x = 1; end\ninitial fork : frk join\nfor (genvar i = 0; i < 2; i++) begin : g end\nendmodule\npackage p; endpackage : p\n";
+    let add = config("end_label = \"add\"");
+    let added = fmt_with(text, &add);
+    assert_eq!(
+        added,
+        "module m;\n  function f;\n    f = 1;\n  endfunction : f\n  always @* begin : blk\n    x = 1;\n  end : blk\n  initial fork : frk\n  join : frk\n  for (genvar i = 0; i < 2; i++) begin : g\n  end : g\nendmodule : m\npackage p;\nendpackage : p\n"
+    );
+    assert_eq!(
+        fmt_with(&added, &config("end_label = \"remove\"")),
+        "module m;\n  function f;\n    f = 1;\n  endfunction\n  always @* begin : blk\n    x = 1;\n  end\n  initial fork : frk\n  join\n  for (genvar i = 0; i < 2; i++) begin : g\n  end\nendmodule\npackage p;\nendpackage\n"
+    );
+    assert_eq!(
+        fmt_with(
+            text,
+            &config("end_label = \"add\"\nspace_before_label_colon = false")
+        ),
+        "module m;\n  function f;\n    f = 1;\n  endfunction: f\n  always @* begin: blk\n    x = 1;\n  end: blk\n  initial fork: frk\n  join: frk\n  for (genvar i = 0; i < 2; i++) begin: g\n  end: g\nendmodule: m\npackage p;\nendpackage: p\n"
+    );
+    // Verilog has no names after `end`.
+    let verilog = Options {
+        standard: Standard::Verilog2005,
+        ..Options::default()
+    };
+    assert_eq!(
+        format_verilog("module m;\nendmodule\n", &add, &verilog).unwrap(),
+        "module m;\nendmodule\n"
+    );
+    // The name is another one when `A` is not defined.
+    let text =
+        "module m;\n`ifdef A\nfunction f;\n`else\nfunction g;\n`endif\nendfunction\nendmodule\n";
+    assert_eq!(
+        fmt_with(text, &add),
+        "module m;\n`ifdef A\n  function f;\n`else\n  function g;\n`endif\n  endfunction\nendmodule : m\n"
+    );
+}
+
+#[test]
+fn case_items_break() {
+    let text = "module m; always @* case (s) 0: x = 1; 1: begin x = 2; end default: x = 0; endcase endmodule";
+    assert_eq!(
+        fmt(text),
+        "module m;\n  always @* case (s)\n    0: x = 1;\n    1: begin\n      x = 2;\n    end\n    default: x = 0;\n  endcase\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(text, &config("case_alternative = \"break\"")),
+        "module m;\n  always @* case (s)\n    0:\n      x = 1;\n    1: begin\n      x = 2;\n    end\n    default:\n      x = 0;\n  endcase\nendmodule\n"
+    );
+}
+
+#[test]
+fn begin_and_else_go_where_asked() {
+    let text = "module m; always @* begin if (a) begin x = 1; end else begin x = 0; end end\nalways @*\nbegin\nif (a)\nbegin x = 1; end\nelse\nbegin x = 0; end\nend\nalways @* // c\nbegin end\nendmodule";
+    // After a comment, `begin` stays on its line.
+    assert_eq!(
+        fmt_with(
+            text,
+            &config("[format.verilog]\nbegin = \"same-line\"\nelse = \"same-line\"")
+        ),
+        "module m;\n  always @* begin\n    if (a) begin\n      x = 1;\n    end else begin\n      x = 0;\n    end\n  end\n  always @* begin\n    if (a) begin\n      x = 1;\n    end else begin\n      x = 0;\n    end\n  end\n  always @* // c\n  begin\n  end\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(
+            text,
+            &config("[format.verilog]\nbegin = \"own-line\"\nelse = \"own-line\"")
+        ),
+        "module m;\n  always @*\n  begin\n    if (a)\n    begin\n      x = 1;\n    end\n    else\n    begin\n      x = 0;\n    end\n  end\n  always @*\n  begin\n    if (a)\n    begin\n      x = 1;\n    end\n    else\n    begin\n      x = 0;\n    end\n  end\n  always @* // c\n  begin\n  end\nendmodule\n"
+    );
+}
+
+#[test]
+fn constructs_kept_as_written_move_as_one_piece() {
+    let text = "module m;\n      specify\n        (a => b) = 1;\n          // c\n      endspecify\nendmodule\n";
+    assert_eq!(
+        fmt(text),
+        "module m;\n  specify\n    (a => b) = 1;\n      // c\n  endspecify\nendmodule\n"
+    );
+}
+
+/// Ports, items and whole statements that are not compiled are formatted;
+/// half a statement is only moved, and lines after `vfl: off` stay.
+const NOT_COMPILED: &str = "module m (\ninput a,\n`ifdef X\n      input   b,\n   input [1:0]  c,\n`endif\ninput d);\n`ifdef X\n    wire   a;\n      assign a=1;\n`else\n  wire b;\n`endif\nalways @* begin\n`ifdef X\n  if (a)\n      x = 1;\n  else\n`endif\n   x = 0;\nend\n`ifdef X\n// vfl: off\n   wire   c;\n`endif\nendmodule\n";
+
+#[test]
+fn code_that_is_not_compiled_is_formatted() {
+    assert_eq!(
+        fmt(NOT_COMPILED),
+        "module m (\n  input a,\n`ifdef X\n  input       b,\n  input [1:0] c,\n`endif\n  input d\n);\n`ifdef X\n  wire a;\n  assign a = 1;\n`else\n  wire b;\n`endif\n  always @* begin\n`ifdef X\n    if (a)\n        x = 1;\n    else\n`endif\n    x = 0;\n  end\n`ifdef X\n// vfl: off\n   wire   c;\n`endif\nendmodule\n"
+    );
+    assert_eq!(
+        fmt_with(NOT_COMPILED, &config("style = \"leading-comma\"")),
+        "module m (\n    input a,\n`ifdef X\n    input       b\n  , input [1:0] c,\n`endif\n    input d\n);\n`ifdef X\n    wire a;\n    assign a = 1;\n`else\n    wire b;\n`endif\n    always @* begin\n`ifdef X\n        if (a)\n            x = 1;\n        else\n`endif\n        x = 0;\n    end\n`ifdef X\n// vfl: off\n   wire   c;\n`endif\nendmodule\n"
+    );
+}
+
+#[test]
+fn a_range_in_code_that_is_not_compiled() {
+    let at = NOT_COMPILED.find("assign a=1").unwrap();
+    assert_eq!(
+        fmt_line(NOT_COMPILED, at),
+        "module m (\ninput a,\n`ifdef X\n      input   b,\n   input [1:0]  c,\n`endif\ninput d);\n`ifdef X\n  wire a;\n  assign a = 1;\n`else\n  wire b;\n`endif\nalways @* begin\n`ifdef X\n  if (a)\n      x = 1;\n  else\n`endif\n   x = 0;\nend\n`ifdef X\n// vfl: off\n   wire   c;\n`endif\nendmodule\n"
+    );
+}
+
+#[test]
+fn a_separator_after_a_directive_starts_its_line() {
+    let text = "module m (\ninput a\n`ifdef X\n, input b\n`endif\n, input c\n);\nsub u (.a(a)\n`ifdef X\n, .b(b)\n`endif\n);\nendmodule\n";
+    assert_eq!(
+        fmt(text),
+        "module m (\n  input   a\n`ifdef X\n  , input b\n`endif\n  , input c\n);\n  sub u (\n    .a(a)\n`ifdef X\n    , .b(b)\n`endif\n  );\nendmodule\n"
+    );
 }
 
 #[test]
@@ -288,14 +521,14 @@ fn a_continuation_before_a_lone_cr() {
 /// first element went to the `)`, and back the second time.
 #[test]
 fn an_empty_first_element_stays_after_its_paren() {
-    let text = "module top;\n  counter #(,) u0 (.clk(clk), .q(q));\nendmodule\n";
+    let text = "module top;\n  counter #(, .W(1)) u0 (.clk(clk), .q(q));\nendmodule\n";
     let out = fmt_with(
         text,
         &config("association_list = \"expand\"\nclose_paren = \"attached\""),
     );
-    assert!(out.contains("#(\n    ,) u0 ("), "{out}");
+    assert!(out.contains("#(\n    ,\n    .W(1)) u0 ("), "{out}");
     let out = fmt_with(text, &config("association_list = \"expand\""));
-    assert!(out.contains("#(\n    ,\n  ) u0 ("), "{out}");
+    assert!(out.contains("#(\n    ,\n    .W(1)\n  ) u0 ("), "{out}");
 }
 
 /// Found by the `format_verilog` fuzz target: range formatting cut a

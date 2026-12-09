@@ -19,6 +19,7 @@ topic, each with a `vfl.toml` and a file before and after `vfl fmt` or `vfl lint
 - [Config files](#config-files): where they are looked up and how they combine
 - [`[project]`](#project): sources, standard and libraries
 - [`[format]`](#format): the formatter
+- [`[format.verilog]`](#formatverilog): `begin` and `else` in Verilog and SystemVerilog
 - [`[format.align]`](#formatalign): column alignment
 - [`[lint]`](#lint): presets and per-rule settings
 - [`[doc]`](#doc): documentation generation (`vfl doc`)
@@ -282,15 +283,43 @@ The same settings format Verilog and SystemVerilog files, where they have a mean
   lists, `association_separator` that of connections, parameter values and calls.
 - `space_after_keyword` puts a space between `(` and `if`, `for`, `foreach`, `while`,
   `case`, `repeat` and `wait`.
+- `break_expressions` and `operator_position` break a line that is still too long at
+  its operators, as for VHDL: the `:` of `?:` first, then `||`, `&&`, `|`, `^`, `&`, the
+  comparisons, shifts, `+` and `-`, then `*`, `/`, `%`; then the `,` of a declaration of
+  several names and the `or` of an event list. The continuation lines of `?:` start under
+  the first value with `[format.align] conditional_continuation`.
+- `end_label` adds or removes the name after the end of a named construct in
+  SystemVerilog files: `endmodule : counter`, `endfunction : parity`, `end : g_stage`.
+  Verilog has no such names, so files read as Verilog are left alone, and so is an `end`
+  whose name is declared in another `` `ifdef `` branch. `space_before_label_colon`
+  writes `end : name` or `end: name`, and `begin : name` likewise.
+- `case_alternative = "break"` starts the statement of every case item on its own line.
+- `[format.blank_lines]`: `before_begin` and `after_begin` are for the `begin` of a
+  block, `before_end` for `end`, `endcase`, `endmodule` and the like, `before_process`
+  for `always` and `initial` blocks and generate constructs, and
+  `between_declaration_groups` separates imports, parameters, port declarations, types,
+  nets and variables, genvars, and functions and tasks.
 - `keyword_case`, `identifier_case` and `[format.declaration_case]` do not apply: Verilog
-  is case-sensitive. Nor do `end_label`, `end_keyword`, `space_before_label_colon`,
-  `case_alternative`, `break_expressions`, `operator_position` and `[format.blank_lines]`.
+  is case-sensitive. Nor does `end_keyword`.
 
-`begin` and `else` stay where they are written: on the line of the `if` or `always`, or
-on a line of their own. A statement that is the body of an `if`, a loop or an `always`
-without `begin` is indented one level when it starts a line. Compiler directives keep the
-indentation they have, and code in an `` `ifdef `` branch that is not compiled is kept as
-written. `// vfl: off` and `// vfl: on` leave the lines between them alone.
+`begin` and `else` stay where they are written by default: on the line of the `if` or
+`always`, or on a line of their own; [`[format.verilog]`](#formatverilog) moves them. A
+statement that is the body of an `if`, a loop or an `always` without `begin` is indented
+one level when it starts a line.
+
+Connections by position (`sub u (a, b, c);`, gates), concatenations and assignment
+patterns (`{a, b}`, `'{...}`) keep their elements on the lines they are written on, and
+are broken one element per line only when a line is longer than `max_width`; the values of
+an enumeration type go one per line when they do not fit. A line that is still longer than
+`max_width` is left out of column alignment, so that it does not push the lines around it
+out.
+
+Compiler directives keep the indentation they have. Code in an `` `ifdef `` branch that is
+not compiled is formatted too when it reads as whole items, statements, ports or
+connections; otherwise it is moved with the code around it, its lines keeping their
+indentation relative to one another. So are constructs the formatter keeps as written,
+such as `specify` blocks. `// vfl: off` and `// vfl: on` leave the lines between them
+alone, in branches that are not compiled too.
 
 ### List layouts
 
@@ -483,6 +512,33 @@ begin
     p_out : process (clk)
     ...
 ```
+
+## `[format.verilog]`
+
+Settings that only Verilog and SystemVerilog files have.
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `begin` | string | `"preserve"` | Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `"same-line"` (`if (x) begin`), `"own-line"` (on the next line, under the `if`) or `"preserve"` (where it is written). |
+| `else` | string | `"preserve"` | Where an `else` that follows `end` goes: `"same-line"` (`end else`), `"own-line"` or `"preserve"`. |
+
+```toml
+[format.verilog]
+begin = "same-line"
+else = "same-line"
+```
+
+```systemverilog
+always_ff @(posedge clk) begin
+    if (rst) begin
+        q <= '0;
+    end else begin
+        q <= d;
+    end
+end
+```
+
+A `begin` or `else` after a comment stays where it is.
 
 ## `[format.align]`
 
@@ -1071,6 +1127,10 @@ block_boundary = "blank-line"
 [format.declaration_case]
 
 [format.blank_lines]
+
+[format.verilog]
+begin = "preserve"
+else = "preserve"
 
 [lint]
 preset = "recommended"

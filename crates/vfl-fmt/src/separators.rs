@@ -68,7 +68,7 @@ pub(crate) fn place<L: Lang>(elems: &mut [Elem<L>], config: &FormatConfig, prote
                 // An empty last element (`f(a,\n)`) has nothing to lead.
                 if next >= n
                     || elems[next].is_comment()
-                    || elems[next].kind == L::RPAREN
+                    || L::closes_bracket(&elems[next])
                     || L::keeps_column(elems[next].kind)
                     || protected[i..=next].iter().any(|&p| p)
                     || !breaks(&elems[i + 1..=next], next - i - 1)
@@ -98,7 +98,7 @@ pub(crate) fn place<L: Lang>(elems: &mut [Elem<L>], config: &FormatConfig, prote
                 // An empty first element (`#(\n,)`) has nothing to trail.
                 if prev == 0
                     || elems[prev - 1].is_comment()
-                    || elems[prev - 1].kind == L::LPAREN
+                    || L::opens_bracket(&elems[prev - 1])
                     || L::keeps_column(elems[prev - 1].kind)
                     || protected[prev - 1..=i].iter().any(|&p| p)
                     || !breaks(&elems[prev..=i], i - prev)
@@ -119,10 +119,8 @@ pub(crate) fn place<L: Lang>(elems: &mut [Elem<L>], config: &FormatConfig, prote
 /// Where `sep` goes, when it separates the elements of a list.
 fn list_separator<L: Lang>(sep: &Elem<L>, config: &FormatConfig) -> Option<Separator> {
     let list = sep.parent.as_ref().filter(|p| L::is_list(p.kind()))?;
-    let open = list
-        .children_with_tokens()
+    list.children_with_tokens()
         .filter_map(NodeOrToken::into_token)
-        .find(|t| t.kind() == L::LPAREN)?;
-    L::opens_list(&open, list, config)?;
+        .find_map(|t| L::opens_list(&t, list, config))?;
     Some(L::separator(list, config))
 }

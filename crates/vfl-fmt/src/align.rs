@@ -16,7 +16,7 @@ use vfl_config::{AlignConfig, AlignScope, BlockBoundary};
 
 use crate::elems::Elem;
 use crate::lang::{Lang, Node};
-use crate::layout::{Analysis, Line, column};
+use crate::layout::{Analysis, Line, after_directive, code_width, column};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Kind {
@@ -144,6 +144,7 @@ pub(crate) fn align<L: Lang>(
     lines: &mut [Line],
     line_of: &[usize],
     config: &AlignConfig,
+    max_width: usize,
 ) -> (Vec<u32>, Vec<Run>) {
     let mut groups: BTreeMap<(Kind, Context), Vec<(usize, usize)>> = BTreeMap::new();
     for (li, line) in lines.iter().enumerate() {
@@ -157,6 +158,11 @@ pub(crate) fn align<L: Lang>(
             }
         };
         if line.comment_only || line.verbatim {
+            continue;
+        }
+        // A line too wide that could not be broken would push everything
+        // it lines up with out there too.
+        if !L::ALIGNS_LONG_LINES && code_width(line, elems, an) > max_width {
             continue;
         }
         line_anchors(elems, an, line, config, &mut add);
@@ -292,7 +298,9 @@ fn line_anchors<L: Lang>(
     add: &mut impl FnMut(Kind, Context, usize),
 ) {
     // A leading separator is not part of the element after it.
-    let skip = an.leading_list(line.start).is_some() && line.start + 1 < line.end;
+    let leads = an.leading_list(line.start).is_some()
+        || (after_directive(elems, line.start) && L::is_separator(elems[line.start].kind));
+    let skip = leads && line.start + 1 < line.end;
     let first = &elems[line.start + usize::from(skip)];
     let Some(syntax) = &first.syntax else {
         return;

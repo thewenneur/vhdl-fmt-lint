@@ -58,6 +58,9 @@ label = "upper"
 after_begin = 0
 before_process = { min = 1 }
 between_declaration_groups = 1
+[format.verilog]
+begin = "same-line"
+else = "own-line"
 "#,
         r#"
 [lint]

@@ -636,7 +636,7 @@ fn cuts_between_items<L: Lang>(root: &Node<L>, src: &str, at: usize) -> bool {
         return true;
     };
     let start = next.text_range().start();
-    if usize::from(start) < at {
+    if usize::from(start) < at || !L::cuts_before(&next) {
         return false;
     }
     next.parent_ancestors()
@@ -772,9 +772,9 @@ impl<'a, L: Lang> View<'a, L> {
         let mut partner = vec![None; laid.elems.len()];
         let mut open = Vec::new();
         for (i, elem) in laid.elems.iter().enumerate() {
-            if elem.is_token(L::LPAREN) {
+            if L::opens_bracket(elem) {
                 open.push(i);
-            } else if elem.is_token(L::RPAREN)
+            } else if L::closes_bracket(elem)
                 && let Some(o) = open.pop()
             {
                 partner[o] = Some(i);
@@ -872,7 +872,13 @@ impl<'a, L: Lang> View<'a, L> {
                 l0 = l0.min(a);
                 l1 = l1.max(b);
             }
-            if let Some((a, b)) = self.item_lines(lines[l1].end - 1) {
+            // The last code of the line: a comment after it is part of
+            // no statement.
+            let last = (lines[l1].start..lines[l1].end)
+                .rev()
+                .find(|&k| !laid.elems[k].is_comment())
+                .unwrap_or(lines[l1].end - 1);
+            if let Some((a, b)) = self.item_lines(last) {
                 l0 = l0.min(a);
                 l1 = l1.max(b);
             }
@@ -940,8 +946,14 @@ impl<'a, L: Lang> View<'a, L> {
             }
             if is_item(&n) {
                 // A type declaration holding a record or protected body is
-                // a construct too.
-                if n.children().any(|c| L::is_container(c.kind())) {
+                // a construct too. So is a statement whose body is a block
+                // (`always @(posedge clk) begin`).
+                let holds_items = if L::NESTS_BODIES {
+                    n.descendants().skip(1).any(|c| L::is_container(c.kind()))
+                } else {
+                    n.children().any(|c| L::is_container(c.kind()))
+                };
+                if holds_items {
                     return None;
                 }
                 let range = n.text_range();
@@ -950,9 +962,11 @@ impl<'a, L: Lang> View<'a, L> {
                     self.src_range(*k)
                         .is_some_and(|r| r.start >= start && r.end <= end)
                 };
+                // Not the words added after the `end` before the node.
                 let first = (0..=e)
                     .rev()
                     .take_while(|k| in_node(k) || self.src_range(*k).is_none())
+                    .filter(in_node)
                     .last()?;
                 let last = (e..laid.elems.len())
                     .take_while(|k| in_node(k) || self.src_range(*k).is_none())

@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`[format.verilog]`** places `begin` and `else` in Verilog and SystemVerilog files:
+  `begin = "same-line"` writes `if (x) begin`, `"own-line"` puts `begin` on the next line,
+  and `else` does the same for an `else` after `end`. Both keep what is written by default.
+- **More `[format]` settings apply to Verilog and SystemVerilog files**: `end_label` adds or
+  removes the name after `endmodule`, `endfunction`, `end` and the like (SystemVerilog
+  only), `space_before_label_colon` spaces it, `case_alternative = "break"` puts the
+  statement of each case item on its own line, and `[format.blank_lines]` sets the blank
+  lines around `begin`, `end`, `always` blocks and groups of declarations.
+
+### Changed
+
+- **Long Verilog lines are broken at their operators**, as VHDL ones are, when breaking
+  their lists is not enough: `?:` first (the continuation lines start under the first
+  value), then `||`, `&&` and so on, following `break_expressions` and `operator_position`.
+- **Verilog code in an `` `ifdef `` branch that is not compiled is formatted** when it reads
+  as whole items, statements, ports or connections, and otherwise moves with the code
+  around it. It was kept as written, at whatever indentation it had.
+- **Verilog concatenations, assignment patterns and connections by position are laid out as
+  lists**: their lines are indented from the line that opens them, they keep the line
+  breaks written in them, and are broken one element per line only when too long. An
+  instance with connections by position, or a gate, is no longer spread one connection per
+  line.
+- **Verilog module headers are joined**: `(` after `#(...)`, and the name of an instance
+  after its parameter values, go on the line of the `)` before them. With
+  `close_paren = "attached"` the ports are indented one level, not two.
+- **A Verilog line longer than `max_width` no longer pushes the `;` and `=` of the lines
+  around it out to its width.**
+- **Verilog constructs kept as written, such as `specify` blocks, move as one piece** when
+  their first line is indented.
+
 ## [0.15.0] - 2026-11-19
 
 ### Added

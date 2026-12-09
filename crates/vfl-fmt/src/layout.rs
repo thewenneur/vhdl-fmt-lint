@@ -71,7 +71,8 @@ pub(crate) struct Analysis<L: Lang> {
     /// The `when` starting a case alternative.
     pub alternative_start: Vec<bool>,
     /// First token of a case alternative's statement, when it is the only
-    /// one and a simple one: it may stay on the `when` line.
+    /// one and a simple one: it may stay on the `when` line. In Verilog,
+    /// of any statement after the `:` of a case item but a block.
     pub alternative_body: Vec<bool>,
     /// First token of a statement after its label (`lbl :` on the line before).
     pub after_label: Vec<bool>,
@@ -147,12 +148,12 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
     let mut inside = Vec::with_capacity(n);
     let mut open: Vec<usize> = Vec::new();
     for (i, elem) in elems.iter().enumerate() {
-        if elem.is_token(L::RPAREN) {
+        if L::closes_bracket(elem) {
             open.pop();
         }
         depth.push(open.len() as i32);
         inside.push(open.last().copied());
-        if elem.is_token(L::LPAREN) {
+        if L::opens_bracket(elem) {
             open.push(i);
         }
     }
@@ -192,6 +193,12 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
                         an.alternative_body[i] = true;
                     }
                 }
+            } else if L::NESTS_BODIES
+                && n.parent().is_some_and(|p| {
+                    L::is_alternative(p.kind()) && L::nests_body(p.kind(), n.kind())
+                })
+            {
+                an.alternative_body[i] = true;
             }
             if L::is_alternative(n.kind()) {
                 an.alternative_start[i] = true;
@@ -227,7 +234,7 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
             let waveform = parent
                 .ancestors()
                 .take_while(|n| !is_item(n))
-                .find(|n| L::is_hanging(n.kind()));
+                .find(L::is_hanging);
             if let Some(w) = waveform {
                 let first = w.text_range().start();
                 if first != start {
@@ -240,7 +247,7 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
             shifted.push((i, parent.clone()));
         }
         let kind = token.kind();
-        if kind == L::LPAREN {
+        if L::opens_bracket(elem) {
             if let Some(layout) = L::opens_list(token, &parent, config) {
                 an.opens[i] = Some(an.lists.len());
                 let leading = !an.leading_sep.is_empty()
@@ -281,7 +288,7 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
                     an.leading_sep[i] = Some(id);
                 }
             }
-        } else if kind == L::RPAREN
+        } else if L::closes_bracket(elem)
             && let Some(&id) = list_of_node.get(&parent)
             && parent.last_token().as_ref() == Some(token)
         {
@@ -313,7 +320,7 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
             .iter()
             .any(|e| e.src_newlines > 0);
         for &at in std::iter::once(&list.open).chain(&list.seps) {
-            if list.leading && at != list.open {
+            if at != list.open && (list.leading || after_directive(elems, at)) {
                 an.list_item_start[at] = true;
             }
             if let Some(j) = next_code(at) {
@@ -322,6 +329,13 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
         }
     }
     an
+}
+
+/// Whether element `i` comes right after a compiler directive, whose line
+/// nothing else goes on.
+#[inline(always)]
+pub(crate) fn after_directive<L: Lang>(elems: &[Elem<L>], i: usize) -> bool {
+    i > 0 && L::keeps_column(elems[i - 1].kind)
 }
 
 /// Which lists start out laid out one element per line. No chain of
@@ -360,6 +374,11 @@ pub(crate) fn breaks<L: Lang>(
             && !keep_on_when_line
         {
             forced[i] = true;
+        } else if L::NESTS_BODIES {
+            // A statement that is not an item of its alternative.
+            forced[i] = (an.alternative_body[i]
+                && config.case_alternative == CaseAlternative::Break)
+                || (i > 0 && L::breaks_before(elems, i, config));
         }
     }
     // The element after `i`, skipping comments that stay on `i`'s line.
@@ -379,7 +398,14 @@ pub(crate) fn breaks<L: Lang>(
                         .get(sep + 1)
                         .is_some_and(|e| L::joins_previous_element(e));
                 let empty = k > 0 && list.seps[k - 1] + 1 == sep;
-                forced[sep] |= !joins && !empty;
+                // Before a directive, it could not go down to its element.
+                let stuck = elems.get(sep + 1).is_some_and(|e| L::keeps_column(e.kind));
+                forced[sep] |= !joins && !empty && !stuck;
+                continue;
+            }
+            // A separator that could not go up to the line before it,
+            // which is a directive: its element stays with it.
+            if after_directive(elems, sep) {
                 continue;
             }
             // An empty element (`f(a,, b)`) keeps its separator next to the
@@ -422,7 +448,7 @@ pub(crate) fn breaks<L: Lang>(
     let mut nl = Vec::with_capacity(n);
     for (i, elem) in elems.iter().enumerate() {
         let mut count = elem.src_newlines.min(max);
-        if i == 0 || L::stays_on_line(elems, i) {
+        if i == 0 || L::stays_on_line(elems, i, config) {
             count = 0;
         } else if forced[i]
             || L::ends_line(elems[i - 1].kind)
@@ -547,6 +573,8 @@ pub(crate) fn lines<L: Lang>(
     let mut open_list: Vec<Option<usize>> = Vec::new();
     // Ends of the type bodies shifted in because their keyword starts a line.
     let mut shifts: Vec<usize> = Vec::new();
+    // The line of the last `)`, and the line that opened its parentheses.
+    let mut closed: Option<(usize, usize)> = None;
     for i in 0..n {
         if i == 0 || nl[i] > 0 {
             lines.push(Line {
@@ -577,7 +605,7 @@ pub(crate) fn lines<L: Lang>(
         while shifts.last().is_some_and(|&end| end < i) {
             shifts.pop();
         }
-        let closes = elem.is_token(L::RPAREN);
+        let closes = L::closes_bracket(elem);
         would[i] = match open.last() {
             Some(&ol) if closes => lines[ol].indent + lines[ol].hanging,
             Some(&ol) => {
@@ -635,11 +663,17 @@ pub(crate) fn lines<L: Lang>(
         {
             shifts.push(end);
         }
-        if elem.is_token(L::LPAREN) {
-            open.push(li);
+        if L::opens_bracket(elem) {
+            // After `)` on the same line (`#(...) (`), the list is indented
+            // as the one that `)` closed.
+            let base = match closed {
+                Some((line, opener)) if L::REBASES_BRACKETS && line == li => opener,
+                _ => li,
+            };
+            open.push(base);
             open_list.push(an.opens[i]);
         } else if closes {
-            open.pop();
+            closed = open.pop().map(|opener| (li, opener));
             open_list.pop();
         }
     }
@@ -660,7 +694,7 @@ pub(crate) fn lines<L: Lang>(
         lines[li].indent = match next {
             Some(k) => {
                 let closes_block =
-                    an.section[k] || an.alternative_start[k] || elems[k].is_token(L::RPAREN);
+                    an.section[k] || an.alternative_start[k] || L::closes_bracket(&elems[k]);
                 if closes_block && elems[lines[li].start].src_col > elems[k].src_col {
                     would[k] + indent
                 } else {
@@ -695,7 +729,7 @@ pub(crate) fn indent_before_verbatim<L: Lang>(
         let Some(k) = (lines[li].end..elems.len()).find(|&k| !elems[k].is_comment()) else {
             continue;
         };
-        let closes_block = an.section[k] || an.alternative_start[k] || elems[k].is_token(L::RPAREN);
+        let closes_block = an.section[k] || an.alternative_start[k] || L::closes_bracket(&elems[k]);
         if !closes_block || !lines[line_of[k]].verbatim {
             continue;
         }
