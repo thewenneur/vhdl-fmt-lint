@@ -886,7 +886,8 @@ fn nanoseconds(time: &str) -> Option<f64> {
 /// (`logic`): a module without ports, a `localparam` for every parameter,
 /// a signal for every port, the design under test, a clock for every
 /// clock input, and `initial` blocks that hold the resets for
-/// `reset_cycles` clock cycles and start the stimulus.
+/// `reset_cycles` clock cycles and run the stimulus, which ends with
+/// `$stop`.
 ///
 /// `entity` is the VHDL side of `module` (the entity it was made from, or
 /// the one made from it), which knows the clocks and the resets.
@@ -1076,7 +1077,8 @@ pub fn verilog_testbench(
     wait_cycles(&mut out, 100);
     out.push('\n');
     let _ = writeln!(out, "    $display(\"{}: done\");", plain(&name));
-    out.push_str("    $finish;\n  end\n\nendmodule\n");
+    // As `std.env.stop` in VHDL: the simulator stops without quitting.
+    out.push_str("    $stop;\n  end\n\nendmodule\n");
     format(&out, config, sv)
 }
 

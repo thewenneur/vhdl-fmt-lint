@@ -58,15 +58,14 @@ pub fn run(options: Options) -> Result<()> {
         .collect();
     let mut found = vfl_gen::find_entities(&sources, Some(&options.entity));
     // Modules are sources too; a project without Verilog files has none.
-    let modules: Vec<VerilogSource> = project
-        .verilog
-        .iter()
-        .zip(&project.verilog_libraries)
-        .map(|(file, libraries)| VerilogSource {
+    let modules: Vec<VerilogSource> = (project.verilog.iter().enumerate())
+        .map(|(i, file)| VerilogSource {
             path: &file.path,
             modules: &file.modules,
             parse: &file.parse,
-            libraries: libraries.iter().map(|(l, _)| l.clone()).collect(),
+            libraries: (project.verilog_libraries.get(i).into_iter().flatten())
+                .map(|(library, _)| library.clone())
+                .collect(),
             sv: vfl_gen::is_sv(&project.config, &file.path),
         })
         .collect();

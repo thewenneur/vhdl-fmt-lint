@@ -254,7 +254,7 @@ module counter_tb;
     repeat (100) @(posedge clk);
 
     $display(\"counter_tb: done\");
-    $finish;
+    $stop;
   end
 
 endmodule
@@ -403,7 +403,7 @@ module fifo__sync_tb;
     repeat (100) @(posedge clk_i);
 
     $display(\"fifo__sync_tb: done\");
-    $finish;
+    $stop;
   end
 
 endmodule
@@ -514,7 +514,7 @@ module old_tb;
     repeat (100) @(posedge clk);
 
     $display(\"old_tb: done\");
-    $finish;
+    $stop;
   end
 
 endmodule
@@ -719,7 +719,7 @@ module e_tb;
     repeat (100) @(posedge clk);
 
     $display(\"e_tb: done\");
-    $finish;
+    $stop;
   end
 
 endmodule

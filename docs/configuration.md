@@ -1049,8 +1049,9 @@ The same settings apply to the code generated in Verilog and SystemVerilog (see
 module without ports under `` `timescale 1ns / 1ps ``, with a `localparam` for each
 parameter, a `reg` or a `wire` (`logic` in SystemVerilog) for each port, the design under
 test, an `always` block for each clock and `initial` blocks for the reset and the stimulus,
-which ends with `$finish`. `clock_period` is converted to nanoseconds, `testbench_architecture`
-and `testbench_dut` do not apply. The clocks of a module are the ports of its `posedge` and
+which ends with `$stop` (the simulator stops without quitting, as with `std.env.stop`).
+`clock_period` is converted to nanoseconds; `testbench_architecture` and `testbench_dut` do
+not apply. The clocks of a module are the ports of its `posedge` and
 `negedge` events, and the level of a reset is the one its `always` blocks test (`if (!rst_n)`,
 `negedge rst_n`); the patterns decide for the modules that show neither.
 
