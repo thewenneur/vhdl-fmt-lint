@@ -11,11 +11,17 @@
   a Verilog or SystemVerilog testbench next to it (`fifo_tb.v`, `fifo_tb.sv`), with the
   clock, the reset and the design under test. Bits become `std_logic`, packed vectors
   `std_logic_vector` and parameters `integer` generics; what VHDL cannot say (an interface
-  port, a width it cannot compute) is marked with a `TODO`.
+  port, a width it cannot compute, a default above the range of `integer`) is marked with
+  a `TODO` or left open, and the second of two names that differ by their case only is an
+  extended identifier. A Verilog testbench declares the `localparam`s of the module body
+  that its parameters and port types use, and an escaped name stays escaped.
 - **`vfl new --lang vhdl|verilog|sv`** chooses the language of an instantiation or a
   testbench: `vfl new instance alu --lang verilog` instantiates the VHDL entity `alu` in a
   Verilog module, `vfl new tb alu --lang sv` writes its SystemVerilog testbench, and
-  `--lang vhdl` gives a module a VHDL instantiation or testbench.
+  `--lang vhdl` gives a module a VHDL instantiation or testbench. With `--lang verilog`,
+  the testbench of a SystemVerilog module is Verilog: `int` becomes `integer`, and a type
+  parameter, an import, a named type or a value such as `'0` is left out or replaced, with
+  a `TODO`.
 - **"Generate testbench" is offered on a Verilog module header** in the editors, as on an
   entity declaration (with `[verilog]` `mode = "full"`). The `vfl/generate` request of the
   language server takes a `language`, and `vfl/entities` lists the modules with theirs.

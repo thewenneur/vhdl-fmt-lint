@@ -1402,7 +1402,7 @@
         "command": "vfl.insertInstance",
         "title": "Insert Entity Instantiation...",
         "category": "vfl",
-        "enablement": "editorLangId == vhdl"
+        "enablement": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
       },
       {
         "command": "vfl.insertComponentInstance",
@@ -1488,7 +1488,7 @@
         },
         {
           "command": "vfl.insertInstance",
-          "when": "editorLangId == vhdl"
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
         },
         {
           "command": "vfl.insertComponentInstance",
@@ -1530,12 +1530,12 @@
       "editor/context": [
         {
           "command": "vfl.insertInstance",
-          "when": "editorLangId == vhdl",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "1_modification@10"
         },
         {
           "command": "vfl.generateTestbench",
-          "when": "editorLangId == vhdl",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "1_modification@11"
         },
         {

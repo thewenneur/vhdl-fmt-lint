@@ -11,6 +11,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 - **vfl: Insert Entity Instantiation...** writes the instantiation in the language of the
   file it is inserted in, and the generate commands list the Verilog modules of the project
   with its entities.
+- **vfl: Insert Entity Instantiation...** and **Generate Testbench...** are offered in
+  Verilog and SystemVerilog files too.
 
 ## [0.19.0] - 2026-12-09
 

@@ -16,7 +16,7 @@ use std::path::Path;
 use vfl_config::Config;
 use vfl_syntax::identifier_key;
 use vfl_verilog_syntax::summary::{self, Direction, collapsed};
-use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
+use vfl_verilog_syntax::{Standard, SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 use crate::{
     Entity, Found, GenerateError, Generic, GenericKind, Mode, Port, base, expand, is_bit,
@@ -79,6 +79,9 @@ pub struct Parameter {
     /// A `localparam` of the parameter list, which an instance cannot
     /// set and the types of the ports may use.
     pub local: bool,
+    /// What is left to do by hand, for a type or a value the language of
+    /// the generated code has no equivalent of.
+    pub todo: Option<String>,
 }
 
 /// What the Verilog generators write an instance and a testbench of: a
@@ -90,6 +93,8 @@ pub struct Module {
     pub ports: Vec<ModulePort>,
     /// The `import p::*;` clauses the types of its header may need.
     pub imports: Vec<String>,
+    /// What the language of the generated code cannot say, for a `TODO`.
+    pub notes: Vec<String>,
 }
 
 /// A Verilog file to look for modules in.
@@ -152,7 +157,7 @@ pub fn find_modules(sources: &[VerilogSource], name: Option<&str>) -> Vec<Found>
                 if let Some(node) = &node {
                     entity.learn_from_verilog(node, summary);
                     module.imports = imports(node);
-                    module.parameters = with_locals(node, module.parameters);
+                    with_locals(node, &mut module);
                 }
                 found.push(Found {
                     entity,
@@ -199,18 +204,31 @@ fn imports(module: &SyntaxNode) -> Vec<String> {
     out
 }
 
-/// The parameters of a module with the `localparam`s of its parameter
-/// list among them, in the order they are declared.
-fn with_locals(module: &SyntaxNode, parameters: Vec<Parameter>) -> Vec<Parameter> {
+/// The words of `text`: its names and keywords, and the digits of its
+/// numbers.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+        .filter(|word| !word.is_empty())
+}
+
+/// Gives `module` its parameters with its `localparam`s among them, in
+/// the order they are declared: those of its parameter list, and those of
+/// its body that a parameter or the type of a port uses (a `parameter` of
+/// the body is one of them when there is a parameter list).
+fn with_locals(node: &SyntaxNode, module: &mut Module) {
     let child = |node: &SyntaxNode, kind: K| node.children().find(|n| n.kind() == kind);
-    let Some(list) = child(module, K::PARAM_PORT_LIST) else {
-        return parameters;
-    };
-    let mut settable = parameters.iter();
-    let mut out = Vec::new();
+    let list = child(node, K::PARAM_PORT_LIST);
+    let header = list.iter().flat_map(|list| list.children());
+    let decls = header
+        .map(|decl| (decl, false))
+        .chain(summary::body_items(node).map(|decl| (decl, true)))
+        .filter(|(decl, _)| decl.kind() == K::PARAM_DECL);
+    let mut settable = module.parameters.iter();
+    // Each parameter, and whether the body declares it.
+    let mut all: Vec<(Parameter, bool)> = Vec::new();
     let mut local = false;
     let mut ty = String::new();
-    for decl in list.children().filter(|n| n.kind() == K::PARAM_DECL) {
+    for (decl, body) in decls {
         // A declaration without a keyword goes on with the one before it.
         let keyword = decl
             .children_with_tokens()
@@ -219,7 +237,7 @@ fn with_locals(module: &SyntaxNode, parameters: Vec<Parameter>) -> Vec<Parameter
             .map(|t| t.kind());
         match keyword {
             Some(K::LOCALPARAM_KW) => local = true,
-            Some(K::PARAMETER_KW) => local = false,
+            Some(K::PARAMETER_KW) => local = body && list.is_some(),
             _ => {}
         }
         let is_type = decl.children_with_tokens().any(|e| e.kind() == K::TYPE_KW);
@@ -231,14 +249,14 @@ fn with_locals(module: &SyntaxNode, parameters: Vec<Parameter>) -> Vec<Parameter
             ty.clear();
         }
         for declarator in decl.children().filter(|n| n.kind() == K::DECLARATOR) {
-            let Some(name) = name_of(&declarator) else {
+            let Some(name) = name_of(&declarator).map(|t| verilog_name(t.text())) else {
                 continue;
             };
             if !local {
-                match settable.next().filter(|p| p.name == name.text()) {
-                    Some(parameter) => out.push(parameter.clone()),
+                match settable.next().filter(|p| p.name == name) {
+                    Some(parameter) => all.push((parameter.clone(), body)),
                     // Not the list the summary read: leave it alone.
-                    None => return parameters,
+                    None => return,
                 }
                 continue;
             }
@@ -247,18 +265,37 @@ fn with_locals(module: &SyntaxNode, parameters: Vec<Parameter>) -> Vec<Parameter
                 .skip_while(|e| e.kind() != K::EQ)
                 .find_map(|e| e.into_node())
                 .map(|value| collapsed(&value));
-            out.push(Parameter {
-                name: name.text().to_owned(),
+            let parameter = Parameter {
+                name,
                 ty: ty.clone(),
                 default,
                 local: true,
-            });
+                todo: None,
+            };
+            all.push((parameter, body));
         }
     }
-    match settable.next() {
-        None => out,
-        Some(_) => parameters,
+    if settable.next().is_some() {
+        return;
     }
+    // From the last one back, so that what a kept one uses is kept too.
+    let mut used = String::new();
+    for port in &module.ports {
+        let (PortType::Bits(ty) | PortType::Named(ty) | PortType::Interface(ty)) = &port.ty;
+        let default = port.default.as_deref().unwrap_or_default();
+        let _ = write!(used, " {ty} {} {default}", port.unpacked);
+    }
+    let mut parameters = Vec::new();
+    for (parameter, body) in all.into_iter().rev() {
+        if body && parameter.local && !words(&used).any(|word| word == plain(&parameter.name)) {
+            continue;
+        }
+        let default = parameter.default.as_deref().unwrap_or_default();
+        let _ = write!(used, " {} {default}", parameter.ty);
+        parameters.push(parameter);
+    }
+    parameters.reverse();
+    module.parameters = parameters;
 }
 
 /// A name without the backslashes of an escaped (Verilog) or extended
@@ -302,7 +339,7 @@ fn verilog_name(name: &str) -> String {
     let name = plain(name);
     let simple = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && (name.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
-        && K::keyword(name, vfl_verilog_syntax::Standard::Sv2023).is_none();
+        && K::keyword(name, Standard::Sv2023).is_none();
     if simple {
         name.to_owned()
     } else {
@@ -323,8 +360,7 @@ fn is_common_expression(text: &str) -> bool {
                 if word.starts_with(|c: char| c.is_ascii_digit()) {
                     word.chars().all(|c| c.is_ascii_digit())
                 } else {
-                    is_vhdl_identifier(word)
-                        && K::keyword(word, vfl_verilog_syntax::Standard::Sv2023).is_none()
+                    is_vhdl_identifier(word) && K::keyword(word, Standard::Sv2023).is_none()
                 }
             })
 }
@@ -402,7 +438,15 @@ fn vhdl_bit(value: &str) -> Option<&'static str> {
 fn names_parameters(text: &str, module: &summary::Module) -> bool {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .filter(|word| word.starts_with(|c: char| c.is_ascii_alphabetic()))
-        .all(|word| module.parameters.iter().any(|p| p.name == word))
+        .all(|word| {
+            // Of two that differ by their case only, VHDL means the first.
+            let named = |p: &&summary::Parameter| p.name.eq_ignore_ascii_case(word);
+            module
+                .parameters
+                .iter()
+                .find(named)
+                .is_some_and(|p| p.name == word)
+        })
 }
 
 /// The VHDL subtype a port of `module` is mapped to.
@@ -427,12 +471,14 @@ fn vhdl_subtype(port: &summary::Port, module: &summary::Module) -> String {
                             && names_parameters(one, module) =>
                     {
                         let (left, right) = (left.trim(), right.trim());
-                        let ascending = matches!(
-                            (left.parse::<u64>(), right.parse::<u64>()),
-                            (Ok(l), Ok(r)) if l < r
-                        );
-                        let direction = if ascending { "to" } else { "downto" };
-                        format!("std_logic_vector({left} {direction} {right})")
+                        match (left.parse::<u64>(), right.parse::<u64>()) {
+                            (Ok(l), Ok(r)) if l < r => {
+                                format!("std_logic_vector({left} to {right})")
+                            }
+                            // An index below 0 (`[-1:-4]`) is not a `natural`.
+                            _ if left.starts_with('-') || right.starts_with('-') => by_width(),
+                            _ => format!("std_logic_vector({left} downto {right})"),
+                        }
                     }
                     _ => by_width(),
                 },
@@ -479,7 +525,8 @@ fn vhdl_generic(
         "std_logic" => vhdl_bit(default).map(str::to_owned),
         "time" => None,
         _ => match parameter.value {
-            Some(value) => Some(value.to_string()),
+            // A VHDL `integer` has 32 bits: a wider value has no default.
+            Some(value) => i32::try_from(value).ok().map(|value| value.to_string()),
             None => (is_common_expression(default) && names_parameters(default, module))
                 .then(|| default.to_owned()),
         },
@@ -492,11 +539,27 @@ impl Entity {
     /// and its ports with VHDL subtypes. An interface port has no VHDL
     /// equivalent and is left out, with a `TODO` in what is generated.
     pub fn from_module(module: &summary::Module, library: &str) -> Entity {
+        let mut notes = Vec::new();
+        // VHDL does not tell `W` from `w`: the second of two such names
+        // is an extended identifier.
+        let mut seen: Vec<String> = Vec::new();
+        let mut unique = |name: &str, notes: &mut Vec<String>| {
+            let mut name = vhdl_name(name);
+            if seen.contains(&name.to_ascii_lowercase()) && !name.starts_with('\\') {
+                notes.push(format!(
+                    "{name} differs from another name by its case only: it is the \
+                     extended identifier \\{name}\\ here"
+                ));
+                name = format!("\\{name}\\");
+            }
+            seen.push(name.to_ascii_lowercase());
+            name
+        };
         let generics = module
             .parameters
             .iter()
             .map(|p| {
-                let name = vhdl_name(&p.name);
+                let name = unique(&p.name, &mut notes);
                 if p.ty == "type" {
                     return Generic {
                         text: format!("type {name}"),
@@ -513,8 +576,7 @@ impl Entity {
                     default,
                 }
             })
-            .collect();
-        let mut notes = Vec::new();
+            .collect::<Vec<_>>();
         let mut ports = Vec::new();
         for p in &module.ports {
             if p.interface {
@@ -527,7 +589,7 @@ impl Entity {
             }
             let subtype = vhdl_subtype(p, module);
             ports.push(Port {
-                name: vhdl_name(&p.name),
+                name: unique(&p.name, &mut notes),
                 mode: match p.direction {
                     Some(Direction::Output) => Mode::Out,
                     Some(Direction::Inout | Direction::Ref) => Mode::Inout,
@@ -558,7 +620,14 @@ impl Entity {
     /// `if` tests them first, which makes them asynchronous resets; and
     /// the level a reset is tested for (`if (!rst_n)`, `if (rst)`).
     pub fn learn_from_verilog(&mut self, node: &SyntaxNode, module: &summary::Module) {
-        let key = |name: &str| identifier_key(&vhdl_name(name));
+        // The name the entity gives the port: see `from_module`.
+        let key = |name: &str| {
+            let ports = module.ports.iter().filter(|p| !p.interface);
+            match ports.zip(&self.ports).find(|(p, _)| p.name == name) {
+                Some((_, port)) => identifier_key(&port.name),
+                None => identifier_key(&vhdl_name(name)),
+            }
+        };
         let port = |t: &SyntaxToken| {
             matches!(t.kind(), K::IDENT | K::ESC_IDENT)
                 && module.ports.iter().any(|p| p.name == t.text())
@@ -651,22 +720,23 @@ impl Module {
     /// A module as it is declared.
     pub fn from_summary(module: &summary::Module) -> Module {
         Module {
-            name: module.name.clone(),
+            name: verilog_name(&module.name),
             parameters: module
                 .parameters
                 .iter()
                 .map(|p| Parameter {
-                    name: p.name.clone(),
+                    name: verilog_name(&p.name),
                     ty: p.ty.clone(),
                     default: p.default.clone(),
                     local: false,
+                    todo: None,
                 })
                 .collect(),
             ports: module
                 .ports
                 .iter()
                 .map(|p| ModulePort {
-                    name: p.name.clone(),
+                    name: verilog_name(&p.name),
                     direction: p.direction,
                     ty: port_type(p),
                     unpacked: p.unpacked.clone(),
@@ -675,6 +745,7 @@ impl Module {
                 })
                 .collect(),
             imports: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -695,6 +766,7 @@ impl Module {
                             ty: "type".into(),
                             default: None,
                             local: false,
+                            todo: None,
                         });
                     }
                     GenericKind::Subprogram | GenericKind::Package => return None,
@@ -715,6 +787,7 @@ impl Module {
                         .filter(|_| ty != "time")
                         .and_then(|d| verilog_value(d, subtype)),
                     local: false,
+                    todo: None,
                 })
             })
             .collect();
@@ -773,12 +846,152 @@ impl Module {
             parameters,
             ports,
             imports: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// The module as a Verilog file can use it. What only SystemVerilog
+    /// can say is left out or replaced, with a `TODO`: a type parameter
+    /// is left out, a parameter of another type is
+    /// untyped, a port of another type is one bit, and a width or a value
+    /// written with a scope, a cast or an unsized literal is `[7:0]` or 0.
+    fn in_verilog(&self, standard: Standard) -> Module {
+        let is_verilog = |text: &str| is_verilog(text, standard);
+        let sv = |what: &str, text: &str| format!("the {what} (SystemVerilog `{text}`)");
+        let join = |todos: Vec<String>| (!todos.is_empty()).then(|| todos.join("; "));
+        let mut notes = self.notes.clone();
+        let mut parameters = Vec::new();
+        for p in &self.parameters {
+            if p.ty == "type" {
+                let name = p.name.trim_end();
+                notes.push(format!("the type parameter {name} has no Verilog form"));
+                continue;
+            }
+            let mut todos: Vec<String> = p.todo.iter().cloned().collect();
+            let ty = verilog_parameter_type(&p.ty, standard).unwrap_or_else(|| {
+                todos.push(sv("type", &p.ty));
+                String::new()
+            });
+            let default = p.default.clone().filter(|default| {
+                let kept = is_verilog(default);
+                if !kept {
+                    todos.push(sv("value", default));
+                }
+                kept
+            });
+            parameters.push(Parameter {
+                name: p.name.clone(),
+                ty,
+                default,
+                local: p.local,
+                todo: join(todos),
+            });
+        }
+        let ports = (self.ports.iter())
+            .map(|p| {
+                let mut todos: Vec<String> = p.todo.iter().cloned().collect();
+                let ty = match &p.ty {
+                    PortType::Interface(_) => p.ty.clone(),
+                    PortType::Bits(bits) => {
+                        let bits = bits.strip_prefix("unsigned").unwrap_or(bits).trim();
+                        // One range: Verilog has no vector of vectors.
+                        if is_verilog(bits) && dimensions(bits).len() <= 1 {
+                            PortType::Bits(bits.to_owned())
+                        } else {
+                            todos.push(sv("width", bits));
+                            PortType::Bits("[7:0]".into())
+                        }
+                    }
+                    PortType::Named(named) => match named.as_str() {
+                        "integer" | "real" | "time" | "realtime" => p.ty.clone(),
+                        "shortreal" => PortType::Named("real".into()),
+                        "byte" => PortType::Bits("signed [7:0]".into()),
+                        "shortint" => PortType::Bits("signed [15:0]".into()),
+                        "int" => PortType::Bits("signed [31:0]".into()),
+                        "longint" => PortType::Bits("signed [63:0]".into()),
+                        _ => {
+                            todos.push(sv("type", named));
+                            PortType::Bits(String::new())
+                        }
+                    },
+                };
+                // An array of Verilog has both bounds: `[0:3]`.
+                let ranges = dimensions(&p.unpacked).iter().all(|d| d.contains(':'));
+                let unpacked = if ranges && is_verilog(&p.unpacked) {
+                    p.unpacked.clone()
+                } else {
+                    todos.push(sv("dimensions", &p.unpacked));
+                    String::new()
+                };
+                ModulePort {
+                    name: p.name.clone(),
+                    direction: p.direction,
+                    ty,
+                    unpacked,
+                    default: p.default.clone().filter(|default| is_verilog(default)),
+                    todo: join(todos),
+                }
+            })
+            .collect();
+        Module {
+            name: self.name.clone(),
+            parameters,
+            ports,
+            imports: self.imports.clone(),
+            notes,
         }
     }
 }
 
+/// Whether `text` (a value, or the dimensions of a type) reads the same
+/// in Verilog: it has no scope (`p::x`), cast, assignment pattern or
+/// unsized literal (`'0`), no `$bits` and no keyword of SystemVerilog.
+fn is_verilog(text: &str, standard: Standard) -> bool {
+    let text = text.trim();
+    if text.matches('"').count() == 2 && text.starts_with('"') && text.ends_with('"') {
+        return true;
+    }
+    // After `'`, the base of a number: `8'hFF`, `'sd3`.
+    let based = |rest: &str| {
+        let rest = rest.strip_prefix(['s', 'S']).unwrap_or(rest);
+        rest.starts_with(['b', 'B', 'o', 'O', 'd', 'D', 'h', 'H'])
+    };
+    !text.contains("::")
+        && !text.contains('"')
+        && text.split('\'').skip(1).all(based)
+        && words(text).all(|word| {
+            word != "$bits"
+                && (K::keyword(word, Standard::Sv2023).is_none()
+                    || K::keyword(word, standard).is_some())
+        })
+}
+
+/// The type of a parameter in Verilog, which has a range, `integer`,
+/// `real`, `realtime` and `time`; `None` for a type it cannot say.
+fn verilog_parameter_type(ty: &str, standard: Standard) -> Option<String> {
+    let ty = ty.trim();
+    let end = ty
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(ty.len());
+    let (first, rest) = (&ty[..end], ty[end..].trim());
+    let range = (rest.is_empty() || rest.starts_with('['))
+        && dimensions(rest).len() <= 1
+        && is_verilog(rest, standard);
+    let sign = matches!(rest, "" | "signed" | "unsigned");
+    match first {
+        "" | "signed" if range => Some(ty.to_owned()),
+        "unsigned" if range => Some(rest.to_owned()),
+        "logic" | "bit" | "reg" => verilog_parameter_type(rest, standard),
+        "int" | "integer" | "shortint" | "longint" | "byte" if sign => Some("integer".into()),
+        "real" | "realtime" | "time" if rest.is_empty() => Some(first.to_owned()),
+        "shortreal" if rest.is_empty() => Some("real".into()),
+        "string" if rest.is_empty() => Some(String::new()),
+        _ => None,
+    }
+}
+
 /// The standard generated Verilog is formatted as.
-fn standard(config: &Config, sv: bool) -> vfl_verilog_syntax::Standard {
+fn standard(config: &Config, sv: bool) -> Standard {
     let standard = if sv {
         config.verilog.sv_standard
     } else {
@@ -822,6 +1035,14 @@ fn format_fragment(inner: &str, config: &Config, sv: bool) -> Result<String, Gen
     Ok(result)
 }
 
+/// A `TODO` comment line for each thing of `module` that the generated
+/// code cannot say.
+fn todo_notes(module: &Module, indent: &str) -> String {
+    (module.notes.iter())
+        .map(|note| format!("{indent}// TODO: {note}.\n"))
+        .collect()
+}
+
 /// `module #(.P(P)) label (.a(a));`, each parameter and port connected to
 /// the same name, one per line.
 fn instantiation(module: &Module, label: &str) -> String {
@@ -855,11 +1076,16 @@ pub fn verilog_instance(
     config: &Config,
     sv: bool,
 ) -> Result<String, GenerateError> {
+    let module = &match sv {
+        true => module.clone(),
+        false => module.in_verilog(standard(config, sv)),
+    };
     let label = verilog_name(&expand(
         &config.generate.instance_label,
         plain(&module.name),
     ));
-    format_fragment(&instantiation(module, &label), config, sv)
+    let text = todo_notes(module, "") + &instantiation(module, &label);
+    format_fragment(&text, config, sv)
 }
 
 /// A VHDL time (`10 ns`, `500 ps`) in nanoseconds.
@@ -897,6 +1123,10 @@ pub fn verilog_testbench(
     config: &Config,
     sv: bool,
 ) -> Result<String, GenerateError> {
+    let module = &match sv {
+        true => module.clone(),
+        false => module.in_verilog(standard(config, sv)),
+    };
     let generate = &config.generate;
     let name = verilog_name(&expand(&generate.testbench_name, plain(&module.name)));
     // The ports of both sides are the same ones in the same order, but
@@ -932,10 +1162,14 @@ pub fn verilog_testbench(
 
     let mut out = String::from("`timescale 1ns / 1ps\n\n");
     let _ = writeln!(out, "module {name};\n");
+    out.push_str(&todo_notes(module, "  "));
     for import in &module.imports {
-        let _ = writeln!(out, "  {import}");
+        let _ = match sv {
+            true => writeln!(out, "  {import}"),
+            false => writeln!(out, "  // TODO: `{import}` has no Verilog form."),
+        };
     }
-    if !module.imports.is_empty() {
+    if !(module.imports.is_empty() && module.notes.is_empty()) {
         out.push('\n');
     }
     // Parameters become constants, so the port types that use them stay valid.
@@ -945,11 +1179,15 @@ pub fn verilog_testbench(
         } else {
             format!("{} ", p.ty)
         };
-        let (value, todo) = match (&p.default, p.ty.as_str()) {
-            (Some(default), _) => (default.as_str(), ""),
-            (None, "type") => ("logic", "  // TODO: the type to test with"),
-            (None, "string") => ("\"\"", "  // TODO: choose a value"),
-            (None, _) => ("0", "  // TODO: choose a value"),
+        let (value, choose) = match (&p.default, p.ty.as_str()) {
+            (Some(default), _) => (default.as_str(), None),
+            (None, "type") => ("logic", Some("the type to test with")),
+            (None, "string") => ("\"\"", Some("choose a value")),
+            (None, _) => ("0", Some("choose a value")),
+        };
+        let todo = match p.todo.as_deref().or(choose) {
+            Some(todo) => format!("  // TODO: {todo}"),
+            None => String::new(),
         };
         let _ = writeln!(out, "  localparam {ty}{} = {value};{todo}", p.name);
     }

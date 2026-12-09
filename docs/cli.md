@@ -376,9 +376,16 @@ bit is a `std_logic`, a packed vector a `std_logic_vector`, a parameter an `inte
 generic (`real` and `string` parameters keep their type); the other way round, `std_logic`
 and `boolean` are one bit, vectors keep their bounds and an `integer` is 32 bits. What has
 no equivalent is marked with a `TODO` in the generated code: an interface port in VHDL, a
-record port in Verilog, a width that the other language cannot compute. A name that is a
-reserved word of the other language is written as an extended (`\in\`) or escaped
-(`\reg `) identifier.
+record port in Verilog, a width that the other language cannot compute, a default value
+above the range of a VHDL `integer`. A name that is a reserved word of the other language
+is written as an extended (`\in\`) or escaped (`\reg `) identifier, and so is the second of
+two names of a module that differ by their case only.
+
+A Verilog testbench declares the `localparam`s that the parameters and the port types of
+the module use, those of its body included. With `--lang verilog`, the testbench of a
+SystemVerilog module is Verilog too: `int` is `integer`, `logic [7:0]` is `[7:0]`, and what
+only SystemVerilog can write (a type parameter, an import, a named type, a value such as
+`'0` or `pkg::X`) is left out or replaced, with a `TODO`.
 
 ```sh
 vfl new tb counter                  # counter_tb.vhd, or counter_tb.sv for a module

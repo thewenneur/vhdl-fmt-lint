@@ -451,7 +451,7 @@ fn module(node: &SyntaxNode) -> Option<Module> {
 
 /// The items of a module body, also inside `generate` regions (but not in
 /// generate blocks, whose declarations are local).
-fn body_items(module: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+pub fn body_items(module: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     module.children().flat_map(|n| {
         if n.kind() == SyntaxKind::GENERATE_REGION {
             n.children().collect::<Vec<_>>()

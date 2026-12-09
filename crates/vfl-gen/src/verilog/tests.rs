@@ -612,17 +612,18 @@ fn verilog_instance_of_an_entity() {
     let found = entity(ENTITY);
     assert_eq!(found.language, Language::Vhdl);
     assert_eq!(default_language(&found, Kind::Instance), Language::Vhdl);
-    // A name that is a Verilog keyword is escaped.
+    // A name that is a Verilog keyword is escaped, and Verilog cannot
+    // set a type.
     assert_eq!(
         generate(&found, Kind::Instance, Language::Verilog, &legacy()).unwrap(),
         "\
+// TODO: the type parameter T has no Verilog form.
 e #(
   .WIDTH(WIDTH),
   .FAST (FAST),
   .NAME (NAME),
   .DELAY(DELAY),
-  .N    (N),
-  .T    (T)
+  .N    (N)
 ) u_e (
   .clk  (clk),
   .reset(reset),
@@ -766,4 +767,345 @@ fn clock_period_in_nanoseconds() {
         generate(&found, Kind::Testbench, Language::Verilog, &config),
         Err(GenerateError::Pattern { .. })
     ));
+}
+
+#[test]
+fn a_systemverilog_module_in_verilog() {
+    // What only SystemVerilog can say is replaced by its Verilog form, or
+    // left out with a `TODO`: the testbench is Verilog all the same.
+    let found = module(SV, "rtl/fifo.sv", "fifo__sync");
+    let config = legacy();
+    assert_eq!(
+        testbench_path(&found, Language::Verilog, &config.generate),
+        Path::new("rtl/fifo__sync_tb.v")
+    );
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &config).unwrap();
+    let declarations = tb.split("\n  fifo__sync #(").next().unwrap();
+    assert_eq!(
+        declarations,
+        "\
+`timescale 1ns / 1ps
+
+module fifo__sync_tb;
+
+  // TODO: the type parameter T has no Verilog form.
+  // TODO: `import defs_pkg::*;` has no Verilog form.
+  // TODO: `import bus_pkg::*;` has no Verilog form.
+
+  localparam integer DEPTH = 16;
+  localparam         NAME  = \"fifo\";
+  localparam integer AW    = $clog2(DEPTH);
+  localparam         LIMIT = 0; // TODO: choose a value
+
+  localparam real CLK_PERIOD = 10.0;
+
+  reg               clk_i  = 1'b0;
+  reg               arst   = 1'b1;
+  reg               srst_n = 1'b0;
+  reg               req    = 1'b0; // TODO: the type (SystemVerilog `req_t`)
+  reg               data   = 1'b0; // TODO: the type (SystemVerilog `T`)
+  reg [AW-1:0]      addr   = 0;
+  reg [0:3]         asc    = 0;
+  reg [7:0]         multi  = 0; // TODO: the width (SystemVerilog `[3:0][7:0]`)
+  reg signed [15:0] s      = 0;
+  reg [7:0]         mem [0:3];
+  reg signed [31:0] count = 0;
+  reg               in    = 1'b0;
+  wire              pad;
+  reg               dflt = 1'b1;
+  // TODO: declare bus (axi_if.master), an interface of the design under test.
+  wire [DEPTH-1:0]  out;
+"
+    );
+    // The type parameter keeps its default.
+    assert!(
+        tb.contains(
+            "  fifo__sync #(\n    .DEPTH(DEPTH),\n    .NAME (NAME),\n    .LIMIT(LIMIT)\n  ) dut ("
+        ),
+        "{tb}"
+    );
+    let instance = generate(&found, Kind::Instance, Language::Verilog, &config).unwrap();
+    assert!(
+        instance.starts_with(
+            "// TODO: the type parameter T has no Verilog form.\nfifo__sync #(\n  .DEPTH(DEPTH),\n  .NAME (NAME),\n"
+        ),
+        "{instance}"
+    );
+
+    // A scope, an unsized literal and an array without bounds.
+    let text = "\
+module sv2 #(
+  parameter pkg::cfg_t CFG = pkg::DEFAULT,
+  parameter logic signed [3:0] K = '1,
+  parameter bit B = 1'b1,
+  parameter logic [7:0] MASK = 8'hF0
+) (
+  input logic [pkg::W-1:0] a,
+  input logic unsigned [3:0] u,
+  input logic [1:0] arr [4],
+  input logic en = '1,
+  output shortint y
+);
+endmodule
+";
+    let found = module(text, "sv2.sv", "sv2");
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &config).unwrap();
+    let declarations = tb.split("\n  sv2 #(").next().unwrap();
+    assert_eq!(
+        declarations,
+        "\
+`timescale 1ns / 1ps
+
+module sv2_tb;
+
+  localparam              CFG  = 0; // TODO: the type (SystemVerilog `pkg::cfg_t`); the value (SystemVerilog `pkg::DEFAULT`)
+  localparam signed [3:0] K    = 0; // TODO: the value (SystemVerilog `'1`)
+  localparam              B    = 1'b1;
+  localparam [7:0]        MASK = 8'hF0;
+
+  reg [7:0]          a   = 0; // TODO: the width (SystemVerilog `[pkg::W-1:0]`)
+  reg [3:0]          u   = 0;
+  reg [1:0]          arr = 0; // TODO: the dimensions (SystemVerilog `[4]`)
+  reg                en  = 1'b0;
+  wire signed [15:0] y;
+"
+    );
+    // The same module in SystemVerilog is copied as it is written.
+    let tb = generate(&found, Kind::Testbench, Language::SystemVerilog, &config).unwrap();
+    assert!(
+        tb.contains("  localparam pkg::cfg_t         CFG  = pkg::DEFAULT;\n"),
+        "{tb}"
+    );
+    assert!(tb.contains("  logic [1:0]          arr [4];\n"), "{tb}");
+}
+
+#[test]
+fn a_type_generic_in_a_verilog_testbench() {
+    let found = entity(ENTITY);
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &legacy()).unwrap();
+    assert!(
+        tb.contains("module e_tb;\n\n  // TODO: the type parameter T has no Verilog form.\n\n"),
+        "{tb}"
+    );
+    assert!(!tb.contains("localparam type"), "{tb}");
+    assert!(!tb.contains(".T"), "{tb}");
+}
+
+#[test]
+fn escaped_names_of_a_module() {
+    // An escaped identifier ends with a space; one that needs no escape
+    // (`\clk `) is the simple name.
+    let text = "module esc (input \\bus[0] , input \\clk , output \\reg ); endmodule\n";
+    let found = module(text, "esc.v", "esc");
+    let config = legacy();
+    assert_eq!(
+        generate(&found, Kind::Instance, Language::Verilog, &config).unwrap(),
+        "\
+esc u_esc (
+  .\\bus[0] (\\bus[0] ),
+  .clk     (clk),
+  .\\reg    (\\reg )
+);
+"
+    );
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &config).unwrap();
+    assert!(
+        tb.contains("  reg  \\bus[0] = 1'b0;\n  reg  clk     = 1'b0;\n  wire \\reg ;\n"),
+        "{tb}"
+    );
+    assert!(tb.contains("    \\bus[0] = 1'b0;\n"), "{tb}");
+    assert!(
+        tb.contains("  always #(CLK_PERIOD / 2.0) clk = ~clk;\n"),
+        "{tb}"
+    );
+    assert_eq!(
+        generate(&found, Kind::Component, Language::Vhdl, &config).unwrap(),
+        "\
+component esc is
+  port (
+    \\bus[0]\\ : in  std_logic;
+    clk      : in  std_logic;
+    reg      : out std_logic
+  );
+end component esc;
+"
+    );
+    // A module with an escaped name.
+    let found = module("module \\a+b (input \\rst-n ); endmodule\n", "a.v", "a+b");
+    assert_eq!(
+        generate(&found, Kind::Instance, Language::Verilog, &config).unwrap(),
+        "\\a+b \\u_a+b (\n  .\\rst-n (\\rst-n )\n);\n"
+    );
+}
+
+#[test]
+fn a_default_wider_than_an_integer() {
+    // A VHDL `integer` has 32 bits with its sign.
+    let text = "\
+module wide #(
+  parameter [31:0] RST = 32'h8000_0000,
+  parameter MAX = 2147483647,
+  parameter MIN = -2147483647,
+  parameter MASK = 32'hffff_ffff
+) (input clk);
+endmodule
+";
+    let found = module(text, "wide.v", "wide");
+    assert_eq!(
+        generate(&found, Kind::Component, Language::Vhdl, &legacy()).unwrap(),
+        "\
+component wide is
+  generic (
+    RST  : integer;
+    MAX  : integer := 2147483647;
+    MIN  : integer := -2147483647;
+    MASK : integer
+  );
+  port (
+    clk : in std_logic
+  );
+end component wide;
+"
+    );
+    let tb = generate(&found, Kind::Testbench, Language::Vhdl, &legacy()).unwrap();
+    assert!(
+        tb.contains("  constant RST  : integer := 0; -- TODO: choose a value\n"),
+        "{tb}"
+    );
+    assert!(!tb.contains("2147483648"), "{tb}");
+    // Verilog keeps the values as they are written.
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &legacy()).unwrap();
+    assert!(
+        tb.contains("  localparam [31:0] RST  = 32'h8000_0000;\n"),
+        "{tb}"
+    );
+}
+
+#[test]
+fn localparams_of_the_body() {
+    // Those a parameter or the type of a port uses go to the testbench,
+    // where they are declared; the others stay behind.
+    let text = "\
+module old (a, y);
+  parameter N = 4;
+  localparam M = 2 * N, UNUSED = 3;
+  localparam L = M + 1;
+  parameter P = L;
+  input [N-1:0] a;
+  output [M-1:0] y;
+endmodule
+";
+    let found = module(text, "old.v", "old");
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &legacy()).unwrap();
+    assert!(
+        tb.starts_with(
+            "\
+`timescale 1ns / 1ps
+
+module old_tb;
+
+  localparam N = 4;
+  localparam M = 2 * N;
+  localparam L = M + 1;
+  localparam P = L;
+
+  reg [N-1:0]  a = 0;
+  wire [M-1:0] y;
+
+  old #(
+    .N(N),
+    .P(P)
+  ) dut (
+"
+        ),
+        "{tb}"
+    );
+    // VHDL has no name for them: the default and the width are left open.
+    assert_eq!(
+        generate(&found, Kind::Component, Language::Vhdl, &legacy()).unwrap(),
+        "\
+component old is
+  generic (
+    N : integer := 4;
+    P : integer
+  );
+  port (
+    a : in  std_logic_vector(N - 1 downto 0);
+    y : out std_logic_vector
+  );
+end component old;
+"
+    );
+
+    // After a parameter list, a `parameter` of the body is local too.
+    let text = "\
+module ansi #(parameter N = 4) (input [N-1:0] a, output [HALF-1:0] y);
+  parameter HALF = N / 2;
+  localparam IDLE = 0;
+endmodule
+";
+    let found = module(text, "ansi.v", "ansi");
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &legacy()).unwrap();
+    assert!(
+        tb.contains(
+            "\
+  localparam N    = 4;
+  localparam HALF = N / 2;
+
+  reg [N-1:0]     a = 0;
+  wire [HALF-1:0] y;
+
+  ansi #(
+    .N(N)
+  ) dut (
+"
+        ),
+        "{tb}"
+    );
+}
+
+#[test]
+fn names_that_differ_by_their_case() {
+    // VHDL does not tell them apart: the second is an extended
+    // identifier, and no subtype is written with it.
+    let text = "\
+module cs #(parameter W = 8, parameter w = 2) (
+  input clk,
+  input [W-1:0] Data,
+  output [w-1:0] data,
+  input CLK,
+  input [-1:-4] neg
+);
+  always @(posedge CLK) ;
+endmodule
+";
+    let found = module(text, "cs.v", "cs");
+    assert_eq!(
+        generate(&found, Kind::Component, Language::Vhdl, &legacy()).unwrap(),
+        "\
+component cs is
+  generic (
+    W   : integer := 8;
+    \\w\\ : integer := 2
+  );
+  port (
+    clk    : in  std_logic;
+    Data   : in  std_logic_vector(W - 1 downto 0);
+    \\data\\ : out std_logic_vector;
+    \\CLK\\  : in  std_logic;
+    neg    : in  std_logic_vector(3 downto 0)
+  );
+  -- TODO: w differs from another name by its case only: it is the extended identifier \\w\\ here.
+  -- TODO: data differs from another name by its case only: it is the extended identifier \\data\\ here.
+  -- TODO: CLK differs from another name by its case only: it is the extended identifier \\CLK\\ here.
+end component cs;
+"
+    );
+    // The clock is the port the `always` block names.
+    let tb = generate(&found, Kind::Testbench, Language::Vhdl, &legacy()).unwrap();
+    assert!(
+        tb.contains("  \\CLK\\ <= not \\CLK\\ after CLK_PERIOD / 2 when not done else '0';\n"),
+        "{tb}"
+    );
+    assert!(!tb.contains("  clk <= not clk"), "{tb}");
 }

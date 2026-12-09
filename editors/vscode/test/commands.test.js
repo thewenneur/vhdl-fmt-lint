@@ -56,3 +56,31 @@ test("menu entries name declared commands", () => {
     }
   }
 });
+
+test("an instantiation and a testbench are offered in Verilog files, VHDL code is not", () => {
+  const when = (clause, id) => {
+    // `editorLangId == vhdl`, or `editorLangId =~ /^(vhdl|verilog)$/`.
+    const m = /^editorLangId (==|=~) (.+)$/.exec(clause);
+    assert.ok(m, clause);
+    return m[1] === "==" ? m[2] === id : new RegExp(m[2].slice(1, -1)).test(id);
+  };
+  const clauses = (command) => [
+    ...pkg.contributes.commands.filter((c) => c.command === command).map((c) => c.enablement),
+    ...Object.values(pkg.contributes.menus)
+      .flat()
+      .filter((item) => item.command === command)
+      .map((item) => item.when),
+  ];
+  for (const id of ["vhdl", "verilog", "systemverilog"]) {
+    for (const command of ["vfl.insertInstance", "vfl.generateTestbench"]) {
+      for (const clause of clauses(command).filter(Boolean)) {
+        assert.ok(when(clause, id), `${command} in ${id}: ${clause}`);
+      }
+    }
+    for (const command of ["vfl.insertComponent", "vfl.insertComponentInstance"]) {
+      for (const clause of clauses(command)) {
+        assert.equal(when(clause, id), id === "vhdl", `${command} in ${id}: ${clause}`);
+      }
+    }
+  }
+});

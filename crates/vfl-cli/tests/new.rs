@@ -144,6 +144,36 @@ fn verilog_modules_and_languages() {
     let tb = stdout(&["new", "tb", "alu", "--lang", "verilog", "-o", "-"]);
     assert!(tb.contains("reg  rst = 1'b1"), "{tb}");
 
+    // A SystemVerilog module in Verilog: the testbench is a `.v` file a
+    // Verilog compiler reads, with a TODO for what it cannot say.
+    std::fs::write(
+        dir.path().join("rtl/typed.sv"),
+        "module typed import p::*; #(parameter int W = 8, parameter type T = logic)\n  \
+         (input logic clk, input T d, output logic [W-1:0] q);\nendmodule\n",
+    )
+    .unwrap();
+    let out = vfl(dir.path(), &["new", "tb", "typed", "--lang", "verilog"]);
+    assert!(out.status.success(), "{out:?}");
+    let tb = std::fs::read_to_string(dir.path().join("rtl/typed_tb.v")).unwrap();
+    assert!(tb.contains("localparam integer W"), "{tb}");
+    assert!(
+        tb.contains("// TODO: the type parameter T has no Verilog form."),
+        "{tb}"
+    );
+    assert!(tb.contains("// TODO: the type (SystemVerilog `T`)"), "{tb}");
+    assert!(
+        !tb.contains("logic") && !tb.contains("import p::*;\n"),
+        "{tb}"
+    );
+    // An escaped name stays one.
+    std::fs::write(
+        dir.path().join("rtl/esc.v"),
+        "module esc (input a, output \\out[0] );\nendmodule\n",
+    )
+    .unwrap();
+    let instance = stdout(&["new", "instance", "esc"]);
+    assert!(instance.contains(".\\out[0] (\\out[0] )\n"), "{instance}");
+
     // A component is VHDL.
     let component = vfl(dir.path(), &["new", "component", "counter", "--lang", "sv"]);
     assert!(!component.status.success());
