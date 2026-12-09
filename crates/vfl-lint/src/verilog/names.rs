@@ -274,7 +274,7 @@ fn duplicates(unit: &Unit, out: &mut Vec<Finding>) {
 
 /// Whether two nodes are in different alternatives of an `if` or `case`
 /// generate, which never coexist: `if (A) m u (); else n u ();`.
-fn exclusive(a: &SyntaxNode, b: &SyntaxNode) -> bool {
+pub fn exclusive(a: &SyntaxNode, b: &SyntaxNode) -> bool {
     a.ancestors()
         .filter(|g| matches!(g.kind(), K::GENERATE_IF | K::GENERATE_CASE))
         .any(|g| {

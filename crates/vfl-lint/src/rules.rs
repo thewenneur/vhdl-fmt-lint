@@ -528,8 +528,15 @@ pub const RULES: &[Rule] = &[
         true,
     ),
     rule(
+        "verilog/mixed-assignments",
+        "A variable is assigned with `=` in one place of the `always` blocks and with `<=` in another.",
+        Warn,
+        Warn,
+        false,
+    ),
+    rule(
         "verilog/multiple-drivers",
-        "A variable is assigned by more than one `always` block, or by a block and a continuous assignment.",
+        "A variable is assigned by more than one `always` block, or by a block and a continuous assignment, or a `wire` by more than one continuous assignment.",
         Warn,
         Error,
         false,
