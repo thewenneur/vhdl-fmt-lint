@@ -1125,6 +1125,125 @@ fn verilog_modules_across_languages() {
     assert_eq!(messages(&mut client), Vec::<String>::new());
 }
 
+#[test]
+fn code_generation_from_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        format!("{LEGACY_FORMAT}[verilog]\nmode = \"full\"\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("fifo.sv"), VERILOG_FIFO).unwrap();
+    std::fs::write(dir.path().join("top.vhd"), VHDL_TOP).unwrap();
+    let fifo = url(&dir.path().join("fifo.sv"));
+    let mut client = Client::start(dir.path());
+
+    // Modules are listed with the entities.
+    let entities = client.request("vfl/entities", json!({}));
+    let listed: Vec<(&str, &str)> = (entities.as_array().unwrap().iter())
+        .map(|e| (e["name"].as_str().unwrap(), e["language"].as_str().unwrap()))
+        .collect();
+    assert_eq!(listed, [("fifo", "systemverilog"), ("top", "vhdl")]);
+
+    // An instantiation is in the language of the unit, or in the one of
+    // the file it is for.
+    let instance = client.request(
+        "vfl/generate",
+        json!({ "kind": "instance", "entity": "fifo" }),
+    );
+    assert_eq!(
+        instance["text"],
+        "fifo #(\n  .DEPTH(DEPTH)\n) u_fifo (\n  .clk (clk),\n  .din (din),\n  .dout(dout)\n);\n"
+    );
+    let instance = client.request(
+        "vfl/generate",
+        json!({ "kind": "instance", "entity": "work.fifo", "language": "vhdl" }),
+    );
+    let text = instance["text"].as_str().unwrap();
+    assert!(text.starts_with("u_fifo : entity work.fifo\n"), "{text}");
+    let instance = client.request(
+        "vfl/generate",
+        json!({ "kind": "instance", "entity": "top", "language": "systemverilog" }),
+    );
+    assert_eq!(
+        instance["text"],
+        "top u_top (\n  .clk(clk),\n  .q  (q)\n);\n"
+    );
+    let component = client.request(
+        "vfl/generate",
+        json!({ "kind": "component", "entity": "fifo" }),
+    );
+    let text = component["text"].as_str().unwrap();
+    assert!(text.starts_with("component fifo is\n"), "{text}");
+    assert!(
+        text.contains("din  : in  std_logic_vector(7 downto 0);"),
+        "{text}"
+    );
+    let error = client.request_error(
+        "vfl/generate",
+        json!({ "kind": "component", "entity": "fifo", "language": "verilog" }),
+    );
+    assert!(error.contains("is VHDL code"), "{error}");
+
+    let testbench = client.request(
+        "vfl/generate",
+        json!({ "kind": "testbench", "entity": "fifo" }),
+    );
+    let tb_path = dir.path().join("fifo_tb.sv");
+    assert_eq!(testbench["path"], tb_path.to_str().unwrap());
+    let text = testbench["text"].as_str().unwrap();
+    assert!(text.contains("module fifo_tb;"), "{text}");
+    assert!(text.contains("  logic [7:0] dout;\n"), "{text}");
+    let testbench = client.request(
+        "vfl/generate",
+        json!({ "kind": "testbench", "entity": "fifo", "language": "vhdl" }),
+    );
+    assert_eq!(
+        testbench["path"],
+        dir.path().join("fifo_tb.vhd").to_str().unwrap()
+    );
+
+    // On the module header: a code action creates the testbench file.
+    let actions_at = |client: &mut Client, line: u32| {
+        client.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": fifo },
+                "range": { "start": { "line": line, "character": 8 }, "end": { "line": line, "character": 8 } },
+                "context": { "diagnostics": [] }
+            }),
+        )
+    };
+    let actions = actions_at(&mut client, 1);
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "refactor.generate.testbench")
+        .unwrap_or_else(|| panic!("no testbench action in {actions}"));
+    assert_eq!(
+        action["title"],
+        "Generate testbench for `fifo` in fifo_tb.sv"
+    );
+    assert!(action.get("edit").is_none(), "{action}");
+    let action = client.request("codeAction/resolve", action.clone());
+    let changes = &action["edit"]["documentChanges"];
+    assert_eq!(changes[0]["kind"], "create");
+    assert_eq!(changes[0]["uri"], url(&tb_path));
+    assert_eq!(changes[1]["edits"][0]["newText"], text);
+
+    // Not after the header, and not once the file exists.
+    assert!(!actions_at(&mut client, 6).to_string().contains("testbench"));
+    std::fs::write(&tb_path, text).unwrap();
+    assert!(!actions_at(&mut client, 1).to_string().contains("testbench"));
+
+    let missing = client.request_error(
+        "vfl/generate",
+        json!({ "kind": "testbench", "entity": "nope" }),
+    );
+    assert!(missing.contains("no entity or module `nope`"), "{missing}");
+}
+
 const VHDL_LEAF: &str = "library ieee;
 use ieee.std_logic_1164.all;
 entity leaf is

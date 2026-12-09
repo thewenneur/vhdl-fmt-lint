@@ -532,8 +532,9 @@ impl Engine {
         generate::entities(world)
     }
 
-    /// Code generated from `entity` (`name` or `library.name`) of the
-    /// buffer's project.
+    /// Code generated from `entity` (an entity or a Verilog module, `name`
+    /// or `library.name`) of the buffer's project. An instantiation is in
+    /// the language of the buffer, where it is inserted.
     pub fn generate(
         &mut self,
         path: Option<&Path>,
@@ -541,8 +542,9 @@ impl Engine {
         kind: Kind,
         entity: &str,
     ) -> Result<Generated, String> {
-        let (world, _) = self.sync(path, text);
-        generate::generate(world, kind, entity)
+        let (world, file_path) = self.sync(path, text);
+        let language = (kind == Kind::Instance).then(|| generate::language_of(world, &file_path));
+        generate::generate(world, kind, entity, language)
     }
 
     /// The settings in effect at the root of the buffer's project, as the
@@ -1570,6 +1572,22 @@ end architecture;
                 .generate(Some(&top), TOP, Kind::Component, "nope")
                 .is_err()
         );
+        // In a Verilog buffer, the instantiation is a Verilog one.
+        let user = top.with_file_name("user.sv");
+        let text = "module user;\nendmodule\n";
+        std::fs::write(&user, text).unwrap();
+        let instance = engine
+            .generate(Some(&user), text, Kind::Instance, "top")
+            .unwrap();
+        assert_eq!(instance.text, "top u_top ();\n");
+        let found = engine.entities(Some(&user), text);
+        let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["top", "user"]);
+        // And an instantiation of a module in a VHDL buffer a VHDL one.
+        let instance = engine
+            .generate(Some(&top), TOP, Kind::Instance, "user")
+            .unwrap();
+        assert_eq!(instance.text, "u_user : entity work.user;\n");
     }
 
     #[test]

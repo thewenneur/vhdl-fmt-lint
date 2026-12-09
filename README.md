@@ -41,7 +41,8 @@ A fast, fully configurable VHDL formatter, linter and language server, in pure R
   [Notepad++](editors/notepadpp/README.md) and [Zed](editors/zed/README.md), and setup for
   [Neovim, Vim, Emacs, Helix, Sublime Text, Kate and JetBrains IDEs](docs/editors.md).
 - **Code generation**: instantiations, component declarations and testbench skeletons from
-  an entity, from the command line (`vfl new`) or the editor.
+  an entity or a Verilog module, in VHDL, Verilog or SystemVerilog, from the command line
+  (`vfl new`) or the editor.
 - **Zero config**: the project root, sources and libraries are discovered from the code.
   No library list to maintain.
 - **VHDL-2008**, **VHDL-93** and **VHDL-2019**.
@@ -172,6 +173,7 @@ vfl spec [-o dir]      # write the design specification, with its requirements
 vfl schema block top   # draw one diagram: block, fsm, dataflow, combinational, ...
 vfl new tb counter     # write counter_tb.vhd, a testbench for entity counter
 vfl new instance counter     # print an instantiation (also: component, component-instance)
+vfl new component fifo       # the same from a Verilog module; --lang verilog|sv writes Verilog
 vfl lsp                # language server over stdio
 ```
 

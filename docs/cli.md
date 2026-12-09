@@ -347,17 +347,19 @@ vfl schema hierarchy -f dot | dot -Tpng > hierarchy.png
 vfl new [OPTIONS] KIND ENTITY
 ```
 
-Generates code from an entity of the project. `ENTITY` is `name` or `library.name`.
+Generates code from an entity or a Verilog module of the project. `ENTITY` is `name` or
+`library.name`; a module is named as VHDL names it, in any case.
 
 | Kind | Generates |
 |------|-----------|
-| `tb` | A testbench: a component declaration and a signal for every port, the design under test (each port commented with its direction), a clock for every clock input, a reset process that holds the resets for `reset_cycles` clock cycles, and a stimulus process that waits for the reset to be released, then assigns every other input. Written to `<entity>_tb.vhd` next to the entity. |
-| `instance` | An entity instantiation (`u_e : entity work.e port map (...)`), printed. |
+| `tb` | A testbench: a component declaration and a signal for every port, the design under test (each port commented with its direction), a clock for every clock input, a reset process that holds the resets for `reset_cycles` clock cycles, and a stimulus process that waits for the reset to be released, then assigns every other input. Written to `<entity>_tb.vhd` next to the entity. For a module, a Verilog or SystemVerilog testbench in `<module>_tb.v` or `<module>_tb.sv`. |
+| `instance` | An entity instantiation (`u_e : entity work.e port map (...)`), printed. For a module, a Verilog instantiation with every parameter and port connected by name (`m #(.W(W)) u_m (.clk(clk), ...);`). |
 | `component` | A component declaration, printed. |
 | `component-instance` | A component instantiation (`u_e : e port map (...)`), printed. |
 
 | Option | |
 |--------|---|
+| `--lang LANG` | `vhdl`, `verilog` or `sv`: the language of a testbench or an instantiation (default: that of the entity or the module). A component declaration and a component instantiation are VHDL. |
 | `-o, --output FILE` | Where to write the code (`-` for standard output). |
 | `--force` | Overwrite the output file if it exists. |
 | `--project PATH` | A directory of the project (default: the current directory). |
@@ -365,6 +367,24 @@ Generates code from an entity of the project. `ENTITY` is `name` or `library.nam
 Labels, the testbench's name, architecture and instance, the clock period, the reset length
 and how clock and reset ports are recognized come from `[generate]`
 ([configuration.md](configuration.md#generate)); the layout from `[format]`.
+
+A Verilog module is a source with any `[verilog]` `mode` but `"off"`, so that a VHDL design
+gets the component declaration and the instantiation of the modules it uses, and with
+`--lang verilog` (`reg` and `wire`) or `--lang sv` (`logic`) a module gets the instantiation
+and the testbench of a VHDL entity. Types are mapped as mixed-language tools map them: a
+bit is a `std_logic`, a packed vector a `std_logic_vector`, a parameter an `integer`
+generic (`real` and `string` parameters keep their type); the other way round, `std_logic`
+and `boolean` are one bit, vectors keep their bounds and an `integer` is 32 bits. What has
+no equivalent is marked with a `TODO` in the generated code: an interface port in VHDL, a
+record port in Verilog, a width that the other language cannot compute. A name that is a
+reserved word of the other language is written as an extended (`\in\`) or escaped
+(`\reg `) identifier.
+
+```sh
+vfl new tb counter                  # counter_tb.vhd, or counter_tb.sv for a module
+vfl new component fifo              # the VHDL component of the Verilog module fifo
+vfl new instance alu --lang verilog # the VHDL entity alu, instantiated in Verilog
+```
 
 ## `vfl lsp`
 
@@ -411,7 +431,8 @@ client. It offers:
   instances and named generate blocks), folding ranges, and semantic highlighting of the
   names declared in the file;
 - code actions that insert an instantiation or a component declaration, or generate a
-  testbench, from an entity;
+  testbench, from an entity or a Verilog module (the testbench action is on the entity
+  declaration, or on the module header with `[verilog]` `mode = "full"`);
 - a `refactor.rewrite.fixture` code action on a selection that gives the constant, signal
   and variable declarations it touches a fixture value of their type and size (vector
   widths through generics at their default values, integer ranges, enumerations, records

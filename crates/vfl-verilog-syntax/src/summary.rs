@@ -92,6 +92,9 @@ pub struct Port {
     /// dimensions after the name: `logic [7:0]`, `wire signed [3:0]`,
     /// `axi_if.master`. Empty when none is written.
     pub ty: String,
+    /// The unpacked dimensions after the name, as `ty` ends with them:
+    /// `[0:3]`. Empty when there are none.
+    pub unpacked: String,
     /// The number of bits of a vector whose dimensions are literal
     /// integer expressions: 8 for `[7:0]`. `None` for a single bit, for a
     /// width that depends on parameters and for other types.
@@ -516,6 +519,7 @@ fn ansi_ports(items: &[SyntaxNode], ports: &mut Vec<Port>) {
             range: item.text_range(),
             direction: if interface { None } else { direction },
             ty: ty_text,
+            unpacked,
             width,
             default: default.as_ref().map(collapsed),
             interface,
@@ -610,6 +614,7 @@ fn body_ports(module: &SyntaxNode, items: &[SyntaxNode], ports: &mut Vec<Port>) 
                 None
             },
             ty: ty_text,
+            unpacked,
             default: None,
             interface: false,
             description: match (declarator, declaration) {

@@ -704,6 +704,8 @@ interface EntityRef {
   library: string;
   name: string;
   path: string;
+  /** What it is written in: an entity is `vhdl`, a module `verilog` or `systemverilog`. */
+  language: string;
 }
 
 interface Generated {
@@ -741,13 +743,17 @@ async function pickEntity(placeHolder: string): Promise<string | undefined> {
   return picked?.entity;
 }
 
-async function generate(kind: GenerateKind, entity: string): Promise<Generated | undefined> {
+async function generate(
+  kind: GenerateKind,
+  entity: string,
+  language?: string,
+): Promise<Generated | undefined> {
   const client = runningClient();
   if (!client) {
     return undefined;
   }
   try {
-    return await client.sendRequest<Generated>("vfl/generate", { kind, entity });
+    return await client.sendRequest<Generated>("vfl/generate", { kind, entity, language });
   } catch (err) {
     void vscode.window.showErrorMessage(`vfl: ${err instanceof Error ? err.message : err}`);
     return undefined;
@@ -764,7 +770,11 @@ async function insertGenerated(kind: GenerateKind, entity?: string): Promise<voi
   if (!entity) {
     return;
   }
-  const generated = await generate(kind, entity);
+  // An instantiation is written in the language of the file it goes in.
+  const id = editor.document.languageId;
+  const language =
+    kind === "instance" && ["vhdl", "verilog", "systemverilog"].includes(id) ? id : undefined;
+  const generated = await generate(kind, entity, language);
   if (!generated) {
     return;
   }

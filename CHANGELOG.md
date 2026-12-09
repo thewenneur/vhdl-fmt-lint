@@ -4,6 +4,21 @@
 
 ### Added
 
+- **`vfl new` and the editors' generate commands take a Verilog module as they take an
+  entity.** `vfl new component fifo` and `component-instance` write what a VHDL architecture
+  needs to instantiate the module `fifo`; `vfl new instance fifo` writes its Verilog
+  instantiation, with every parameter and port connected by name; `vfl new tb fifo` writes
+  a Verilog or SystemVerilog testbench next to it (`fifo_tb.v`, `fifo_tb.sv`), with the
+  clock, the reset and the design under test. Bits become `std_logic`, packed vectors
+  `std_logic_vector` and parameters `integer` generics; what VHDL cannot say (an interface
+  port, a width it cannot compute) is marked with a `TODO`.
+- **`vfl new --lang vhdl|verilog|sv`** chooses the language of an instantiation or a
+  testbench: `vfl new instance alu --lang verilog` instantiates the VHDL entity `alu` in a
+  Verilog module, `vfl new tb alu --lang sv` writes its SystemVerilog testbench, and
+  `--lang vhdl` gives a module a VHDL instantiation or testbench.
+- **"Generate testbench" is offered on a Verilog module header** in the editors, as on an
+  entity declaration (with `[verilog]` `mode = "full"`). The `vfl/generate` request of the
+  language server takes a `language`, and `vfl/entities` lists the modules with theirs.
 
 ### Changed
 

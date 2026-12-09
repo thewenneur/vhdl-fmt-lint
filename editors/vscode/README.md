@@ -161,9 +161,11 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   is set there, else in the user settings.
 - `vfl: Show Language Server Output`.
 - `vfl: Insert Entity Instantiation...`, `vfl: Insert Component Instantiation...` and
-  `vfl: Insert Component Declaration...` ask for an entity of the project and insert the code
-  at the cursor.
-- `vfl: Generate Testbench...` writes `<entity>_tb.vhd` next to the entity and opens it.
+  `vfl: Insert Component Declaration...` ask for an entity or a Verilog module of the
+  project and insert the code at the cursor. The instantiation is written in the language
+  of the file: a Verilog one (`m u_m (.clk(clk), ...);`) in a Verilog or SystemVerilog file.
+- `vfl: Generate Testbench...` writes `<entity>_tb.vhd` next to the entity (`<module>_tb.v`
+  or `<module>_tb.sv` next to a module) and opens it.
 - `vfl: Generate Project Config (vfl.toml)` writes the settings in effect to `vfl.toml` at
   the project root and opens it, with the keys at their default value as comments: the preset and style settings above when
   the project has no `vfl.toml`. It asks before replacing one.

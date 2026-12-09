@@ -1,6 +1,6 @@
 [package]
 name = "vfl-gen"
-description = "VHDL code generation: instantiation templates and testbench skeletons"
+description = "VHDL and Verilog code generation: instantiation templates and testbench skeletons"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,3 +16,4 @@ rowan.workspace = true
 vfl-config.workspace = true
 vfl-fmt.workspace = true
 vfl-syntax.workspace = true
+vfl-verilog-syntax.workspace = true

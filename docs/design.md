@@ -48,7 +48,7 @@ Verilog and SystemVerilog support is being added in phases (see below).
 | `vfl-sema`   | Incremental semantic model: design units, scopes, name resolution, overloads, types. |
 | `vfl-fmt`    | Formatter: CST to layout IR to text, with an alignment pass. |
 | `vfl-lint`   | Rule framework and built-in rules (syntactic and semantic), fixes. |
-| `vfl-gen`    | Code generated from an entity: instantiations, component declarations, testbench skeletons. |
+| `vfl-gen`    | Code generated from an entity or a Verilog module: instantiations, component declarations, testbench skeletons. |
 | `vfl-lsp`    | Language server: diagnostics, formatting, go-to, hover, signature help, completion, rename. |
 | `vfl-cli`    | The `vfl` binary: `vfl fmt`, `vfl lint`, `vfl check`, `vfl lsp`, `vfl project`. |
 
@@ -599,8 +599,8 @@ and far fewer false errors, with zero configuration.
     `vfl schema` draws one diagram as SVG, Mermaid or DOT. It reads the syntax trees only
     and is not part of the language server (done).
 11. Code generation: entity and component instantiations, component declarations and
-    testbench skeletons from an entity, in `vfl new` and as editor commands and code
-    actions (done).
+    testbench skeletons from an entity or a Verilog module, in VHDL, Verilog or
+    SystemVerilog, in `vfl new` and as editor commands and code actions (done).
 12. Semantic highlighting: names colored by what the analysis resolved them to, in the
     language server and the Notepad++ plugin (done).
 13. Design checks: missing, mixed and wrongly polarized resets, open inputs, `inout`

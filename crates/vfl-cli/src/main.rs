@@ -241,19 +241,23 @@ enum Command {
         #[arg(long, value_enum)]
         theme: Option<ThemeArg>,
     },
-    /// Generate code from an entity of the project: a testbench, an
-    /// instantiation or a component declaration.
+    /// Generate code from an entity or a Verilog module of the project: a
+    /// testbench, an instantiation or a component declaration.
     ///
-    /// `vfl new tb counter` writes `counter_tb.vhd` next to the entity;
-    /// the other kinds print to standard output. Names, labels and the
-    /// clock period come from `[generate]` in `vfl.toml`, the layout from
-    /// `[format]`.
+    /// `vfl new tb counter` writes `counter_tb.vhd` next to the entity
+    /// (`counter_tb.sv` next to a SystemVerilog module); the other kinds
+    /// print to standard output. Names, labels and the clock period come
+    /// from `[generate]` in `vfl.toml`, the layout from `[format]`.
     New {
         /// What to generate.
         #[arg(value_enum)]
         kind: new::Kind,
-        /// The entity, as `name` or `library.name`.
+        /// The entity or the module, as `name` or `library.name`.
         entity: String,
+        /// The language of a testbench or an instantiation (default: that
+        /// of the entity or the module).
+        #[arg(long, value_enum)]
+        lang: Option<new::Lang>,
         /// Where to write the code (`-` for standard output). Default: a
         /// testbench goes next to the entity, the rest to standard output.
         #[arg(short, long)]
@@ -477,11 +481,13 @@ fn run(cli: Cli) -> Result<bool> {
         Command::New {
             kind,
             entity,
+            lang,
             output,
             force,
             project,
         } => new::run(new::Options {
             kind,
+            lang,
             entity,
             project,
             output,

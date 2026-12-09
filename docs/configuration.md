@@ -1011,8 +1011,8 @@ spec comments and the pages in detail.
 
 ## `[generate]`
 
-Code generated from an entity: `vfl new`, and the commands of the editor integrations. The
-text is laid out by the formatter, so `[format]` applies to it too.
+Code generated from an entity or a Verilog module: `vfl new`, and the commands of the editor
+integrations. The text is laid out by the formatter, so `[format]` applies to it too.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -1043,6 +1043,16 @@ the generic has no default), a signal for each port, the design under test, a cl
 clock input, and a stimulus process that holds the resets, waits, and ends the simulation
 (`std.env.stop` from VHDL-2008, which stops the simulator without quitting it; with VHDL-93
 the clocks stop and the simulation runs out of events).
+
+The same settings apply to the code generated in Verilog and SystemVerilog (see
+[`vfl new`](cli.md#vfl-new)), where `{entity}` is the module name. A Verilog testbench is a
+module without ports under `` `timescale 1ns / 1ps ``, with a `localparam` for each
+parameter, a `reg` or a `wire` (`logic` in SystemVerilog) for each port, the design under
+test, an `always` block for each clock and `initial` blocks for the reset and the stimulus,
+which ends with `$finish`. `clock_period` is converted to nanoseconds, `testbench_architecture`
+and `testbench_dut` do not apply. The clocks of a module are the ports of its `posedge` and
+`negedge` events, and the level of a reset is the one its `always` blocks test (`if (!rst_n)`,
+`negedge rst_n`); the patterns decide for the modules that show neither.
 
 ## `[verilog]`
 

@@ -81,8 +81,12 @@ pub(super) fn code_actions(
             }));
         }
     }
-    if world.is_vhdl(file) && wants(&CodeActionKind::new(crate::generate::TESTBENCH_KIND)) {
-        out.extend(crate::generate::code_actions(world, file, start, end));
+    if wants(&CodeActionKind::new(crate::generate::TESTBENCH_KIND)) {
+        out.extend(if world.is_vhdl(file) {
+            crate::generate::code_actions(world, file, start, end)
+        } else {
+            crate::generate::verilog_code_actions(world, file, start, end)
+        });
     }
     let fixture = CodeActionKind::new(crate::generate::FIXTURE_KIND);
     if world.is_vhdl(file) && wants(&fixture) {
