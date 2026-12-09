@@ -379,6 +379,7 @@ pub(crate) fn checks(
         init_reset_mismatch: enabled(codes::INIT_RESET_MISMATCH),
         broken_sequence: enabled(codes::BROKEN_SEQUENCE),
         branch_clone: enabled(codes::BRANCH_CLONE),
+        unreachable_branch: enabled(codes::UNREACHABLE_BRANCH),
         signed_resize: enabled(codes::SIGNED_RESIZE),
         signed_logical_shift: enabled(codes::SIGNED_LOGICAL_SHIFT),
         conversion_overflow: enabled(codes::CONVERSION_OVERFLOW),

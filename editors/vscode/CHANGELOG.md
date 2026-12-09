@@ -6,6 +6,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-09
+
 ### Added
 
 - A setting per `[format]` key of `vfl.toml` (`vfl.format.<key>`, not set by default), and

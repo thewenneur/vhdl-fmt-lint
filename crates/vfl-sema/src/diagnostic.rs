@@ -109,6 +109,7 @@ pub mod codes {
     pub const INIT_RESET_MISMATCH: &str = "sema/init-reset-mismatch";
     pub const BROKEN_SEQUENCE: &str = "sema/broken-sequence";
     pub const BRANCH_CLONE: &str = "sema/branch-clone";
+    pub const UNREACHABLE_BRANCH: &str = "sema/unreachable-branch";
     pub const SIGNED_RESIZE: &str = "sema/signed-resize";
     pub const SIGNED_LOGICAL_SHIFT: &str = "sema/signed-logical-shift";
     pub const CONVERSION_OVERFLOW: &str = "sema/conversion-overflow";

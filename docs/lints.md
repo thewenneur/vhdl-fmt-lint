@@ -116,7 +116,8 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/power-of-two-wrap`](#semapower-of-two-wrap) | info | warn |  |
 | [`sema/init-reset-mismatch`](#semainit-reset-mismatch) | warn | warn |  |
 | [`sema/broken-sequence`](#semabroken-sequence) | warn | warn |  |
-| [`sema/branch-clone`](#semabranch-clone) | warn | warn |  |
+| [`sema/unreachable-branch`](#semaunreachable-branch) | error | error |  |
+| [`sema/branch-clone`](#semabranch-clone) | info | warn |  |
 | [`sema/signed-resize`](#semasigned-resize) | warn | warn |  |
 | [`sema/signed-logical-shift`](#semasigned-logical-shift) | warn | error | unsafe |
 | [`sema/conversion-overflow`](#semaconversion-overflow) | warn | error |  |
@@ -1110,13 +1111,10 @@ q(3) <= d(3);
 At least three elements must agree, so short runs and deliberate permutations are left
 alone. `warn` in every preset.
 
-### `sema/branch-clone`
+### `sema/unreachable-branch`
 
-Three copy-paste slips in branches: an `elsif` whose condition repeats an earlier one of
-the same `if` (its branch never runs); an `if` with `else` whose branches all do the same;
-and two neighboring alternatives of a `case` with the same statements, which can share one
-`when a | b =>` (or one of which was copied and not changed). A `case` written as a table,
-with more than 3 alternatives of one line each, repeats on purpose and is left alone.
+An `elsif` whose condition repeats an earlier one of the same `if`: its branch never runs,
+usually a copy-paste slip.
 
 ```vhdl
 if sel = "00" then y <= a;
@@ -1124,8 +1122,26 @@ elsif sel = "01" then y <= b;
 elsif sel = "00" then y <= c;   -- never runs
 ```
 
-Conditions and statements are compared as written, case and spacing aside. Alternatives
-that are `others` or only `null;` are not compared. `warn` in every preset.
+Conditions are compared as written, case and spacing aside. `error` in every preset.
+
+### `sema/branch-clone`
+
+Duplicated code in branches: an `if` with `else` whose branches all do the same, and two
+neighboring alternatives of a `case` with the same statements, which can share one
+`when a | b =>` (or one of which was copied and not changed). A `case` written as a table,
+with more than 3 alternatives of one line each, repeats on purpose and is left alone.
+
+```vhdl
+case sel is
+  when "00" => y <= a;
+  when "01" => y <= a;   -- same as above: when "00" | "01" =>
+  when others => y <= c;
+end case;
+```
+
+Statements are compared as written, case and spacing aside. Alternatives that are `others`
+or only `null;` are not compared. `info` in `recommended`, `warn` in `strict`. Repeated
+conditions are `sema/unreachable-branch`.
 
 ### `sema/signed-resize`
 

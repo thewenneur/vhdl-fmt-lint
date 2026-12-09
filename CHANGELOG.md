@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-09
+
+### Changed
+
+- **`sema/branch-clone` is split in two.** A repeated `elsif` condition, whose branch never
+  runs, is now `sema/unreachable-branch` (`error`). `sema/branch-clone` keeps the duplicated
+  code (an `if` doing the same in every branch, `case` alternatives that can share
+  `when a | b =>`) and is `info` in `recommended` (still `warn` in `strict`). A
+  `sema/branch-clone` setting in `vfl.toml` no longer covers repeated conditions.
+
 ### Added
 
 - **Every `vfl.toml` key can be overridden from every editor.** VS Code has a setting per

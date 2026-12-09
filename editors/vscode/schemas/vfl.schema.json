@@ -2237,8 +2237,36 @@
                 }
               ]
             },
+            "sema/unreachable-branch": {
+              "description": "An `elsif` repeats an earlier condition of its `if`, so its branch never runs.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/branch-clone": {
-              "description": "An `if` repeats a condition or does the same in every branch, or `case` alternatives repeat each other.",
+              "description": "An `if` does the same in every branch, or neighboring `case` alternatives repeat each other.",
               "anyOf": [
                 {
                   "enum": [

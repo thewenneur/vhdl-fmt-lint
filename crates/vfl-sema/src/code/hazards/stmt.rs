@@ -221,13 +221,13 @@ impl Hazards<'_, '_, '_> {
         );
     }
 
-    // ---- sema/branch-clone -------------------------------------------------------
+    // ---- sema/unreachable-branch, sema/branch-clone -------------------------------------------------------
 
     pub(super) fn if_clones(&mut self, node: &SyntaxNode) {
         let branches = if_branches(node);
         // A condition that repeats an earlier one: its branch never runs.
         let mut seen: Vec<(u64, TextRange)> = Vec::new();
-        for (condition, _) in &branches {
+        for (condition, _) in branches.iter().filter(|_| self.h.unreachable_branch) {
             let Some(condition) = condition else {
                 continue;
             };
@@ -235,7 +235,7 @@ impl Hazards<'_, '_, '_> {
             if let Some((_, first)) = seen.iter().find(|(k, _)| *k == key) {
                 let line = self.line(*first);
                 self.report(
-                    codes::BRANCH_CLONE,
+                    codes::UNREACHABLE_BRANCH,
                     condition.text_range(),
                     format!(
                         "this condition is the same as the one on line {line}, so its branch \
@@ -247,7 +247,10 @@ impl Hazards<'_, '_, '_> {
             }
         }
         // Every branch, `else` included, doing the same.
-        if branches.len() >= 2 && branches.last().is_some_and(|(c, _)| c.is_none()) {
+        if self.h.branch_clone
+            && branches.len() >= 2
+            && branches.last().is_some_and(|(c, _)| c.is_none())
+        {
             let bodies: Vec<u64> = branches.iter().map(|(_, s)| fingerprint(s)).collect();
             if !branches[0].1.is_empty() && bodies.iter().all(|b| *b == bodies[0]) {
                 let start = node.text_range().start();

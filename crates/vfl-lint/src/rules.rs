@@ -430,9 +430,16 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        codes::UNREACHABLE_BRANCH,
+        "An `elsif` repeats an earlier condition of its `if`, so its branch never runs.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         codes::BRANCH_CLONE,
-        "An `if` repeats a condition or does the same in every branch, or `case` alternatives repeat each other.",
-        Warn,
+        "An `if` does the same in every branch, or neighboring `case` alternatives repeat each other.",
+        Info,
         Warn,
         false,
     ),
