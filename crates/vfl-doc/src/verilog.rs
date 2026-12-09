@@ -3,9 +3,51 @@
 //! and the modules it instantiates.
 
 use vfl_syntax::LineIndex;
-use vfl_verilog_syntax::summary::{Direction, Module};
+use vfl_verilog_syntax::summary::{self, Bind, Direction, Module};
 
 use crate::model::{Architecture, Entity, Instance, InstanceKind, Interface};
+
+fn instance(i: &summary::Instance) -> Instance {
+    Instance {
+        label: i.name.clone(),
+        scope: Vec::new(),
+        kind: InstanceKind::Module,
+        library: None,
+        unit: i.module.clone(),
+        architecture: None,
+        generic_map: i.parameters.clone(),
+        // `.*` names no port.
+        port_map: i
+            .connections
+            .iter()
+            .filter(|(port, _)| port != "*")
+            .cloned()
+            .collect(),
+        description: String::new(),
+    }
+}
+
+/// Adds the instances that files bind to modules of other files to the
+/// entities of those modules: `bind target checker u (...);`.
+pub fn bind(entities: &mut [Entity], binds: &[Bind]) {
+    for bind in binds {
+        let Some(entity) = (entities.iter_mut()).find(|e| e.verilog && e.name == bind.target)
+        else {
+            continue;
+        };
+        if entity.architectures.is_empty() {
+            entity.architectures.push(Architecture {
+                name: entity.name.clone(),
+                file: entity.file.clone(),
+                line: entity.line,
+                ..Architecture::default()
+            });
+        }
+        entity.architectures[0]
+            .instances
+            .push(instance(&bind.instance));
+    }
+}
 
 /// The modules of a Verilog file, as entities of `library`. `path` is the
 /// file relative to the project root.
@@ -15,27 +57,7 @@ pub fn entities(modules: &[Module], text: &str, path: &str, library: &str) -> Ve
         .iter()
         .map(|m| {
             let line = |offset| lines.line(offset) + 1;
-            let instances: Vec<Instance> = m
-                .instances
-                .iter()
-                .map(|i| Instance {
-                    label: i.name.clone(),
-                    scope: Vec::new(),
-                    kind: InstanceKind::Module,
-                    library: None,
-                    unit: i.module.clone(),
-                    architecture: None,
-                    generic_map: i.parameters.clone(),
-                    // `.*` names no port.
-                    port_map: i
-                        .connections
-                        .iter()
-                        .filter(|(port, _)| port != "*")
-                        .cloned()
-                        .collect(),
-                    description: String::new(),
-                })
-                .collect();
+            let instances: Vec<Instance> = m.instances.iter().map(instance).collect();
             Entity {
                 page: String::new(),
                 name: m.name.clone(),

@@ -3,8 +3,8 @@ source: crates/vfl-verilog-syntax/tests/parser.rs
 expression: render(&parsed)
 input_file: crates/vfl-verilog-syntax/tests/data/err/opaque_garbage.sv
 ---
-SOURCE_FILE@0..195
-  MODULE_DECL@0..194
+SOURCE_FILE@0..268
+  MODULE_DECL@0..267
     MODULE_KW@0..6 "module"
     WHITESPACE@6..7 " "
     NAME@7..8
@@ -60,46 +60,82 @@ SOURCE_FILE@0..195
       NAME@107..107
       SEMI@107..108 ";"
     WHITESPACE@108..111 "\n  "
-    DPI_DECL@111..125
-      IMPORT_KW@111..117 "import"
+    EXTERN_DECL@111..137
+      EXTERN_KW@111..117 "extern"
       WHITESPACE@117..118 " "
-      STRING_LITERAL@118..125 "\"DPI-C\""
-    WHITESPACE@125..126 " "
-    DATA_DECL@126..144
-      DATA_TYPE@126..134
-        NAME_REF@126..134
-          IDENT@126..134 "whatever"
-      WHITESPACE@134..135 " "
-      DECLARATOR@135..143
-        NAME@135..143
-          IDENT@135..143 "nonsense"
-      SEMI@143..144 ";"
-    WHITESPACE@144..147 "\n  "
-    TIMEUNIT_DECL@147..168
-      TIMEUNIT_KW@147..155 "timeunit"
-      WHITESPACE@155..156 " "
-      ERROR@156..168
-        IDENT@156..161 "bogus"
-        WHITESPACE@161..162 " "
-        IDENT@162..167 "stuff"
-        SEMI@167..168 ";"
-    WHITESPACE@168..171 "\n  "
-    OPAQUE_DECL@171..177
-      ALIAS_KW@171..176 "alias"
-      SEMI@176..177 ";"
-    WHITESPACE@177..180 "\n  "
-    OPAQUE_DECL@180..184
-      LET_KW@180..183 "let"
-      SEMI@183..184 ";"
-    WHITESPACE@184..185 "\n"
-    ENDMODULE_KW@185..194 "endmodule"
-  WHITESPACE@194..195 "\n"
+      IDENT@118..126 "anything"
+      WHITESPACE@126..127 " "
+      IDENT@127..131 "goes"
+      WHITESPACE@131..132 " "
+      IDENT@132..136 "here"
+      SEMI@136..137 ";"
+    WHITESPACE@137..140 "\n  "
+    EXTERN_DECL@140..153
+      EXTERN_KW@140..146 "extern"
+      WHITESPACE@146..147 " "
+      INT_NUMBER@147..148 "1"
+      WHITESPACE@148..149 " "
+      INT_NUMBER@149..150 "2"
+      WHITESPACE@150..151 " "
+      INT_NUMBER@151..152 "3"
+      SEMI@152..153 ";"
+    WHITESPACE@153..156 "\n  "
+    EXTERN_DECL@156..181
+      EXTERN_KW@156..162 "extern"
+      WHITESPACE@162..163 " "
+      PRIMITIVE_KW@163..172 "primitive"
+      WHITESPACE@172..173 " "
+      IDENT@173..174 "p"
+      LPAREN@174..175 "("
+      IDENT@175..176 "a"
+      COMMA@176..177 ","
+      WHITESPACE@177..178 " "
+      IDENT@178..179 "b"
+      RPAREN@179..180 ")"
+      SEMI@180..181 ";"
+    WHITESPACE@181..184 "\n  "
+    DPI_DECL@184..198
+      IMPORT_KW@184..190 "import"
+      WHITESPACE@190..191 " "
+      STRING_LITERAL@191..198 "\"DPI-C\""
+    WHITESPACE@198..199 " "
+    DATA_DECL@199..217
+      DATA_TYPE@199..207
+        NAME_REF@199..207
+          IDENT@199..207 "whatever"
+      WHITESPACE@207..208 " "
+      DECLARATOR@208..216
+        NAME@208..216
+          IDENT@208..216 "nonsense"
+      SEMI@216..217 ";"
+    WHITESPACE@217..220 "\n  "
+    TIMEUNIT_DECL@220..241
+      TIMEUNIT_KW@220..228 "timeunit"
+      WHITESPACE@228..229 " "
+      ERROR@229..241
+        IDENT@229..234 "bogus"
+        WHITESPACE@234..235 " "
+        IDENT@235..240 "stuff"
+        SEMI@240..241 ";"
+    WHITESPACE@241..244 "\n  "
+    OPAQUE_DECL@244..250
+      ALIAS_KW@244..249 "alias"
+      SEMI@249..250 ";"
+    WHITESPACE@250..253 "\n  "
+    OPAQUE_DECL@253..257
+      LET_KW@253..256 "let"
+      SEMI@256..257 ";"
+    WHITESPACE@257..258 "\n"
+    ENDMODULE_KW@258..267 "endmodule"
+  WHITESPACE@267..268 "\n"
 
 errors:
   25..25: expected `;`, found `bar`
   88..88: expected expression, found `;`
   107..107: expected data type, found `;`
-  125..125: expected `function` or `task`, found `whatever`
-  155..155: expected time literal, found `bogus`
-  176..176: expected expression, found `;`
-  183..183: expected identifier, found `;`
+  111..117: expected `module`, `interface`, `program`, `primitive`, `function` or `task` after `extern`
+  140..146: expected `module`, `interface`, `program`, `primitive`, `function` or `task` after `extern`
+  198..198: expected `function` or `task`, found `whatever`
+  228..228: expected time literal, found `bogus`
+  249..249: expected expression, found `;`
+  256..256: expected identifier, found `;`

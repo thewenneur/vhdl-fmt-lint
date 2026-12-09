@@ -482,6 +482,24 @@ endmodule
 }
 
 #[test]
+fn an_edge_of_a_name_in_parentheses() {
+    // As a register macro writes it: the reset is asynchronous in both.
+    check(
+        "`define FF(q, d, clk, rst_n) always_ff @(posedge (clk) or negedge (rst_n)) \\
+    if (!rst_n) q <= '0; else q <= (d);
+module m (input logic clk, input logic rst_ni, input logic d, output logic a, output logic b);
+    always_ff @(posedge clk or negedge rst_ni) begin
+        if (!rst_ni) a <= 0;
+        else a <= d;
+    end
+    `FF(b, d, clk, rst_ni)
+endmodule
+",
+        RESETS,
+    );
+}
+
+#[test]
 fn a_reset_used_two_ways_in_a_unit() {
     let text = "module m (input logic clk, input logic rst, input logic [7:0] d, output logic [7:0] a, output logic [7:0] b, output logic [7:0] c);
     always_ff @(posedge clk or posedge rst) begin

@@ -1640,8 +1640,9 @@ keyword. The directive is in effect from where it appears to the next `` `defaul
 
 ### `verilog/missing-include`
 
-An `` `include `` names a file that is neither in the directory of the including file nor in
-the `include_dirs` of [`[verilog]`](configuration.md#verilog). The macros and declarations
+An `` `include `` names a file that is not in the directory of the including file, not in
+the `include_dirs` of [`[verilog]`](configuration.md#verilog), and not a file of the project
+whose path ends with the name written. The macros and declarations
 of that file are unknown, so macro uses may be reported as undefined
 ([`verilog/undefined-macro`](#verilogundefined-macro)) and the names of the modules of the
 file are not checked ([`verilog/unchecked-names`](#verilogunchecked-names)). A missing file
@@ -1654,7 +1655,10 @@ file it includes, and no entry of `defines` or `define_files` under
 [`[verilog]`](configuration.md#verilog). The use is parsed where it stands, as an expression,
 an item or a statement, and what it stands for is not checked. A project whose macros come
 from the command line of its tools, or from a file every file is compiled after, lists them
-in `defines` or `define_files`.
+in `defines` or `define_files`; when another file of the project defines the macro, the
+message names that file. A macro used in the body of another macro is reported at the use
+of the latter. Nothing is reported in a file that another file of the project includes, as
+its macros may come from that file.
 
 ### `verilog/unchecked-names`
 
@@ -1663,7 +1667,7 @@ see: a package the module imports that no file of the project declares, a file i
 that is not found, or a macro nothing defines used where a declaration goes. In such a module
 [`sema/unresolved-name`](#semaunresolved-name), [`verilog/implicit-net`](#verilogimplicit-net)
 and the unused, unread and undriven checks stay silent; this finding says so once per module,
-at the cause.
+at the cause, and `vfl lint` ends with the number of such modules.
 
 ### `verilog/case-default`
 
@@ -2195,9 +2199,10 @@ shared ones:
 
 Macros are expanded before the rules run, so the code a macro makes is checked like code
 written out. A finding in that code is reported at the macro use, once however many times
-the macro body has it, and has no fix. A file another file of the project includes (a list
-of ports, the body of a `case`) is not a compilation unit: its syntax errors are not
-reported, and it is checked as part of the files that include it.
+the macro body has it, and has no fix. A file that holds a piece of the code of the file
+that includes it (a list of ports, the items of a `case`, the statements of a block, the
+names of an `enum`, the items of a class) is parsed as that piece: an error in it is
+reported, and the rules that need a module do not run on it.
 
 | Rule | In Verilog |
 |------|-----------|

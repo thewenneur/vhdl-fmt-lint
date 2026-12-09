@@ -15,20 +15,37 @@
 - **Three Verilog rules**: [`verilog/missing-include`](docs/lints.md#verilogmissing-include)
   (an `` `include `` that is not found), [`verilog/undefined-macro`](docs/lints.md#verilogundefined-macro)
   (a macro nothing defines) and [`verilog/unchecked-names`](docs/lints.md#verilogunchecked-names)
-  (says when and why the names of a module are not checked).
+  (says when and why the names of a module are not checked; `vfl lint` ends with the number
+  of such modules). An undefined macro used in the body of another macro is reported at the
+  use of that macro, and the message names the file of the project that defines the macro
+  when one does. A `define_files` entry that is not a file is reported.
 - **More SystemVerilog parses**: `bind`, DPI `import`/`export`, `extern` modules and
   subroutines, `alias`, `let`, `timeunit`/`timeprecision`, `primitive` (UDP) declarations,
   `matches ... &&&` conditions, and `` `begin_keywords "1364-2001-noconfig" ``. A module
-  bound into another one shows in the hierarchy.
+  bound into another one shows in the hierarchy, also when the `bind` is in another file.
 
 ### Changed
 
-- **A file that another Verilog file includes is not checked on its own**: a list of ports
-  or the body of a `case` kept in an include file no longer reports syntax errors.
+- **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
+  the items of a `case`, the statements of a block, the names of an `enum` or the items of a
+  class kept in an include file no longer report syntax errors, and a real error in such a
+  file is still reported. `vfl fmt` leaves these files as they are.
+- **An included file is also looked for among the files of the project**: `` `include
+  "common_cells/registers.svh" `` finds `include/common_cells/registers.svh` without an
+  `include_dirs` entry.
 - **An end label that does not match is an error** (`endmodule : other`,
   `end : other`), as the standard has it.
 - **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
   how to have the file read as SystemVerilog.
+
+### Fixed
+
+- **An expression of thousands of terms no longer crashes vfl**: a long chain of binary
+  operators (a few nested macros can make one) overflowed the stack in `vfl lint` and the
+  language server. One macro use now expands to 64 KiB of code at most and is left as written
+  beyond that.
+- **`extern` followed by anything but a module, interface, program, primitive, function or
+  task is a syntax error.**
 
 ## [0.15.0] - 2026-11-19
 

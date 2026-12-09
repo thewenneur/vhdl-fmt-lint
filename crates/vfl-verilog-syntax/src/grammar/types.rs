@@ -309,15 +309,7 @@ impl Parser<'_> {
                         continue;
                     }
                 }
-                self.start(ENUM_MEMBER);
-                self.name();
-                if self.at(LBRACKET) {
-                    self.dimension();
-                }
-                if self.eat(EQ) {
-                    self.expr();
-                }
-                self.finish_node();
+                self.enum_member();
                 if !self.eat(COMMA) {
                     break;
                 }
@@ -554,6 +546,21 @@ impl Parser<'_> {
         self.bump();
         self.declarators();
         self.expect(SEMI);
+        self.finish_node();
+    }
+}
+
+impl Parser<'_> {
+    /// A name of an `enum`: `A`, `B = 2`, `C[3]`.
+    pub(crate) fn enum_member(&mut self) {
+        self.start(ENUM_MEMBER);
+        self.name();
+        if self.at(LBRACKET) {
+            self.dimension();
+        }
+        if self.eat(EQ) {
+            self.expr();
+        }
         self.finish_node();
     }
 }

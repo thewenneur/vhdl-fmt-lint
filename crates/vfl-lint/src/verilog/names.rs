@@ -105,7 +105,14 @@ fn unchecked(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
             && (n.parent()).is_some_and(|p| is_unit(p.kind()) || p.kind() == K::GENERATE_BLOCK)
     });
     let cause = if let Some(token) = item.as_ref().and_then(|n| n.first_token()) {
-        let what = format!("{} may declare names", token.text());
+        let name = token.text().trim_start_matches('`');
+        let undefined = (unit.ctx.parse.undefined_macros().iter()).any(|(n, _)| n == name);
+        let why = if undefined {
+            "is not defined"
+        } else {
+            "is not expanded"
+        };
+        let what = format!("the macro `{name}` {why}, and it may declare names");
         Some((token.text_range(), what))
     } else if let Some(package) = &visible.package {
         let import = tokens(root).find(|t| {

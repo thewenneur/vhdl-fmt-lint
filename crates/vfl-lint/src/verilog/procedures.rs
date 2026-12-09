@@ -51,7 +51,8 @@ impl Procedure {
                     .find(|k| matches!(k, K::POSEDGE_KW | K::NEGEDGE_KW | K::EDGE_KW));
                 let signal = e.children().next()?;
                 let mut base = signal;
-                while base.kind() == K::INDEX_EXPR {
+                // `posedge (clk)`, as macros write it, and `posedge clk[0]`.
+                while matches!(base.kind(), K::INDEX_EXPR | K::PAREN_EXPR) {
                     base = base.first_child()?;
                 }
                 let name = (base.kind() == K::NAME_REF && scope::is_simple_ref(&base))

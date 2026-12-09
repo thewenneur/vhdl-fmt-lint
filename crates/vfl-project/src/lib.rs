@@ -24,7 +24,8 @@ pub use summary::{
     FileSummary, UnitKind, UnitRef, UnitSummary, name_token, simple_name, summarize,
 };
 pub use verilog::{
-    VerilogFile, included_files, module_key, parse_verilog, verilog_standard, with_verilog_options,
+    VerilogFile, forget_project_files, included_files, module_key, parse_verilog, verilog_standard,
+    with_verilog_options,
 };
 
 use ignore::WalkBuilder;

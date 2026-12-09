@@ -18,8 +18,8 @@ use vfl_config::{Config, VerilogConfig, VerilogStandard};
 use vfl_fmt::FormatError;
 use vfl_lint::report::Format;
 use vfl_project::{
-    Project, collect_all_sources, decode, encode, find_root, included_files, parse_verilog,
-    verilog_standard, with_verilog_options,
+    Project, collect_all_sources, decode, encode, find_root, parse_verilog, verilog_standard,
+    with_verilog_options,
 };
 
 #[derive(Parser)]
@@ -542,10 +542,6 @@ fn check(paths: &[PathBuf], tree: bool) -> Result<()> {
     let mut error_count = 0usize;
     let mut file_count = 0usize;
     let mut configs = ConfigCache::default();
-    // The errors of each file and the files it includes: those of a file
-    // that another includes and that does not parse alone are not
-    // reported, as it is a piece of the code of that file.
-    let mut checked = Vec::new();
     for file in all_source_files(paths)? {
         let config = configs.for_file(&file)?;
         let language = language(config, &file);
@@ -555,54 +551,32 @@ fn check(paths: &[PathBuf], tree: bool) -> Result<()> {
         file_count += 1;
         let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
         let (text, _) = decode(bytes);
-        let (dump, errors, includes) = match language {
+        let (dump, errors) = match language {
             Language::Verilog(standard) => {
                 let root = find_root(file.parent().unwrap_or(Path::new("."))).dir;
                 let parsed = parse_verilog(&file, &text, config, &root, standard);
-                let dump = tree.then(|| parsed.debug_tree());
-                (
-                    dump,
-                    parsed.errors().to_vec(),
-                    Some(parsed.includes().to_vec()),
-                )
+                (tree.then(|| parsed.debug_tree()), parsed.errors().to_vec())
             }
             _ => {
                 let parsed = vfl_syntax::parse(&text, config.standard());
-                let dump = tree.then(|| parsed.debug_tree());
-                (dump, parsed.errors().to_vec(), None)
+                (tree.then(|| parsed.debug_tree()), parsed.errors().to_vec())
             }
         };
         if let Some(dump) = dump {
             print!("{dump}");
         }
         let index = vfl_syntax::LineIndex::new(&text);
-        let lines: Vec<String> = errors
-            .iter()
-            .map(|error| {
-                let at = index.line_col(&text, error.range.start());
-                let (line, col) = (at.line + 1, at.col + 1);
-                format!("{}:{line}:{col}: error: {}", file.display(), error.message)
-            })
-            .collect();
-        // VHDL has no included files: its errors are printed at once.
-        match includes {
-            Some(includes) => checked.push((file, includes, lines)),
-            None => {
-                lines.iter().for_each(|line| println!("{line}"));
-                error_count += lines.len();
-            }
+        for error in &errors {
+            let at = index.line_col(&text, error.range.start());
+            println!(
+                "{}:{}:{}: error: {}",
+                file.display(),
+                at.line + 1,
+                at.col + 1,
+                error.message
+            );
         }
-    }
-    let includes: Vec<(&Path, &[String])> = checked
-        .iter()
-        .map(|(file, includes, _)| (file.as_path(), includes.as_slice()))
-        .collect();
-    let included = included_files(&includes);
-    for ((_, _, lines), _) in checked.iter().zip(included).filter(|(_, i)| !i) {
-        for line in lines {
-            println!("{line}");
-        }
-        error_count += lines.len();
+        error_count += errors.len();
     }
     if error_count > 0 {
         bail!("{error_count} syntax errors in {file_count} files");

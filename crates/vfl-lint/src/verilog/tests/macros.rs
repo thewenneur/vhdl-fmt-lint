@@ -1,6 +1,6 @@
 //! Macros, included files and what they switch off.
 
-use super::{check, lint, messages};
+use super::{check, lint, lint_with, messages};
 
 const RULES: &[&str] = &[
     "sema/unresolved-name",
@@ -60,7 +60,10 @@ endmodule
     );
     assert_eq!(
         messages("module m; `DECLS endmodule\n", &["verilog/unchecked-names"]),
-        ["the names of `m` are not checked: `DECLS may declare names"],
+        [
+            "the names of `m` are not checked: the macro `DECLS` is not defined, and it may \
+             declare names"
+        ],
     );
 }
 
@@ -74,5 +77,47 @@ module m (input logic a, output logic y);
 endmodule
 ",
         RULES,
+    );
+}
+
+#[test]
+fn a_macro_nothing_defines_in_a_macro() {
+    assert_eq!(
+        messages(
+            "`define A (1 + `TYPO)\nmodule m; localparam int P = `A + `A; endmodule\n",
+            &["verilog/undefined-macro"]
+        ),
+        [
+            "the macro `TYPO`, used in the expansion of `A`, is not defined: no `` `define `` \
+             before it in the file or in a file it includes, and none in `defines` or \
+             `define_files` of `[verilog]`"
+        ],
+    );
+}
+
+#[test]
+fn a_macro_another_file_defines() {
+    // The macros of a file that another includes may come from that
+    // file; a file that is not included says which file has the macro.
+    let files = [
+        ("top.sv", "`include \"body.svh\"\nmodule top; endmodule\n"),
+        ("body.svh", "localparam int A = `FROM_TOP;\n"),
+        ("defs.vh", "`define WIDTH 8\n"),
+        (
+            "legacy.v",
+            "module legacy (input [`WIDTH-1:0] a);\nendmodule\n",
+        ),
+    ];
+    let found = lint_with(&files, &["verilog/undefined-macro"], "");
+    let found: Vec<_> = (found.iter())
+        .map(|(f, _)| (f.file.as_str(), f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "legacy.v",
+            "the macro `WIDTH` is not defined: `defs.vh` defines it: include that file, or \
+             list it in `define_files` of `[verilog]`"
+        )],
     );
 }

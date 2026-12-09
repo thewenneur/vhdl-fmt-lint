@@ -308,6 +308,10 @@ impl World {
             Some((text, encoding)) => self.verilog_file(path.to_owned(), text, encoding),
             None => None,
         };
+        // A file that comes or goes may be one that another includes.
+        if index.is_none() != file.is_none() {
+            vfl_project::forget_project_files();
+        }
         match (index, file) {
             (Some(i), Some(file)) => self.project.verilog[i] = file,
             (None, Some(file)) => self.project.verilog.push(file),

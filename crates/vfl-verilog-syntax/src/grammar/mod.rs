@@ -52,7 +52,97 @@ const ANY_END: TokenSet = UNIT_END.union(TokenSet::new(&[
 /// Tokens that can be a name.
 const NAME_TOKENS: TokenSet = TokenSet::new(&[IDENT, ESC_IDENT, MACRO_REF, MACRO_CALL]);
 
+/// What the text of a file is. A file that another includes can be a
+/// piece of code that is no file of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// Design units and the items of the compilation unit.
+    File,
+    /// The items of a class, which are not read.
+    ClassItems,
+    /// The declarations and statements of a block.
+    Statements,
+    /// The items of a `case`.
+    CaseItems,
+    /// The items of a list: the names of an `enum`, arguments.
+    List,
+    /// The ports of a module or the connections of an instance.
+    Ports,
+}
+
+/// Keywords that only the items of a class start with.
+pub(crate) const CLASS_ITEM_WORDS: [&str; 5] =
+    ["rand", "randc", "constraint", "local", "protected"];
+
 impl<'t> Parser<'t> {
+    /// The whole text, as `entry`, in a `SOURCE_FILE` node.
+    pub(crate) fn file(&mut self, entry: Entry) {
+        match entry {
+            Entry::File => self.source_file(),
+            Entry::ClassItems => {
+                self.start_root(SOURCE_FILE);
+                self.start(OPAQUE_DECL);
+                while !self.at_eof() {
+                    self.bump();
+                }
+                self.finish_node();
+            }
+            Entry::Statements => {
+                self.start_root(SOURCE_FILE);
+                while !self.at_eof() {
+                    let progress = self.progress();
+                    if self.at_set(ANY_END) {
+                        self.error_here(format!("unexpected `{}`", self.nth_text(0)));
+                        self.bump_error();
+                    } else {
+                        self.block_item();
+                    }
+                    if self.progress() == progress {
+                        self.bump_error();
+                    }
+                }
+            }
+            Entry::CaseItems => {
+                self.start_root(SOURCE_FILE);
+                self.case_items(false);
+                while !self.at_eof() {
+                    self.error_here(format!("unexpected `{}`", self.nth_text(0)));
+                    self.bump_error();
+                }
+            }
+            Entry::List | Entry::Ports => {
+                self.start_root(SOURCE_FILE);
+                if entry == Entry::Ports {
+                    self.start(PORT_LIST);
+                }
+                while !self.at_eof() {
+                    let progress = self.progress();
+                    // A list of plain names is taken for the names of
+                    // an `enum`, which the file that includes it declares.
+                    let plain = matches!(self.current(), IDENT | ESC_IDENT)
+                        && matches!(self.nth(1), COMMA | EQ | LBRACKET | EOF);
+                    if entry == Entry::Ports {
+                        self.port();
+                    } else if plain {
+                        self.enum_member();
+                    } else {
+                        self.expr();
+                    }
+                    // The file that includes the list may end it.
+                    if !self.at_eof() {
+                        self.expect(COMMA);
+                    }
+                    if self.progress() == progress {
+                        self.bump_error();
+                    }
+                }
+                if entry == Entry::Ports {
+                    self.finish_node();
+                }
+            }
+        }
+    }
+
     pub(crate) fn source_file(&mut self) {
         self.start_root(SOURCE_FILE);
         while !self.at_eof() {

@@ -303,6 +303,14 @@ impl<'t> Parser<'t> {
         if self.at(INSIDE_KW) || matches {
             self.bump();
         }
+        self.case_items(matches);
+        self.expect(ENDCASE_KW);
+        CASE_STMT
+    }
+
+    /// The items of a `case`, up to `endcase`; of a `case ... matches`
+    /// when `matches`.
+    pub(crate) fn case_items(&mut self, matches: bool) {
         while !self.at_eof() && !self.at_set(ANY_END) {
             let progress = self.progress();
             if self.at_case_item_macro() {
@@ -329,8 +337,6 @@ impl<'t> Parser<'t> {
                 self.bump_error();
             }
         }
-        self.expect(ENDCASE_KW);
-        CASE_STMT
     }
 
     /// At `for`: `for (int i = 0, j = 0; i < n; i++, j++) s`.

@@ -111,7 +111,9 @@ fn conditionals_and_defines_in_a_macro() {
 fn a_macro_that_uses_itself_ends() {
     let parse =
         expand("`define A `A + 1\n`define B `B`B`B`B`B`B`B`B\nassign x = `A; assign y = `B;\n");
-    assert!(parse.expanded().is_some());
+    // Such a use is left as written.
+    assert!(parse.expanded().is_none());
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
 }
 
 #[test]
@@ -240,8 +242,10 @@ fn included_files_define_macros_and_missing_ones_are_listed() {
             ("gone.vh", "`include \"gone.vh\"")
         ]
     );
-    let undefined: Vec<_> = parse.undefined_macros().iter().map(|r| &text[*r]).collect();
-    assert_eq!(undefined, ["`UNKNOWN"]);
+    let undefined: Vec<_> = (parse.undefined_macros().iter())
+        .map(|(name, range)| (name.as_str(), &text[*range]))
+        .collect();
+    assert_eq!(undefined, [("UNKNOWN", "`UNKNOWN")]);
     assert!(
         parse
             .expanded()
@@ -290,4 +294,47 @@ fn keyword_macros_follow_the_standard() {
             .descendants()
             .any(|n| n.kind() == SyntaxKind::DATA_DECL)
     );
+}
+
+#[test]
+fn an_undefined_macro_in_a_macro_is_listed_at_the_use() {
+    let text = "`define INNER `TYPO + 1\n`define A(x) (x + `INNER)\nassign c = `A(d);\n";
+    let parse = expand(text);
+    let undefined: Vec<_> = (parse.undefined_macros().iter())
+        .map(|(name, range)| (name.as_str(), &text[*range]))
+        .collect();
+    assert_eq!(undefined, [("TYPO", "`A(d)")]);
+    assert_eq!(parse.defined_macros(), ["INNER", "A"]);
+}
+
+#[test]
+fn macros_that_repeat_each_other_are_bounded() {
+    // Ten thousand terms from five lines, then a million.
+    let mut text = String::from("`define A0 x+x+x+x+x+x+x+x+x+x\n");
+    for i in 1..=5 {
+        let uses = vec![format!("`A{}", i - 1); 10].join("+");
+        text += &format!("`define A{i} {uses}\n");
+    }
+    let deep = format!("{text}module m(input x, output y); assign y = `A3; endmodule\n");
+    let parse = expand(&deep);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let expanded = parse.expanded().expect("macros to expand");
+    assert!(expanded.text().len() > 20_000);
+    // The tree is not as deep as the expression is long.
+    let depth = |node: &vfl_verilog_syntax::SyntaxNode| {
+        let leaves = node.descendants().filter(|n| n.first_child().is_none());
+        leaves.map(|n| n.ancestors().count()).max().unwrap()
+    };
+    assert!(depth(&expanded.syntax()) < 1000);
+    // Nor is that of an expression written out, however long.
+    let terms = vec!["x"; 100_000].join(" + ");
+    let long = format!("module m(input x, output y); assign y = {terms} ? x : x; endmodule\n");
+    let parse = expand(&long);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    assert!(depth(&parse.syntax()) < 1000);
+    // A use that makes too much is left as written.
+    let huge = format!("{text}module m(input x, output y); assign y = `A5; endmodule\n");
+    let parse = expand(&huge);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    assert!(parse.expanded().is_none());
 }

@@ -943,18 +943,23 @@ of the file it covers.
 Compiler directives are not run as a separate pass: `` `ifdef `` / `` `ifndef `` /
 `` `elsif `` / `` `else `` pick the branch that is parsed, from the macros defined by
 `defines`, by `` `define `` in the file and in the files it includes. Included files are
-looked up in the including file's directory, then in `include_dirs`. `vfl check`,
+looked up in the including file's directory, then in `include_dirs`, then among the files
+of the project (the file whose path ends with the name written). `vfl check`,
 `vfl lint` and the language server expand macro uses (with arguments, defaults,
 `` `` `` and `` `" ``) and check the resulting code; what they report in it is reported at
 the macro use. `vfl fmt` formats the text as written and does not expand anything. A file
-that another file of the project includes is a fragment of that file, so its own syntax
-errors are not reported. An `` `include `` that is not found and a macro nothing defines are
+that holds a piece of the code of the file that includes it and no module, interface or
+package (the statements of a block, the items of a `case`, the names of an `enum`, a list of
+ports or connections, the items of a class) is checked as that piece; `vfl fmt` leaves such
+a file as it is. An `` `include `` that is not found and a macro nothing defines are
 reported by [`verilog/missing-include`](lints.md#verilogmissing-include) and
 [`verilog/undefined-macro`](lints.md#verilogundefined-macro).
 
 `` `define ``s do not carry from one file to the next, as each file is read on its own. A
 project that relies on the compilation order for its macros (a `defines.vh` compiled first)
-names those files in `define_files`.
+names those files in `define_files`; [`verilog/undefined-macro`](lints.md#verilogundefined-macro)
+names the file of the project that defines the macro, and a `define_files` entry that is not
+a file is reported.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|

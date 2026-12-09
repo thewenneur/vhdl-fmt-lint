@@ -172,7 +172,8 @@ pub struct Parse {
     errors: Vec<SyntaxError>,
     includes: Vec<String>,
     missing_includes: Vec<(String, TextRange)>,
-    undefined_macros: Vec<TextRange>,
+    undefined_macros: Vec<(String, TextRange)>,
+    defined: Vec<String>,
     expanded: Option<std::sync::Arc<Expanded>>,
 }
 
@@ -286,10 +287,16 @@ impl Parse {
         &self.missing_includes
     }
 
-    /// The uses of macros that no `` `define `` before them defines, in
-    /// the file or in the files it includes.
-    pub fn undefined_macros(&self) -> &[TextRange] {
+    /// The macros used that no `` `define `` before the use defines, in
+    /// the file or in the files it includes: the name of each, and its
+    /// use in the file or that of the macro whose expansion uses it.
+    pub fn undefined_macros(&self) -> &[(String, TextRange)] {
         &self.undefined_macros
+    }
+
+    /// The names the `` `define ``s of the file define, in order.
+    pub fn defined_macros(&self) -> &[String] {
+        &self.defined
     }
 
     /// The names written after `` `include `` in the file, and in the files
@@ -318,25 +325,27 @@ pub fn parse(text: &str, standard: Standard) -> Parse {
 
 /// Parses a whole file.
 pub fn parse_with(text: &str, options: &Options) -> Parse {
-    parse_lexed(text, options, lex(text, options))
+    parse_lexed(text, options, lex(text, options), false)
 }
 
 /// Parses a whole file, and the file with its macros expanded when it
 /// uses macros: see [`Parse::expanded`]. The tree of [`Parse::syntax`] is
-/// the one [`parse_with`] gives.
+/// the one [`parse_with`] gives, unless the file is a piece of code that
+/// another file includes where it goes (the statements of a block, the
+/// items of a `case`, the names of an `enum`, the ports of a module, the
+/// items of a class): one that has no error as such a piece is parsed as
+/// that piece, under the `SOURCE_FILE` node.
 pub fn parse_expanded(text: &str, options: &Options) -> Parse {
-    parse_lexed(text, options, lexer::lex_expanded(text, options))
+    parse_lexed(text, options, lexer::lex_expanded(text, options), true)
 }
 
-fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed) -> Parse {
+fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed, pieces: bool) -> Parse {
     let standard = options.standard;
-    let mut parser = parser::Parser::new(text, &lexed.tokens, &lexed.shapes, standard);
-    parser.source_file();
-    let (green, mut parse_errors) = parser.finish();
+    let (green, mut parse_errors) =
+        parse_tokens(text, &lexed.tokens, &lexed.shapes, standard, pieces);
     let expanded = lexed.expanded.map(|expansion| {
-        let mut parser = parser::Parser::new(&expansion.text, &expansion.tokens, &[], standard);
-        parser.source_file();
-        let (green, errors) = parser.finish();
+        let (green, errors) =
+            parse_tokens(&expansion.text, &expansion.tokens, &[], standard, pieces);
         let expanded = Expanded {
             green,
             text: expansion.text,
@@ -368,8 +377,72 @@ fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed) -> Parse {
         includes: lexed.includes,
         missing_includes: lexed.missing_includes,
         undefined_macros: lexed.undefined_macros,
+        defined: lexed.defined,
         expanded,
     }
+}
+
+/// Parses the tokens of a whole text. With `pieces`, one that is not a
+/// file of design units and has no error as a piece of one (the
+/// statements of a block, the items of a `case`, the names of an `enum`,
+/// the ports of a module, the items of a class, in a file that another
+/// includes there) is parsed as that piece.
+fn parse_tokens(
+    text: &str,
+    tokens: &[Token],
+    shapes: &[(u32, lexer::Shape)],
+    standard: Standard,
+    pieces: bool,
+) -> (GreenNode, Vec<SyntaxError>) {
+    use grammar::Entry;
+    let parse = |entry| {
+        let mut parser = parser::Parser::new(text, tokens, shapes, standard);
+        parser.file(entry);
+        parser.finish()
+    };
+    let (green, errors) = parse(Entry::File);
+    if errors.is_empty() || !pieces {
+        return (green, errors);
+    }
+    // A file with a design unit is no piece of one: its errors are
+    // errors, and it is parsed once, as most files with errors are.
+    let unit = |kind| {
+        matches!(
+            kind,
+            SyntaxKind::MODULE_DECL
+                | SyntaxKind::INTERFACE_DECL
+                | SyntaxKind::PROGRAM_DECL
+                | SyntaxKind::PACKAGE_DECL
+                | SyntaxKind::CLASS_DECL
+                | SyntaxKind::PRIMITIVE_DECL
+        )
+    };
+    let root = SyntaxNode::new_root(green.clone());
+    if root.children().any(|n| unit(n.kind())) {
+        return (green, errors);
+    }
+    // "expected item, found `rand`".
+    let found = |e: &SyntaxError, word: &str| {
+        let message = e.message.strip_suffix('`');
+        message.is_some_and(|m| m.strip_suffix(word).is_some_and(|m| m.ends_with("found `")))
+    };
+    let class_words = grammar::CLASS_ITEM_WORDS;
+    if (errors.iter()).any(|e| class_words.iter().any(|word| found(e, word))) {
+        return parse(Entry::ClassItems);
+    }
+    let pieces = [
+        Entry::Statements,
+        Entry::CaseItems,
+        Entry::List,
+        Entry::Ports,
+    ];
+    for entry in pieces {
+        let (green, piece_errors) = parse(entry);
+        if piece_errors.is_empty() {
+            return (green, piece_errors);
+        }
+    }
+    (green, errors)
 }
 
 /// An indented dump of a subtree: one line per node or token.

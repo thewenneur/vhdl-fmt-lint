@@ -358,10 +358,7 @@ fn lint_file(
             message,
         ));
     }
-    // A file that another includes and that does not parse alone is a
-    // piece of the code of that file.
-    let fragment = project.is_some_and(|p| p.included(&file.path));
-    for error in settings.syntax_errors.iter().filter(|_| !fragment) {
+    for error in settings.syntax_errors {
         findings.push(Finding::new(
             "syntax/error",
             error.range,
@@ -445,6 +442,14 @@ fn lint_file(
         waiver::Waivers::new(&lint_config.waivers, &file.path, settings.root, &mut errors);
     let suppressions = match (settings.verilog, project) {
         (Some(parse), Some(project)) => {
+            // A file that is not there defines nothing: say so.
+            for file in &settings.config.verilog.define_files {
+                if settings.root.is_some_and(|root| !root.join(file).is_file()) {
+                    errors.push(format!(
+                        "`define_files` of `[verilog]`: there is no file `{file}`"
+                    ));
+                }
+            }
             let root = parse.syntax();
             verilog::check(
                 &verilog::Context {

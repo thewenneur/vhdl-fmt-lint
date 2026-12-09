@@ -47,6 +47,13 @@ fn binary_bp(kind: SyntaxKind) -> Option<(u8, u8)> {
 const CONDITIONAL_BP: u8 = 3;
 const INSIDE_BP: u8 = 16;
 
+/// How many binary operators in a row nest to the left, one level of the
+/// tree each. The operators and operands after them are kept in one node,
+/// so that an expression of thousands of terms (a macro that repeats
+/// itself can make one from a few lines) does not make a tree too deep to
+/// walk.
+const MAX_CHAIN: u32 = 256;
+
 impl Parser<'_> {
     pub(crate) fn expr(&mut self) {
         self.expr_bp(0);
@@ -59,8 +66,17 @@ impl Parser<'_> {
     fn expr_bp_inner(&mut self, min_bp: u8) {
         let checkpoint = self.checkpoint();
         self.unary_expr();
+        // Binary operators since the last node was closed.
+        let mut chain = 0;
         loop {
             let op = self.current();
+            let binary = binary_bp(op);
+            // The operands past `MAX_CHAIN` make one node.
+            if chain >= MAX_CHAIN && binary.is_none_or(|(left, _)| left < min_bp) {
+                self.start_at(checkpoint, BINARY_EXPR);
+                self.finish_node();
+                chain = 0;
+            }
             if op == QUESTION {
                 if CONDITIONAL_BP < min_bp {
                     break;
@@ -101,7 +117,7 @@ impl Parser<'_> {
                 self.finish_node();
                 continue;
             }
-            let Some((left, right)) = binary_bp(op) else {
+            let Some((left, right)) = binary else {
                 break;
             };
             if left < min_bp {
@@ -109,8 +125,11 @@ impl Parser<'_> {
             }
             self.bump();
             self.expr_bp(right);
-            self.start_at(checkpoint, BINARY_EXPR);
-            self.finish_node();
+            chain += 1;
+            if chain < MAX_CHAIN {
+                self.start_at(checkpoint, BINARY_EXPR);
+                self.finish_node();
+            }
         }
     }
 

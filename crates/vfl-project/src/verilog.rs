@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use vfl_config::{Config, VerilogStandard};
 use vfl_sema::{ForeignModule, ForeignObject, Mode};
-use vfl_verilog_syntax::summary::{self, Direction, Module};
+use vfl_verilog_syntax::summary::{self, Bind, Direction, Module};
 
 use crate::load::{Encoding, decode};
 use crate::summary::{FileSummary, UnitKind, UnitRef, UnitSummary};
@@ -23,6 +23,8 @@ pub struct VerilogFile {
     /// Its modules; shared, so that an analysis can tell an unchanged file
     /// by pointer.
     pub modules: Arc<[Module]>,
+    /// The instances it binds to modules of other files.
+    pub binds: Vec<Bind>,
     /// Its modules as design units, and the modules it instantiates, for
     /// library inference.
     pub summary: FileSummary,
@@ -45,8 +47,9 @@ impl VerilogFile {
     ) -> Self {
         let parse = parse_verilog(&path, &text, config, root, standard);
         // What the file declares is read with its macros expanded.
-        let modules: Arc<[Module]> = summary::modules_of(&parse).into();
-        let summary = file_summary(&modules);
+        let (modules, binds) = summary::summary_of(&parse);
+        let modules: Arc<[Module]> = modules.into();
+        let summary = file_summary(&modules, &binds);
         let foreign = modules.iter().map(foreign_module).collect();
         VerilogFile {
             path,
@@ -54,6 +57,7 @@ impl VerilogFile {
             encoding,
             parse,
             modules,
+            binds,
             summary,
             foreign,
         }
@@ -191,7 +195,9 @@ pub fn with_verilog_options<R>(
     let search: Vec<PathBuf> = std::iter::once(dir)
         .chain(config.verilog.include_dirs.iter().map(|d| root.join(d)))
         .collect();
-    let read = |name: &str| read_include(&search, name);
+    let read = |name: &str| {
+        read_include(&search, name).or_else(|| read_project_file(path, config, root, name))
+    };
     let predefined = predefined(config, root);
     f(&vfl_verilog_syntax::Options {
         standard,
@@ -216,10 +222,62 @@ fn read_include(search: &[PathBuf], name: &str) -> Option<String> {
         .map(|bytes| decode(bytes).0)
 }
 
+/// The Verilog files under a root, by file name.
+type FileNames = std::collections::HashMap<std::ffi::OsString, Vec<PathBuf>>;
+
+/// The files of the projects where an included file was looked for, by
+/// root.
+static PROJECT_FILES: Mutex<Vec<(PathBuf, Arc<FileNames>)>> = Mutex::new(Vec::new());
+
+/// Forgets which files the projects have, for included files that are
+/// not in the directories searched: to call when a file is created or
+/// deleted.
+pub fn forget_project_files() {
+    PROJECT_FILES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
+
+/// The text of the Verilog file under `root` whose path ends with `name`,
+/// other than `includer`: an included file that is in none of the
+/// directories searched is taken for the file of the project with that
+/// name, as the lint rules take it. The files are listed the first time
+/// one is looked for.
+fn read_project_file(includer: &Path, config: &Config, root: &Path, name: &str) -> Option<String> {
+    let wanted = Path::new(name.trim_start_matches("./"));
+    let file_name = wanted.file_name()?;
+    let files = {
+        let mut cache = PROJECT_FILES.lock().unwrap_or_else(|e| e.into_inner());
+        match cache.iter().find(|(r, _)| r == root) {
+            Some((_, files)) => files.clone(),
+            None => {
+                let mut files = FileNames::new();
+                let paths = crate::collect_verilog_sources(root, &config.project, &config.verilog);
+                for path in paths.unwrap_or_default() {
+                    if let Some(name) = path.file_name() {
+                        files.entry(name.to_owned()).or_default().push(path);
+                    }
+                }
+                let files = Arc::new(files);
+                // A few projects at most are open at once.
+                if cache.len() >= 8 {
+                    cache.remove(0);
+                }
+                cache.push((root.to_owned(), files.clone()));
+                files
+            }
+        }
+    };
+    let path = (files.get(file_name)?.iter()).find(|p| p.ends_with(wanted) && *p != includer)?;
+    std::fs::read(path).ok().map(|bytes| decode(bytes).0)
+}
+
 /// The modules as entities, and the modules they instantiate as implied
 /// `work` references: a module goes in the libraries of the units that
-/// instantiate it, like a VHDL entity.
-fn file_summary(modules: &[Module]) -> FileSummary {
+/// instantiate it, like a VHDL entity. So does a module the file binds
+/// to a module of another file.
+fn file_summary(modules: &[Module], binds: &[Bind]) -> FileSummary {
     let units = modules
         .iter()
         .map(|m| UnitSummary {
@@ -232,6 +290,7 @@ fn file_summary(modules: &[Module]) -> FileSummary {
     let mut refs: Vec<UnitRef> = modules
         .iter()
         .flat_map(|m| &m.instances)
+        .chain(binds.iter().map(|b| &b.instance))
         .map(|i| UnitRef {
             library: "work".into(),
             unit: module_key(&i.module),
@@ -309,6 +368,31 @@ mod tests {
             (Path::new("/p/other/body.svh"), &none),
         ];
         assert_eq!(included_files(&files), [false, true, true, false]);
+    }
+
+    #[test]
+    fn an_included_file_is_found_among_the_files_of_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let include = dir.path().join("include/common");
+        std::fs::create_dir_all(&include).unwrap();
+        std::fs::create_dir_all(dir.path().join("rtl")).unwrap();
+        std::fs::write(include.join("defs.svh"), "`define WIDTH 8\n").unwrap();
+        let text = "`include \"common/defs.svh\"\n`include \"common/gone.svh\"\n\
+                    module m (input logic [`WIDTH-1:0] a);\nendmodule\n";
+        let path = dir.path().join("rtl/m.sv");
+        std::fs::write(&path, text).unwrap();
+        let config = Config::default();
+        let parse = parse_verilog(&path, text, &config, dir.path(), VerilogStandard::Sv2023);
+        assert!(parse.undefined_macros().is_empty());
+        let missing: Vec<&str> = (parse.missing_includes().iter())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(missing, ["common/gone.svh"]);
+        // A file made later is found once the files are listed again.
+        std::fs::write(include.join("gone.svh"), "").unwrap();
+        forget_project_files();
+        let parse = parse_verilog(&path, text, &config, dir.path(), VerilogStandard::Sv2023);
+        assert!(parse.missing_includes().is_empty());
     }
 
     #[test]

@@ -40,8 +40,12 @@ pub struct Lexed {
     /// The included files that were not found, each with the directive of
     /// the text that leads to it.
     pub missing_includes: Vec<(String, TextRange)>,
-    /// The uses of macros that nothing defines.
-    pub undefined_macros: Vec<TextRange>,
+    /// The macros used that nothing defines, by name, each with the use
+    /// in the text: of the macro itself, or of the macro whose expansion
+    /// uses it.
+    pub undefined_macros: Vec<(String, TextRange)>,
+    /// The names the `` `define ``s of the text define, in order.
+    pub defined: Vec<String>,
     /// What the macros used stand for, by token index, in order.
     pub(crate) shapes: Vec<(u32, Shape)>,
     /// The text with its macros expanded, when [`lex_expanded`] found
@@ -406,6 +410,10 @@ const MAX_EXPANSION_DEPTH: u32 = 32;
 /// it are not expanded.
 const MAX_EXPANSION_BYTES: usize = 1 << 22;
 
+/// How many bytes one macro use may expand to: one that makes more (macros
+/// that repeat each other) is left as written.
+const MAX_USE_BYTES: usize = 1 << 16;
+
 /// Splits `text` into tokens. Concatenating the tokens gives back `text`.
 pub fn lex(text: &str, options: &Options) -> Lexed {
     Lexer::new(text, options, initial_macros(options), 0).finish()
@@ -452,7 +460,14 @@ struct Lexer<'a> {
     conditionals: Vec<Conditional>,
     includes: Vec<String>,
     missing_includes: Vec<(String, TextRange)>,
-    undefined_macros: Vec<TextRange>,
+    undefined_macros: Vec<(String, TextRange)>,
+    defined: Vec<String>,
+    /// Lexing the expansion of a macro: the macros it uses that nothing
+    /// defines.
+    undefined_inner: Vec<String>,
+    /// Lexing the expansion of a macro: a macro in it was not expanded,
+    /// as it would be too deep or too long.
+    exhausted: bool,
     shapes: Vec<(u32, Shape)>,
     /// Whether macro uses are expanded.
     expand: bool,
@@ -604,6 +619,9 @@ impl<'a> Lexer<'a> {
             includes: Vec::new(),
             missing_includes: Vec::new(),
             undefined_macros: Vec::new(),
+            defined: Vec::new(),
+            undefined_inner: Vec::new(),
+            exhausted: false,
             shapes: Vec::new(),
             expand: false,
             uses: Vec::new(),
@@ -627,6 +645,7 @@ impl<'a> Lexer<'a> {
             includes: self.includes,
             missing_includes: self.missing_includes,
             undefined_macros: self.undefined_macros,
+            defined: self.defined,
             shapes: self.shapes,
             expanded,
         }
@@ -1097,9 +1116,11 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 None => {
-                    if !self.skim && self.expansion_depth == 0 {
+                    if self.expansion_depth > 0 {
+                        self.undefined_inner.push(name.to_owned());
+                    } else if !self.skim {
                         let range = TextRange::new((start as u32).into(), (self.pos as u32).into());
-                        self.undefined_macros.push(range);
+                        self.undefined_macros.push((name.to_owned(), range));
                     }
                     MACRO_CALL
                 }
@@ -1132,10 +1153,14 @@ impl<'a> Lexer<'a> {
         let Some(text) = definition.substitute(&arguments) else {
             return;
         };
-        if self.expansion_depth >= MAX_EXPANSION_DEPTH || text.len() > self.expansion_left {
+        let budget = match self.expansion_depth {
+            0 => self.expansion_left.min(MAX_USE_BYTES),
+            _ => self.expansion_left,
+        };
+        if self.expansion_depth >= MAX_EXPANSION_DEPTH || text.len() > budget {
+            self.exhausted = true;
             return;
         }
-        self.expansion_left -= text.len();
         let options = Options {
             standard: self.standard(),
             defines: &[],
@@ -1147,14 +1172,25 @@ impl<'a> Lexer<'a> {
         inner.standards = vec![*self.standards.last().expect("never empty")];
         inner.expand = true;
         inner.expansion_depth = self.expansion_depth + 1;
-        inner.expansion_left = self.expansion_left;
+        inner.expansion_left = budget - text.len();
         inner.reads_left = self.reads_left;
         inner.run();
-        let expansion = inner.expansion(true);
-        self.expansion_left = inner.expansion_left;
+        self.expansion_left -= budget - inner.expansion_left;
         self.reads_left = inner.reads_left;
-        self.macros = inner.macros;
         self.includes.append(&mut inner.includes);
+        if self.expansion_depth > 0 {
+            self.undefined_inner.append(&mut inner.undefined_inner);
+            self.exhausted |= inner.exhausted;
+        } else {
+            let range = TextRange::new((start as u32).into(), (end as u32).into());
+            let undefined = inner.undefined_inner.drain(..);
+            self.undefined_macros
+                .extend(undefined.map(|name| (name, range)));
+        }
+        // All of a use is expanded, or none of it.
+        let expansion = (!inner.exhausted).then(|| inner.expansion(true));
+        self.macros = inner.macros;
+        let Some(expansion) = expansion else { return };
         self.expanded_to = end;
         self.uses.push(Use {
             token: self.tokens.len(),
@@ -1394,6 +1430,9 @@ impl<'a> Lexer<'a> {
             body: value.to_owned(),
         };
         self.advance_to(self.pos + end);
+        if self.depth == 0 && self.expansion_depth == 0 {
+            self.defined.push(name.to_owned());
+        }
         self.macros.insert(name.into(), Arc::new(definition));
     }
 

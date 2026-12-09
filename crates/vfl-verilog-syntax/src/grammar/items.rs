@@ -293,6 +293,12 @@ impl<'t> Parser<'t> {
             MODULE_KW | MACROMODULE_KW | INTERFACE_KW | PROGRAM_KW
         );
         if !module && !matches!(self.nth(n), FUNCTION_KW | TASK_KW) {
+            if !matches!(self.nth(n), PRIMITIVE_KW | CONSTRAINT_KW) {
+                self.error_here(
+                    "expected `module`, `interface`, `program`, `primitive`, `function` or \
+                     `task` after `extern`",
+                );
+            }
             self.opaque_to_semi(EXTERN_DECL);
             return;
         }
@@ -535,7 +541,7 @@ impl<'t> Parser<'t> {
         self.finish_node();
     }
 
-    fn port(&mut self) {
+    pub(crate) fn port(&mut self) {
         self.start(PORT);
         if self.at(DOT) {
             // `.name(expr)`.

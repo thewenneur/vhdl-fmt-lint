@@ -50,12 +50,20 @@ pub struct Exports {
     /// Its units with a macro as an item, which may declare ports and
     /// parameters: `` `NESTED_TEST_SUITE ``.
     open: Vec<String>,
+    /// The macros it defines.
+    defined: Vec<String>,
+    /// The macros it uses that nothing it sees defines.
+    undefined: Vec<String>,
 }
 
 impl Exports {
     pub fn new(parse: &vfl_verilog_syntax::Parse) -> Exports {
         let mut out = Exports {
             includes: parse.includes().to_vec(),
+            defined: parse.defined_macros().to_vec(),
+            undefined: (parse.undefined_macros().iter())
+                .map(|(name, _)| name.clone())
+                .collect(),
             ..Exports::default()
         };
         // What the file declares with its macros expanded.
@@ -90,7 +98,13 @@ impl Exports {
                 out.instantiated.push(scope::ident(&module));
             }
         }
-        for list in [&mut out.imports, &mut out.instantiated, &mut out.names] {
+        for list in [
+            &mut out.imports,
+            &mut out.instantiated,
+            &mut out.names,
+            &mut out.defined,
+            &mut out.undefined,
+        ] {
             list.sort();
             list.dedup();
         }
@@ -168,12 +182,19 @@ impl<'a> Project<'a> {
         }
     }
 
-    /// Whether `path` is a file that another file includes. One that does
-    /// not parse alone is a piece of the code of the file that includes
-    /// it (the items of an `enum`, the statements of a block): its syntax
-    /// errors are not reported.
+    /// Whether `path` is a file that another file includes: its macros
+    /// may come from that file.
     pub fn included(&self, path: &Path) -> bool {
         self.included.contains(path)
+    }
+
+    /// The first file, other than the one at `path`, that defines the
+    /// macro `name`.
+    fn definer(&self, path: &Path, name: &str) -> Option<&Path> {
+        let defines = |e: &Exports| e.defined.binary_search_by(|d| d.as_str().cmp(name)).is_ok();
+        (self.files.iter())
+            .find(|(file, exports)| file != path && defines(exports))
+            .map(|(file, _)| file.as_path())
     }
 
     /// The file `name` (as written after `` `include ``) names.
@@ -204,6 +225,9 @@ impl<'a> Project<'a> {
         }
         for include in &exports.includes {
             self.include(include).map(|e| &e.names).hash(&mut hasher);
+        }
+        for name in &exports.undefined {
+            self.definer(path, name).hash(&mut hasher);
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);
@@ -311,29 +335,45 @@ fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fi
                 "verilog/missing-include",
                 *range,
                 format!(
-                    "`{name}`{through} is not in the directory of the file that includes it \
-                     nor in the `include_dirs` of `[verilog]`"
+                    "`{name}`{through} is not in the directory of the file that includes it, in \
+                     the `include_dirs` of `[verilog]` or among the files of the project"
                 ),
             ));
         }
     }
-    // A file that was not found may define them.
-    if enabled("verilog/undefined-macro") && missing.is_empty() {
+    // A file that was not found may define them, and so may the file
+    // that includes this one.
+    if enabled("verilog/undefined-macro") && missing.is_empty() && !ctx.project.included(ctx.path) {
         let mut seen = FxHashSet::default();
-        for range in ctx.parse.undefined_macros() {
-            let name = &ctx.text[*range];
-            if seen.insert(name) {
-                out.push(Finding::new(
-                    "verilog/undefined-macro",
-                    *range,
-                    format!(
-                        "the macro `{}` is not defined: no `` `define `` before it in the file \
-                         or in a file it includes, and none in `defines` or `define_files` of \
-                         `[verilog]`",
-                        name.trim_start_matches('`')
-                    ),
-                ));
+        for (name, range) in ctx.parse.undefined_macros() {
+            if !seen.insert(name) {
+                continue;
             }
+            let used = ctx.text[*range].trim_start_matches('`');
+            let through = if used.starts_with(name.as_str()) {
+                String::new()
+            } else {
+                let word = |c: char| c == '_' || c == '$' || c.is_ascii_alphanumeric();
+                let user = used.split(|c: char| !word(c)).next();
+                format!(", used in the expansion of `{}`,", user.unwrap_or_default())
+            };
+            // A file that is not included may define it.
+            let definer = ctx.project.definer(ctx.path, name);
+            let hint = match definer.and_then(Path::file_name) {
+                Some(file) => format!(
+                    "`{}` defines it: include that file, or list it in `define_files` of \
+                     `[verilog]`",
+                    file.to_string_lossy()
+                ),
+                None => "no `` `define `` before it in the file or in a file it includes, and \
+                         none in `defines` or `define_files` of `[verilog]`"
+                    .to_owned(),
+            };
+            out.push(Finding::new(
+                "verilog/undefined-macro",
+                *range,
+                format!("the macro `{name}`{through} is not defined: {hint}"),
+            ));
         }
     }
 }

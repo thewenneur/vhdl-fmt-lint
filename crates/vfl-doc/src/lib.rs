@@ -98,6 +98,7 @@ fn load_inner(
         });
     }
     let mut verilog = Vec::new();
+    let mut binds = Vec::new();
     for (file, libraries) in project.verilog.iter().zip(&project.verilog_libraries) {
         let path = model::relative_path(&project.root.dir, &file.path);
         if excluded.is_match(&path) {
@@ -105,7 +106,9 @@ fn load_inner(
         }
         let library = libraries.first().map_or("work", |(l, _)| l.as_str());
         verilog.extend(verilog::entities(&file.modules, &file.text, &path, library));
+        binds.extend(file.binds.iter().cloned());
     }
+    verilog::bind(&mut verilog, &binds);
     let items = if with_spec {
         spec::collect(&inputs, config)
     } else {

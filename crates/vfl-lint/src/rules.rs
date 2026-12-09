@@ -550,7 +550,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         "verilog/missing-include",
-        "An `` `include `` names a file that is not in the file's directory nor in `include_dirs`.",
+        "An `` `include `` names a file that is not in the file's directory, in `include_dirs` or among the files of the project.",
         Warn,
         Error,
         false,
