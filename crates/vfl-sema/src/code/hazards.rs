@@ -3,7 +3,7 @@
 //! (`sema/integer-overflow`, `sema/power-of-two-wrap`), `'-'` compared as
 //! a value (`sema/dont-care-compare`), pipelines whose data and valid
 //! disagree (`sema/latency-mismatch`, `sema/handshake`), copy-paste slips
-//! (`sema/broken-sequence`, `sema/branch-clone`,
+//! (`sema/broken-sequence`, `sema/branch-clone`, `sema/unreachable-branch`,
 //! `sema/swapped-association`), `numeric_std` traps
 //! (`sema/signed-resize`, `sema/signed-logical-shift`,
 //! `sema/conversion-overflow`, `sema/redundant-conversion`), bits nobody
@@ -340,6 +340,8 @@ pub struct HazardChecks {
     pub broken_sequence: bool,
     /// `sema/branch-clone`.
     pub branch_clone: bool,
+    /// `sema/unreachable-branch`.
+    pub unreachable_branch: bool,
     /// `sema/signed-resize`.
     pub signed_resize: bool,
     /// `sema/signed-logical-shift`.
@@ -386,6 +388,7 @@ impl HazardChecks {
     fn statements(&self) -> bool {
         self.broken_sequence
             || self.branch_clone
+            || self.unreachable_branch
             || self.process_restarts
             || self.unbounded_wait
             || self.swapped_association
@@ -576,7 +579,7 @@ impl<'a> Hazards<'_, 'a, '_> {
                 (h.integer_overflow || h.power_of_two_wrap) && counts(g)
             }
             CASE_STMT | SELECTED_ASSIGN_STMT => h.dont_care_compare || h.branch_clone,
-            IF_STMT => h.branch_clone,
+            IF_STMT => h.branch_clone || h.unreachable_branch,
             PROCESS_STMT => h.process_restarts,
             WAIT_STMT => h.unbounded_wait,
             ASSOCIATION_LIST => h.broken_sequence || h.swapped_association,
@@ -591,6 +594,7 @@ impl<'a> Hazards<'_, 'a, '_> {
             || h.integer_overflow
             || h.power_of_two_wrap
             || h.branch_clone
+            || h.unreachable_branch
             || h.process_restarts
             || h.unbounded_wait
             || h.broken_sequence

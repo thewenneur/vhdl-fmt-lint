@@ -487,7 +487,7 @@ fn broken_sequence() {
     assert!(found[1].contains("`d(3) => d(2)`"), "{found:#?}");
 }
 
-// ---- N8 sema/branch-clone --------------------------------------------------------------
+// ---- N8 sema/branch-clone, sema/unreachable-branch --------------------------------------------------------------
 
 #[test]
 fn branch_clone() {
@@ -507,14 +507,19 @@ fn branch_clone() {
     end case;
   end process;",
     );
-    let found = findings(&text, "sema/branch-clone");
-    assert_eq!(found.len(), 3, "{found:#?}");
-    assert!(found[0].contains("same as the one on line"), "{found:#?}");
+    let unreachable = findings(&text, "sema/unreachable-branch");
+    assert_eq!(unreachable.len(), 1, "{unreachable:#?}");
     assert!(
-        found[1].contains("every branch of this `if` does the same thing"),
+        unreachable[0].contains("same as the one on line"),
+        "{unreachable:#?}"
+    );
+    let found = findings(&text, "sema/branch-clone");
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found[0].contains("every branch of this `if` does the same thing"),
         "{found:#?}"
     );
-    assert!(found[2].contains("merge them"), "{found:#?}");
+    assert!(found[1].contains("merge them"), "{found:#?}");
 }
 
 // ---- N9, N10, N11, N17: numeric_std ------------------------------------------------------
