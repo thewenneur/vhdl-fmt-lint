@@ -234,6 +234,33 @@ fn rules_explain_prints_the_description() {
     assert!(stdout.contains("format.max_width"), "{stdout}");
     // Only this rule's section.
     assert!(!stdout.contains("### "), "{stdout}");
+    // Whether Verilog files get the rule, and what it reports there.
+    assert!(
+        stdout.contains("Verilog and SystemVerilog: As in VHDL."),
+        "{stdout}"
+    );
+    let (_, stdout, _) = vfl(dir.path(), &["rules", "--explain", "style/magic-number"]);
+    assert!(
+        stdout.contains("Verilog and SystemVerilog: no, VHDL only"),
+        "{stdout}"
+    );
+    let (_, stdout, _) = vfl(dir.path(), &["rules", "--explain", "sema/duplicate-unit"]);
+    assert!(
+        stdout.contains("Verilog and SystemVerilog: Two modules"),
+        "{stdout}"
+    );
+    let (_, stdout, _) = vfl(dir.path(), &["rules"]);
+    let row = |id: &str| {
+        stdout
+            .lines()
+            .find(|l| l.starts_with(id))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(row("rule ").contains(" verilog "), "{stdout}");
+    assert!(row("verilog/case-default ").contains(" yes "), "{stdout}");
+    assert!(!row("style/magic-number ").contains(" yes "), "{stdout}");
+    assert!(row("naming/genvar ").contains(" yes "), "{stdout}");
     let (ok, stdout, _) = vfl(dir.path(), &["rules", "--explain", "naming/signal"]);
     assert!(ok);
     assert!(stdout.contains("`naming/signal` | signals"), "{stdout}");

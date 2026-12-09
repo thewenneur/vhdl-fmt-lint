@@ -228,12 +228,14 @@ fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRan
             };
             let name = file.path.file_name().unwrap_or_default().to_string_lossy();
             let expanded = file.parse.expanded();
-            let mut push = |range: TextRange| match expanded {
-                Some(e) if !e.written(range) => Err(format!(
-                    "`{name}` names this from a macro, which renaming does not change"
-                )),
-                Some(e) => Ok(out.push((id, e.range(range)))),
-                None => Ok(out.push((id, range))),
+            let mut push = |range: TextRange| {
+                if expanded.is_some_and(|e| !e.written(range)) {
+                    return Err(format!(
+                        "`{name}` names this from a macro, which renaming does not change"
+                    ));
+                }
+                out.push((id, expanded.map_or(range, |e| e.range(range))));
+                Ok(())
             };
             let ident = |k: K| matches!(k, K::IDENT | K::ESC_IDENT);
             let root = file.parse.expanded_syntax();

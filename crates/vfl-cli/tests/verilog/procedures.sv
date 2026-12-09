@@ -17,7 +17,7 @@ module procedures (
 
     always @(posedge clk or negedge rst_n) begin : seq
         if (!rst_n) q <= 8'd0;
-        else q = d; // expect: verilog/blocking-in-clocked
+        else q = d; // expect: verilog/blocking-in-clocked, verilog/mixed-assignments
     end
 
     always @* begin : comb
@@ -33,14 +33,14 @@ module procedures (
         else m = 8'd0;
     end
 
-    // A temporary nothing outside reads may be assigned with `=`.
+    // A temporary nothing outside reads may be assigned with `=`, but not with both.
     always @(posedge clk or negedge rst_n) begin : temp
         if (!rst_n) begin
             t <= 8'd0;
             u <= 8'd0;
         end
         else begin
-            t = d + 8'd1;
+            t = d + 8'd1; // expect: verilog/mixed-assignments
             u <= t;
         end
     end

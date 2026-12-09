@@ -98,6 +98,7 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
             max_line_length: 100,
             indent: 4,
             conventions: &conventions,
+            lint: &lint,
             parses: file.parse.errors().is_empty(),
         };
         let mut findings = Vec::new();

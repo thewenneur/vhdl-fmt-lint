@@ -21,10 +21,11 @@ mod width;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::{Analysis, ForeignModule, foreign_key};
+use vfl_syntax::green_walk::ChildTokens;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::Finding;
@@ -57,6 +58,9 @@ pub struct Exports {
     /// Its units with a macro as an item, which may declare ports and
     /// parameters: `` `NESTED_TEST_SUITE ``.
     open: Vec<String>,
+    /// The names it calls as functions or tasks, and every word of what
+    /// it keeps as text: what may call a routine of a package.
+    called: Vec<String>,
     /// The macros it defines.
     defined: Vec<String>,
     /// The macros it uses that nothing it sees defines.
@@ -77,6 +81,7 @@ impl Exports {
         let root = &parse.expanded_syntax();
         let file = Scope::collect(root);
         out.globals = file.decls.iter().map(|d| d.name.clone()).collect();
+        out.called.extend(file.hidden.iter().cloned());
         // A primitive, a checker and an `extern` module can be instantiated.
         let instantiable = |n: &SyntaxNode| {
             matches!(
@@ -97,6 +102,7 @@ impl Exports {
             };
             let name = scope::ident(&name);
             let scope = Scope::collect(&unit);
+            out.called.extend(scope.hidden.iter().cloned());
             let names: Vec<String> = scope.decls.iter().map(|d| d.name.clone()).collect();
             out.names.extend(names.iter().cloned());
             out.imports.extend(scope.imports.iter().cloned());
@@ -120,7 +126,30 @@ impl Exports {
                 out.instantiated.push(scope::ident(&module));
             }
         }
-        for node in root.descendants().filter(|n| n.kind() == K::NAME_REF) {
+        for node in root.descendants() {
+            let callee = match node.kind() {
+                K::CALL_EXPR => node.first_child(),
+                // `init;` enables a task.
+                K::EXPR_STMT => node.first_child().filter(|n| n.next_sibling().is_none()),
+                k if scope::is_macro(k) => {
+                    out.called.extend(
+                        all_tokens(&node)
+                            .filter(|t| scope::is_ident(t.kind()))
+                            .map(|t| scope::ident(&t)),
+                    );
+                    None
+                }
+                _ => None,
+            };
+            if let Some(name) = callee
+                .filter(|n| n.kind() == K::NAME_REF)
+                .and_then(|n| n.last_child_token(scope::is_ident))
+            {
+                out.called.push(scope::ident(&name));
+            }
+            if node.kind() != K::NAME_REF {
+                continue;
+            }
             let scoped = !scope::is_simple_ref(&node);
             if (scoped || node.parent().is_some_and(|p| p.kind() == K::DATA_TYPE))
                 && let Some(first) = scope::ref_name(&node)
@@ -130,6 +159,7 @@ impl Exports {
         }
         for list in [
             &mut out.imports,
+            &mut out.called,
             &mut out.selected,
             &mut out.instantiated,
             &mut out.names,
@@ -190,6 +220,8 @@ pub struct Project<'a> {
     duplicates: FxHashMap<(bool, String), Vec<usize>>,
     /// The files that another file includes.
     included: FxHashSet<PathBuf>,
+    /// Every name a file calls, gathered when a rule first asks.
+    called: OnceLock<FxHashSet<String>>,
     /// A hash of what every file sees: the globals and the units.
     shared: u64,
 }
@@ -313,6 +345,7 @@ impl<'a> Project<'a> {
             entities,
             duplicates,
             included,
+            called: OnceLock::new(),
             shared: hasher.finish(),
         }
     }
@@ -367,6 +400,16 @@ impl<'a> Project<'a> {
         }
     }
 
+    /// Whether a file of the project calls a function or task `name`, or
+    /// names it in what it keeps as text.
+    pub fn called(&self, name: &str) -> bool {
+        let called = self.called.get_or_init(|| {
+            let lists = self.files.iter().flat_map(|(_, e)| &e.called);
+            lists.cloned().collect()
+        });
+        called.contains(name)
+    }
+
     /// Whether `name` is something of the project an instantiation can
     /// name: a unit, a primitive, or a VHDL entity.
     pub fn instantiable(&self, name: &str) -> bool {
@@ -393,8 +436,18 @@ impl<'a> Project<'a> {
 
     /// A hash of what the findings of the file at `path` depend on beyond
     /// its own text.
-    pub fn dependencies(&self, path: &Path, exports: &Exports) -> u64 {
+    ///
+    /// With `public`, the `public` option of `sema/unused-subprogram`,
+    /// the routines of its packages are looked for in every file.
+    pub fn dependencies(&self, path: &Path, exports: &Exports, public: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
+        if public {
+            for members in exports.members.iter().filter(|m| !m.interface) {
+                for name in members.routines() {
+                    self.called(name).hash(&mut hasher);
+                }
+            }
+        }
         self.shared.hash(&mut hasher);
         self.included(path).hash(&mut hasher);
         for package in &exports.imports {
@@ -449,6 +502,8 @@ pub struct Context<'a> {
     pub max_line_length: usize,
     pub indent: usize,
     pub conventions: &'a [(&'static str, Convention)],
+    /// The `[lint]` table, for the options of the rules.
+    pub lint: &'a vfl_config::LintConfig,
     /// Whether the file parses: the rules that need its meaning are
     /// skipped while it does not.
     pub parses: bool,
@@ -522,6 +577,31 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
 
 /// What the preprocessor could not resolve: files and macros.
 fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+    if let Some((kind, convention)) = ctx.conventions.iter().find(|(k, _)| *k == "macro") {
+        let tokens = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token());
+        for token in tokens.filter(|t| t.kind() == K::DIRECTIVE) {
+            let Some(rest) = token.text().strip_prefix("`define") else {
+                continue;
+            };
+            let name = rest.trim_start();
+            let name = &name[..name
+                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .unwrap_or(name.len())];
+            let Some(problem) = convention.check(name) else {
+                continue;
+            };
+            let start = token.text_range().start()
+                + rowan::TextSize::from((token.text().len() - rest.trim_start().len()) as u32);
+            out.push(Finding::new(
+                crate::naming::leak_id(kind),
+                TextRange::at(start, rowan::TextSize::from(name.len() as u32)),
+                format!("macro `{name}` {problem}"),
+            ));
+        }
+    }
     let missing = ctx.parse.missing_includes();
     if enabled("verilog/missing-include") {
         for (name, range) in missing {

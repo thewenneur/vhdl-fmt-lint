@@ -3794,6 +3794,34 @@
                 }
               ]
             },
+            "verilog/mixed-assignments": {
+              "description": "A variable is assigned with `=` in one place of the `always` blocks and with `<=` in another.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "verilog/multiple-drivers": {
               "description": "A variable is assigned by more than one `always` block, or by a block and a continuous assignment.",
               "anyOf": [
@@ -3824,6 +3852,62 @@
             },
             "verilog/implicit-net": {
               "description": "A name nothing declares is connected to a port or assigned, which declares an implicit 1-bit wire.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unknown-module": {
+              "description": "An instance names a module that no file of the project declares.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unused-type": {
+              "description": "A type declared in a module is never used.",
               "anyOf": [
                 {
                   "enum": [
@@ -6531,6 +6615,261 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "naming/interface": {
+              "description": "Naming convention for Verilog interfaces (`naming/module` when not set) (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/enum-member": {
+              "description": "Naming convention for Verilog names of an `enum` (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/genvar": {
+              "description": "Naming convention for Verilog genvars (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/modport": {
+              "description": "Naming convention for Verilog modports (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/macro": {
+              "description": "Naming convention for Verilog macros (`` `define ``) (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
             }
           },
           "additionalProperties": {
@@ -7225,6 +7564,11 @@
             "type": "string"
           },
           "default": []
+        },
+        "verilator_pragmas": {
+          "description": "Whether `// verilator lint_off CODE` ... `// verilator lint_on CODE` silence, between them, the rules that report what the Verilator message does.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

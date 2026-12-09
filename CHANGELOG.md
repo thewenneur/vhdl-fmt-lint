@@ -4,8 +4,45 @@
 
 ### Added
 
+- **Verilog names after `.` and `::` are checked**: `sema/unresolved-name` reports a name a
+  package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field a `struct` or
+  `union` does not have, a name an interface or the modport of a port does not have, and a
+  name a labelled generate block does not declare. `sema/no-matching-overload` reports a
+  call of a function or task with too few or too many arguments.
+- **Verilog instances are checked against the whole project**: `verilog/unknown-module`
+  (`info`, `warn` in `strict`) reports an instance of a module no file declares,
+  `sema/duplicate-unit` two modules or packages with one name, and `sema/unresolved-name`
+  more ports or parameter values connected by position than the module has. A Verilog
+  instance of a VHDL entity is checked against the entity's ports and generics.
+- **More Verilog driver checks**: `verilog/multiple-drivers` also reports a `wire` or
+  output port with two continuous drivers, and drivers of overlapping bit ranges;
+  `sema/read-only-target` reports an assignment to an input port, a parameter, or a net in
+  a procedure; the new `verilog/mixed-assignments` (`warn`) reports a variable assigned
+  with both `=` and `<=`.
+- **Unused Verilog declarations of every kind**: `sema/unused-constant` (`localparam`, with
+  a fix), `sema/unused-variable` (genvars), `sema/unused-subprogram` (functions and tasks,
+  those of packages with its `public` option), `sema/unused-use` (imports) and the new
+  `verilog/unused-type` (`typedef`s; off, `warn` in `strict`).
+- **`vfl rules` says which rules apply to Verilog files**, in a `verilog` column, and
+  `vfl rules --explain` prints what a shared rule reports there.
+- **`/* vfl-ignore rule */`** silences findings in Verilog files like the `//` form. With
+  the new `[verilog] verilator_pragmas = true`, `// verilator lint_off CODE` ...
+  `lint_on CODE` silence the matching vfl rules between them.
+- **Naming conventions for more Verilog declarations**: `naming/interface`,
+  `naming/enum-member`, `naming/genvar`, `naming/modport` and `naming/macro`.
+
 ### Changed
 
+- **The arguments of a Verilog function or task follow `naming/variable`**, not the
+  conventions for the ports of a module (`naming/port`, `naming/input-port`).
+- **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL
+  entity that a Verilog instance connects to something else is no longer reported.
+- **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
+  instantiate it.** The rename is refused, with the place, where it cannot be written:
+  a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain
+  Verilog identifier.
+- **A signal connected to a port of a VHDL entity in a Verilog instance is read or driven
+  by it**, following the port's mode, instead of being taken as both.
 - **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
   the items of a `case`, the statements of a block, the names of an `enum` or the items of a
   class kept in an include file no longer report syntax errors, and a real error in such a

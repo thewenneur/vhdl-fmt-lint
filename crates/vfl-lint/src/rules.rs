@@ -33,6 +33,75 @@ const fn rule(
     }
 }
 
+impl Rule {
+    /// Whether Verilog and SystemVerilog files get the rule.
+    pub fn verilog(&self) -> bool {
+        self.id.starts_with("verilog/") || VERILOG.contains(&self.id)
+    }
+}
+
+/// The rules that Verilog and SystemVerilog files get besides the
+/// `verilog/*` ones. Kept in step with the code by
+/// `the_rules_of_verilog_files_are_listed`.
+pub const VERILOG: &[&str] = &[
+    "syntax/error",
+    codes::UNRESOLVED_NAME,
+    codes::DUPLICATE_DECLARATION,
+    codes::DUPLICATE_UNIT,
+    codes::NO_MATCHING_OVERLOAD,
+    codes::UNUSED_SIGNAL,
+    codes::UNUSED_VARIABLE,
+    codes::UNUSED_CONSTANT,
+    codes::UNUSED_PORT,
+    codes::UNUSED_GENERIC,
+    codes::UNUSED_USE,
+    codes::UNREAD_SIGNAL,
+    codes::UNDRIVEN_SIGNAL,
+    codes::SENSITIVITY_LIST,
+    codes::UNNEEDED_SENSITIVITY,
+    codes::WIDTH_MISMATCH,
+    codes::INFERRED_LATCH,
+    codes::MISSING_RESET,
+    codes::MIXED_RESET,
+    codes::RESET_POLARITY,
+    codes::FSM_UNREACHABLE_STATE,
+    codes::FSM_STUCK_STATE,
+    codes::UNUSED_SUBPROGRAM,
+    extra_codes::READ_ONLY_TARGET,
+    "style/line-length",
+    "style/trailing-whitespace",
+    "style/tabs",
+    "style/process-label",
+    "style/positional-association",
+    "style/file-name",
+];
+
+/// The kinds of [`NAMING_KINDS`] that Verilog and SystemVerilog
+/// declarations have.
+pub const VERILOG_NAMING_KINDS: &[&str] = &[
+    "package",
+    "signal",
+    "variable",
+    "constant",
+    "port",
+    "input-port",
+    "output-port",
+    "inout-port",
+    "type",
+    "function",
+    "process",
+    "instance",
+    "generate",
+    "module",
+    "parameter",
+    "task",
+    "interface",
+    "enum-member",
+    "genvar",
+    "modport",
+    "macro",
+];
+
 use Level::{Error, Info, Off, Warn};
 
 /// Every built-in rule except the `naming/*` family (see [`NAMING_KINDS`]).
@@ -1221,6 +1290,14 @@ pub const NAMING_KINDS: &[(&str, &str)] = &[
     ("module", "Verilog modules, interfaces and programs"),
     ("parameter", "Verilog parameters"),
     ("task", "Verilog tasks"),
+    (
+        "interface",
+        "Verilog interfaces (`naming/module` when not set)",
+    ),
+    ("enum-member", "Verilog names of an `enum`"),
+    ("genvar", "Verilog genvars"),
+    ("modport", "Verilog modports"),
+    ("macro", "Verilog macros (`` `define ``)"),
 ];
 
 /// Looks up a rule by id.
@@ -1560,6 +1637,65 @@ mod tests {
                     "docs/ai.md names unknown rule {id}"
                 );
             }
+        }
+    }
+
+    /// The sources of the Verilog rules.
+    const VERILOG_SOURCES: &[&str] = &[
+        include_str!("verilog/mod.rs"),
+        include_str!("verilog/fsm.rs"),
+        include_str!("verilog/instances.rs"),
+        include_str!("verilog/members.rs"),
+        include_str!("verilog/names.rs"),
+        include_str!("verilog/procedures.rs"),
+        include_str!("verilog/width.rs"),
+    ];
+
+    #[test]
+    fn the_rules_of_verilog_files_are_listed() {
+        for rule in RULES.iter().filter(|r| !r.id.starts_with("verilog/")) {
+            // Written as its id, or as the constant named after it.
+            let name = rule.id.split('/').nth(1).unwrap();
+            let constant = format!("codes::{}", name.to_uppercase().replace('-', "_"));
+            let literal = format!("\"{}\"", rule.id);
+            let reported = VERILOG_SOURCES
+                .iter()
+                .any(|s| s.contains(&constant) || s.contains(&literal));
+            // Parse errors are reported for every language.
+            let reported = reported || rule.id == "syntax/error";
+            assert_eq!(rule.verilog(), reported, "{}", rule.id);
+        }
+        for id in VERILOG {
+            assert!(find(id).is_some(), "{id}");
+        }
+        for kind in VERILOG_NAMING_KINDS {
+            let literal = format!("\"{kind}\"");
+            assert!(NAMING_KINDS.iter().any(|(k, _)| k == kind), "{kind}");
+            let sources = [
+                include_str!("verilog/names.rs"),
+                include_str!("verilog/mod.rs"),
+            ];
+            assert!(
+                sources.iter().any(|s| s.contains(&literal)),
+                "naming/{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rules_of_verilog_files_say_what_they_report_there() {
+        let doc = include_str!("../../../docs/lints.md").replace("\r\n", "\n");
+        let section = doc
+            .split("\n## Verilog and SystemVerilog\n")
+            .nth(1)
+            .unwrap();
+        for id in VERILOG {
+            assert!(
+                section
+                    .lines()
+                    .any(|l| l.starts_with("| ") && l.contains(&format!("[`{id}`]"))),
+                "the Verilog table of docs/lints.md has no row for {id}"
+            );
         }
     }
 

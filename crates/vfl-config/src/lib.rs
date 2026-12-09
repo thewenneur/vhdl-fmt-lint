@@ -358,6 +358,9 @@ pub struct VerilogConfig {
     /// Files, relative to the project root, whose `` `define ``s are in
     /// effect in every file, as if each file included them first.
     pub define_files: Vec<String>,
+    /// Whether `// verilator lint_off CODE` ... `lint_on CODE` silence the
+    /// rules that report what the Verilator message does.
+    pub verilator_pragmas: bool,
 }
 
 impl Default for VerilogConfig {
@@ -371,6 +374,7 @@ impl Default for VerilogConfig {
             include_dirs: Vec::new(),
             defines: Vec::new(),
             define_files: Vec::new(),
+            verilator_pragmas: false,
         }
     }
 }

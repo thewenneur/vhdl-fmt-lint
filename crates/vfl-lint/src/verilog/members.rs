@@ -262,6 +262,11 @@ impl Members {
         index.ok().map(|i| &self.types[i].1)
     }
 
+    /// The names of its functions and tasks.
+    pub fn routines(&self) -> impl Iterator<Item = &str> {
+        self.routines.iter().map(|(name, ..)| name.as_str())
+    }
+
     fn routine(&self, name: &str) -> Option<(u32, u32)> {
         let found = self.routines.iter().find(|(n, ..)| n == name)?;
         Some((found.1, found.2))
@@ -538,6 +543,12 @@ impl<'a> Resolver<'a> {
         let routines = |scope: &'a Scope, name: &str| -> Option<Option<(u32, u32)>> {
             let mut decls = scope.named(name);
             let first = decls.next()?;
+            // `import p::f;`
+            if first.kind == Kind::Import && decls.next().is_none() {
+                let package = tokens(&first.node).find(|t| is_ident(t.kind()))?;
+                let members = self.project.members(&ident(&package))?;
+                return Some(members.routine(name));
+            }
             let routine = matches!(first.kind, Kind::Function | Kind::Task);
             Some(
                 (routine && decls.next().is_none())
@@ -626,10 +637,17 @@ pub fn check(
     };
     let project = unit.ctx.project;
     if names {
-        for u in unit.uses.iter().filter(|u| u.node.kind() == K::NAME_REF) {
-            let Some((package, name)) = package_item(&u.node) else {
-                continue;
-            };
+        let scoped = (unit.uses.iter())
+            .filter(|u| u.node.kind() == K::NAME_REF)
+            .filter_map(|u| package_item(&u.node));
+        // `import p::x;`
+        let imported = (unit.scope.decls.iter())
+            .filter(|d| d.kind == Kind::Import)
+            .filter_map(|d| {
+                let mut idents = tokens(&d.node).filter(|t| is_ident(t.kind()));
+                Some((ident(&idents.next()?), idents.next()?))
+            });
+        for (package, name) in scoped.chain(imported) {
             // A class, or a type parameter, of the unit.
             if unit.scope.by_name.contains_key(&package) || resolver.hidden(&package) {
                 continue;

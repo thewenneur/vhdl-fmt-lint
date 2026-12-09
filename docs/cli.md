@@ -161,8 +161,10 @@ vfl rules [--explain RULE]
 ```
 
 Prints every lint rule with its level in the `recommended` and `strict` presets, whether
-it has a fix, and a one-line summary. `--explain RULE` prints one rule's levels and its
-full description from [lints.md](lints.md): what it reports, its options and its fix.
+it has a fix, whether Verilog and SystemVerilog files get it (the `verilog` column), and a
+one-line summary. `--explain RULE` prints one rule's levels, whether it applies to Verilog
+files and what it reports there, and its full description from [lints.md](lints.md): what
+it reports, its options and its fix.
 
 ```sh
 vfl rules --explain style/line-length

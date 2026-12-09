@@ -40,6 +40,26 @@ endinterface
 );
 
 #[test]
+fn items_imported_by_name() {
+    check_files(
+        &[
+            PKG,
+            (
+                "m.sv",
+                "`default_nettype none
+module m (input logic [7:0] a, output logic [7:0] y);
+    import pkg::add;
+    import pkg::nope; // expect: sema/unresolved-name
+    assign y = add(a) + add(a, 1, 2); // expect: sema/no-matching-overload
+endmodule
+",
+            ),
+        ],
+        &["sema/unresolved-name", "sema/no-matching-overload"],
+    );
+}
+
+#[test]
 fn items_of_a_package() {
     check_files(
         &[
@@ -399,7 +419,7 @@ endpackage
         let project = Project::new(&analysis, exports.clone());
         exports
             .iter()
-            .map(|(path, e)| project.dependencies(path, e))
+            .map(|(path, e)| project.dependencies(path, e, false))
             .collect()
     };
     let before =

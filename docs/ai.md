@@ -21,8 +21,8 @@ it at this file, or copy it into the project's `AGENTS.md`, `CLAUDE.md` or a ski
 |---------|-----------|
 | `vfl config show [PATH]` | The effective configuration for a file or directory, every key with its value, and the config files it came from (`# from ...` lines). Fails with the bad key and the valid ones when a config is invalid. |
 | `vfl project [PATH]` | The project root and why (`(Config)`, `(Vcs)`, ...), the VHDL standard, every source file, its library and the reason for it. |
-| `vfl rules` | Every lint rule with its level in `recommended` and `strict`, whether it has a fix, and a summary. |
-| `vfl rules --explain RULE` | One rule in full: what it reports, its options and its fix. Read it before setting options. |
+| `vfl rules` | Every lint rule with its level in `recommended` and `strict`, whether it has a fix, whether Verilog files get it, and a summary. |
+| `vfl rules --explain RULE` | One rule in full: what it reports, what it reports in Verilog files (or that it is VHDL only), its options and its fix. Read it before setting options. |
 | `vfl lint [PATH]` | The findings with the current config. `--output-format json` for machine-readable output. |
 | `vfl fmt --check [PATH]` | Which files the formatter would change, without writing them; `--diff` shows how. |
 
@@ -81,6 +81,7 @@ Run them from the project directory. They need no network and change no file.
 | Adopt vfl on a codebase with many findings | `vfl lint --write-baseline vfl-baseline.json`, then `[lint]` `baseline = "vfl-baseline.json"` |
 | Lint Verilog/SystemVerilog too | `[verilog]` `mode = "full"` |
 | Ignore Verilog entirely | `[verilog]` `mode = "off"` |
+| Honour `// verilator lint_off` comments | `[verilog]` `verilator_pragmas = true` |
 | Testbench names, clock period | `[generate]` `testbench_name`, `clock_period`, ... |
 | Documentation output | `[doc]` `out_dir`, `format`, `title`; `[doc.diagrams]` to pick diagrams |
 | Share one config across repositories | `extends = "../shared/vfl.toml"` at the top |

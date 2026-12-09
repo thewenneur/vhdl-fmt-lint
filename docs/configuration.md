@@ -1096,6 +1096,7 @@ a file is reported.
 | `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files. |
 | `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"`. |
 | `define_files` | array of strings | `[]` | Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first. |
+| `verilator_pragmas` | boolean | `false` | Whether `// verilator lint_off CODE` ... `// verilator lint_on CODE` silence, between them, the rules that report what the Verilator message does (see [In-source comments](#in-source-comments)). |
 
 ## `[lsp]`
 
@@ -1142,7 +1143,34 @@ Lint suppression:
 Without rule ids, every rule is silenced. A category (`naming`, `style`, `sema`, `verilog`)
 silences all its rules. Ids may be separated by commas or spaces, and the list may be followed
 by another `--` comment explaining why. Verilog and SystemVerilog files write the same
-comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`).
+comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`) or
+`/* */` (`/* vfl-ignore sema/unused-signal */`).
+
+With `verilator_pragmas = true` under [`[verilog]`](#verilog), the lines from a
+`// verilator lint_off CODE` (or `/* verilator lint_off CODE */`) to the matching
+`lint_on CODE`, or to the end of the file without one, are silenced for the rules that
+report what the Verilator message does. It is off by default, so that comments written for
+another tool hide nothing unasked. A code not listed silences nothing.
+
+| Verilator code | Rules silenced |
+|----------------|----------------|
+| `WIDTH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `WIDTHCONCAT` | `sema/width-mismatch` |
+| `CASEINCOMPLETE` | `verilog/case-default` |
+| `BLKSEQ` | `verilog/blocking-in-clocked` |
+| `COMBDLY` | `verilog/nonblocking-in-combinational` |
+| `BLKANDNBLK` | `verilog/mixed-assignments` |
+| `MULTIDRIVEN` | `verilog/multiple-drivers` |
+| `IMPLICIT` | `verilog/implicit-net` |
+| `UNUSEDSIGNAL` | `sema/unused-signal`, `sema/unused-variable`, `sema/unused-port`, `sema/unread-signal` |
+| `UNUSEDPARAM` | `sema/unused-generic`, `sema/unused-constant` |
+| `UNUSEDGENVAR` | `sema/unused-variable` |
+| `UNUSED` | those of `UNUSEDSIGNAL` and `UNUSEDPARAM` |
+| `UNDRIVEN` | `sema/undriven-signal` |
+| `LATCH` | `sema/inferred-latch` |
+| `PINMISSING` | `verilog/unconnected-input` |
+| `DECLFILENAME` | `style/file-name` |
+| `MODDUP` | `sema/duplicate-unit` |
+| `SYNCASYNCNET` | `sema/mixed-reset` |
 
 ```vhdl
 signal spare : std_logic;  -- vfl-ignore sema/unused-signal -- kept for the next board rev
@@ -1286,6 +1314,7 @@ sv_standard = "1800-2017"
 include_dirs = []
 defines = []
 define_files = []
+verilator_pragmas = false
 
 [lsp.inlay_hints]
 ports = true

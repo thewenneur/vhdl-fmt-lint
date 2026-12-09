@@ -308,6 +308,9 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
         codes::UNUSED_USE,
         UNUSED_TYPE,
     ];
+    if unit.node.kind() == K::PACKAGE_DECL && enabled(codes::UNUSED_SUBPROGRAM) {
+        public_routines(unit, out);
+    }
     if !rules.iter().any(|r| enabled(r))
         || matches!(unit.node.kind(), K::INTERFACE_DECL | K::PACKAGE_DECL)
     {
@@ -490,6 +493,38 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     }
 }
 
+/// The functions and tasks of a package that no file of the project
+/// calls: with the `public` option of `sema/unused-subprogram`, as the
+/// subprograms of VHDL packages.
+fn public_routines(unit: &Unit, out: &mut Vec<Finding>) {
+    let lint = unit.ctx.lint;
+    let public = crate::rules::bool_option(lint, codes::UNUSED_SUBPROGRAM, "public", false);
+    if public != Ok(true) || unit.scope.open {
+        return;
+    }
+    for decl in &unit.scope.decls {
+        let what = match decl.kind {
+            Kind::Function => "function",
+            Kind::Task => "task",
+            _ => continue,
+        };
+        // A use without `()` in the package itself is one too.
+        let used = || unit.uses.iter().any(|u| u.name == decl.name);
+        if decl.region != unit.node
+            || decl.name.to_ascii_lowercase().contains("unused")
+            || unit.ctx.project.called(&decl.name)
+            || used()
+        {
+            continue;
+        }
+        out.push(Finding::new(
+            codes::UNUSED_SUBPROGRAM,
+            decl.range,
+            format!("{what} `{}` is never called in the project", decl.name),
+        ));
+    }
+}
+
 /// A type declared in a module that nothing in it names. VHDL has no such
 /// rule: a type there is declared in a package, for others.
 const UNUSED_TYPE: &str = "verilog/unused-type";
@@ -583,6 +618,10 @@ fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
 /// first.
 fn kinds(unit: &Unit, decl: &Decl) -> Vec<&'static str> {
     match decl.kind {
+        // An argument of a function or task is a variable of it.
+        Kind::Port(_) if matches!(decl.region.kind(), K::FUNCTION_DECL | K::TASK_DECL) => {
+            vec!["variable"]
+        }
         Kind::Port(dir) => match dir {
             Some(Direction::Input) => vec!["port", "input-port"],
             Some(Direction::Output) => vec!["port", "output-port"],
@@ -606,6 +645,9 @@ fn kinds(unit: &Unit, decl: &Decl) -> Vec<&'static str> {
             }
         }
         Kind::Type => vec!["type"],
+        Kind::EnumMember => vec!["enum-member"],
+        Kind::Genvar => vec!["genvar"],
+        Kind::Modport => vec!["modport"],
         Kind::Function => vec!["function"],
         Kind::Task => vec!["task"],
         Kind::Instance => vec!["instance"],
@@ -654,6 +696,10 @@ fn naming(unit: &Unit, out: &mut Vec<Finding>) {
     if let Some(name) = scope::name_token(&unit.node) {
         let (kind, what) = match unit.node.kind() {
             K::PACKAGE_DECL => ("package", "package"),
+            // Without a convention of their own, that of modules.
+            K::INTERFACE_DECL if conventions.iter().any(|(k, _)| *k == "interface") => {
+                ("interface", "interface")
+            }
             K::INTERFACE_DECL => ("module", "interface"),
             K::PROGRAM_DECL => ("module", "program"),
             _ => ("module", "module"),
@@ -670,7 +716,11 @@ fn naming(unit: &Unit, out: &mut Vec<Finding>) {
             continue;
         }
         let what = match decl.kind {
+            Kind::Port(_) if kinds[0] == "variable" => "argument",
             Kind::Port(_) => "port",
+            Kind::EnumMember => "enumeration name",
+            Kind::Genvar => "genvar",
+            Kind::Modport => "modport",
             Kind::Param => "parameter",
             Kind::LocalParam => "constant",
             Kind::Net | Kind::Var if kinds[0] == "signal" => "signal",

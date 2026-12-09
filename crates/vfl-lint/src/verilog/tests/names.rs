@@ -450,3 +450,93 @@ endmodule
         UNUSED,
     );
 }
+
+#[test]
+fn naming_conventions_of_verilog_kinds() {
+    let text = "`define width 8
+`define DEPTH 4
+interface bus_if;
+    logic req;
+    modport Master (output req);
+endinterface
+module top (input logic clk_i);
+    typedef enum logic {idle, S_RUN} state_t;
+    genvar i, g_j;
+    function automatic logic f(input logic a);
+        return a;
+    endfunction
+endmodule
+";
+    let lint = r#"[rules]
+"naming/module" = { case = "upper" }
+"naming/interface" = { suffix = "_if" }
+"naming/enum-member" = { prefix = "S_" }
+"naming/genvar" = { prefix = "g_" }
+"naming/modport" = { case = "snake" }
+"naming/macro" = { case = "upper" }
+"naming/input-port" = { suffix = "_i" }
+"#;
+    let found = lint_with(&[("test.sv", text)], &[], lint);
+    let found: Vec<(usize, &str, &str)> = found
+        .iter()
+        .map(|(f, _)| (f.line, f.rule.as_str(), f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (1, "naming/macro", "macro `width` should be upper case"),
+            (5, "naming/modport", "modport `Master` should be snake case"),
+            (7, "naming/module", "module `top` should be upper case"),
+            (
+                8,
+                "naming/enum-member",
+                "enumeration name `idle` should start with `S_`"
+            ),
+            (9, "naming/genvar", "genvar `i` should start with `g_`"),
+        ]
+    );
+    // Without `naming/interface`, an interface is named as a module.
+    let lint = "[rules]\n\"naming/module\" = { case = \"upper\" }\n";
+    let found = lint_with(
+        &[("test.sv", "interface bus_if;\nendinterface\n")],
+        &[],
+        lint,
+    );
+    assert_eq!(
+        found[0].1.message,
+        "interface `bus_if` should be upper case"
+    );
+}
+
+#[test]
+fn public_routines_of_a_package_are_looked_for_in_the_project() {
+    let pkg = "package p;
+    function automatic logic f_called(input logic a);
+        return a;
+    endfunction
+    function automatic logic f_spare(input logic a);
+        return a;
+    endfunction
+    task automatic t_enabled;
+    endtask
+endpackage
+";
+    let user = "module m (input logic a, output logic y);
+    assign y = p::f_called(a);
+    initial p::t_enabled;
+endmodule
+";
+    let files = [("p.sv", pkg), ("m.sv", user)];
+    let rules = ["sema/unused-subprogram"];
+    assert!(lint_with(&files, &rules, "").is_empty());
+    let lint = "[rules]\n\"sema/unused-subprogram\" = { level = \"warn\", public = true }\n";
+    let found = lint_with(&files, &rules, lint);
+    let found: Vec<(usize, &str)> = found
+        .iter()
+        .map(|(f, _)| (f.line, f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(5, "function `f_spare` is never called in the project")]
+    );
+}
