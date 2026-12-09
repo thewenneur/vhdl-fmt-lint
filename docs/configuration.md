@@ -1174,8 +1174,20 @@ another tool hide nothing unasked. A code not listed silences nothing.
 
 | Verilator code | Rules silenced |
 |----------------|----------------|
-| `WIDTH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `WIDTHCONCAT` | `sema/width-mismatch` |
+| `WIDTH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `WIDTHCONCAT` | `sema/width-mismatch`, `sema/comparison-width` |
 | `CASEINCOMPLETE` | `verilog/case-default` |
+| `CASEOVERLAP` | `sema/duplicate-choice` |
+| `CASEWITHX` | `sema/dont-care-compare` |
+| `CASEX` | `verilog/casex` |
+| `CMPCONST`, `UNSIGNED` | `sema/constant-condition` |
+| `SELRANGE` | `sema/index-range` |
+| `UNOPT`, `UNOPTFLAT` | `sema/combinational-loop` |
+| `DEFPARAM` | `verilog/defparam` |
+| `STMTDLY`, `ASSIGNDLY` | `sema/synthesis-delay` |
+| `INFINITELOOP` | `sema/infinite-loop` |
+| `GENUNNAMED` | `style/missing-label` |
+| `VARHIDDEN` | `sema/hidden-declaration` |
+| `ASCRANGE`, `LITENDIAN` | `style/range-direction` |
 | `BLKSEQ` | `verilog/blocking-in-clocked` |
 | `COMBDLY` | `verilog/nonblocking-in-combinational` |
 | `BLKANDNBLK` | `verilog/mixed-assignments` |

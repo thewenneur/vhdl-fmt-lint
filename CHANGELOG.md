@@ -4,6 +4,32 @@
 
 ### Added
 
+- **More rules check Verilog and SystemVerilog files** with `[verilog]` `mode = "full"`, at
+  the levels they have for VHDL (the table in [docs/lints.md](docs/lints.md#verilog-and-systemverilog)
+  says what each reports there):
+  - widths and values: `sema/comparison-width`, `sema/index-range` (a bit or part select
+    outside the declared range), `sema/value-range` (`4'hFF`) and `sema/constant-condition`
+    (`if (1'b0)`, an unsigned value compared with zero);
+  - `case` statements: `sema/duplicate-choice`, `sema/dont-care-compare` (an `x` or `z` in
+    an item of a plain `case` or compared with `==`) and `style/case-others`;
+  - clocks and resets: `sema/clock-domain-crossing`, `sema/multi-bit-synchronizer`,
+    `sema/gated-clock`, `sema/clock-as-data`, `sema/mixed-clock-edges`, `sema/reset-source`,
+    `sema/init-reset-mismatch`, `sema/combinational-loop` and `sema/internal-tristate`;
+  - synthesis: `sema/synthesis-delay`, `sema/synthesis-initial-value`,
+    `sema/synthesis-loop` and `sema/infinite-loop`;
+  - structure and style: `sema/hidden-declaration`, `style/one-unit-per-file`,
+    `style/file-header`, `style/magic-number`, `style/process-all` (`always_comb` instead
+    of a list of signals), `style/nesting-depth`, `style/multiple-declarations`,
+    `style/nested-comment`, `style/range-direction`, `style/prohibited` and
+    `style/missing-label` (generate blocks).
+- **`verilog/casex`**, **`verilog/defparam`** and **`verilog/empty-statement`** (a stray
+  `;`, with a fix): off by default, `warn` in the strict preset.
+- **`sema/width-mismatch` checks the ports sized by a parameter** in Verilog instances:
+  the width of `input [W-1:0] d` is computed with the values the instance gives.
+- **More Verilator codes are read with `verilator_pragmas`**: `CASEX`, `CASEOVERLAP`,
+  `CASEWITHX`, `CMPCONST`, `UNSIGNED`, `SELRANGE`, `UNOPTFLAT`, `DEFPARAM`, `STMTDLY`,
+  `ASSIGNDLY`, `INFINITELOOP`, `GENUNNAMED`, `VARHIDDEN` and `ASCRANGE` silence the rules
+  that report the same, and `WIDTH` also silences `sema/comparison-width`.
 
 ### Changed
 

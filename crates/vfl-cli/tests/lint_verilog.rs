@@ -100,7 +100,8 @@ fn fixes_assignments_and_connections() {
         fixed.contains("always @(posedge clk) q <= d;"),
         "{fixed}{stdout}{stderr}"
     );
-    assert!(fixed.contains("always @* r = d;"), "{fixed}");
+    // `style/process-all` of the strict preset then writes `always_comb`.
+    assert!(fixed.contains("always_comb r = d;"), "{fixed}");
     assert!(fixed.contains("leaf u (.a(d), .y(y));"), "{fixed}");
 }
 

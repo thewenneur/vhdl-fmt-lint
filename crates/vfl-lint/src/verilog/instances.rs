@@ -2,7 +2,8 @@
 //! parameters that do not exist, inputs left unconnected, and widths that
 //! differ from the port's.
 
-use vfl_sema::{Edit, Fix, Mode, codes};
+use rustc_hash::FxHashMap;
+use vfl_sema::{Edit, Fix, ForeignModule, Mode, codes};
 use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -127,8 +128,43 @@ pub fn wildcard_ports<'p>(
 /// rule rather than VHDL's `sema/unassociated-port` and `sema/open-input`.
 const UNCONNECTED: &str = "verilog/unconnected-input";
 
-pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+/// The headers of the modules a unit instantiates whose ports have
+/// widths set by parameters, parsed when a connection first needs one.
+type Headers<'a> = FxHashMap<String, Option<width::Header<'a>>>;
+
+/// Gives the header of `module` the parameter values of the instance
+/// `instance`, each worked out in the unit that holds the instance.
+fn give<'a>(
+    unit: &Unit<'a>,
+    headers: &mut Headers<'a>,
+    module: &ForeignModule,
+    instance: &SyntaxNode,
+) -> Option<()> {
+    let header = headers
+        .entry(module.name.clone())
+        .or_insert_with(|| width::Header::new(unit.ctx, module))
+        .as_mut()?;
+    let values = instance.parent().and_then(|instantiation| {
+        instantiation
+            .children()
+            .find(|n| n.kind() == K::PARAM_VALUES)
+    });
+    let mut given = FxHashMap::default();
+    for (i, c) in values.iter().flat_map(connections).enumerate() {
+        let name = match &c.name {
+            Some(name) => name.clone(),
+            None => module.generics.get(i)?.name.clone(),
+        };
+        let value = c.expr.as_ref().and_then(|e| width::constant(unit, e, 0));
+        given.insert(name, value);
+    }
+    header.give(given);
+    Some(())
+}
+
+pub fn check<'a>(unit: &Unit<'a>, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let project = unit.ctx.project;
+    let mut headers = Headers::default();
     for instantiation in descendants_where(&unit.node, |k| k == K::INSTANTIATION) {
         // Gates and primitives are positional by definition.
         let Some(type_ref) = instantiation
@@ -185,7 +221,16 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
                 }
                 continue;
             }
-            ports(unit, &list, &conns, target, wildcard, enabled, out);
+            ports(
+                unit,
+                &list,
+                &conns,
+                target,
+                wildcard,
+                &mut headers,
+                enabled,
+                out,
+            );
         }
     }
 }
@@ -257,12 +302,14 @@ fn name_range(c: &Connection) -> TextRange {
     scope::name_token(&c.node).map_or(c.node.text_range(), |t| t.text_range())
 }
 
-fn ports(
-    unit: &Unit,
+#[allow(clippy::too_many_arguments)]
+fn ports<'a>(
+    unit: &Unit<'a>,
     instance: &SyntaxNode,
     conns: &[Connection],
     target: Target,
     wildcard: bool,
+    headers: &mut Headers<'a>,
     enabled: &impl Fn(&str) -> bool,
     out: &mut Vec<Finding>,
 ) {
@@ -274,6 +321,9 @@ fn ports(
         return;
     }
     let mut connected = vec![false; module.ports.len()];
+    // Whether the module's header took the instance's parameter values,
+    // once a port needs them.
+    let mut given: Option<bool> = None;
     for (i, c) in conns.iter().enumerate() {
         let port = match &c.name {
             Some(name) => target.port(name),
@@ -310,12 +360,24 @@ fn ports(
                 }
             }
             Some(expr) if enabled(codes::WIDTH_MISMATCH) => {
-                let (Some(port_width), Some((value, arithmetic))) =
-                    (port.width, width::value_width(unit, expr))
-                else {
+                let Some((value, arithmetic)) = width::value_width(unit, expr) else {
                     continue;
                 };
-                let port_width = width::Linear::from(port_width);
+                let port_width = match port.width {
+                    Some(bits) => Some(width::Linear::from(bits)),
+                    // `[W-1:0]`: for the `W` this instance gives.
+                    None if !target.vhdl && port.declaration.contains('[') => {
+                        let header = *given
+                            .get_or_insert_with(|| give(unit, headers, module, instance).is_some());
+                        (headers.get(&module.name).filter(|_| header))
+                            .and_then(Option::as_ref)
+                            .and_then(|h| h.port_width(&port.name))
+                    }
+                    None => None,
+                };
+                let Some(port_width) = port_width else {
+                    continue;
+                };
                 // An input takes the value; an output gives it.
                 let found = if port.mode == Some(Mode::Out) {
                     width::mismatch(&value, &port_width, false).map(|(v, p)| (p, v))

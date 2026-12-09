@@ -191,8 +191,22 @@ enum Switch {
 /// a message vfl has no rule for.
 fn verilator_rules(code: &str) -> &'static [&'static str] {
     match code {
-        "WIDTH" | "WIDTHEXPAND" | "WIDTHTRUNC" | "WIDTHCONCAT" => &["sema/width-mismatch"],
+        "WIDTH" | "WIDTHEXPAND" | "WIDTHTRUNC" | "WIDTHCONCAT" => {
+            &["sema/width-mismatch", "sema/comparison-width"]
+        }
         "CASEINCOMPLETE" => &["verilog/case-default"],
+        "CASEOVERLAP" => &["sema/duplicate-choice"],
+        "CASEWITHX" => &["sema/dont-care-compare"],
+        "CASEX" => &["verilog/casex"],
+        "CMPCONST" | "UNSIGNED" => &["sema/constant-condition"],
+        "SELRANGE" => &["sema/index-range"],
+        "UNOPT" | "UNOPTFLAT" => &["sema/combinational-loop"],
+        "DEFPARAM" => &["verilog/defparam"],
+        "STMTDLY" | "ASSIGNDLY" => &["sema/synthesis-delay"],
+        "INFINITELOOP" => &["sema/infinite-loop"],
+        "GENUNNAMED" => &["style/missing-label"],
+        "VARHIDDEN" => &["sema/hidden-declaration"],
+        "ASCRANGE" | "LITENDIAN" => &["style/range-direction"],
         "BLKSEQ" => &["verilog/blocking-in-clocked"],
         "COMBDLY" => &["verilog/nonblocking-in-combinational"],
         "BLKANDNBLK" => &["verilog/mixed-assignments"],
@@ -323,6 +337,7 @@ mod tests {
 ";
         let s = verilog(text, true);
         assert!(s.suppressed("sema/width-mismatch", 2));
+        assert!(s.suppressed("sema/comparison-width", 2));
         assert!(!s.suppressed("verilog/implicit-net", 2));
         assert!(!s.suppressed("sema/width-mismatch", 4));
         // Never switched on again: to the end of the file.

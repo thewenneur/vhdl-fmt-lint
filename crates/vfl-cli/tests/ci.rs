@@ -239,7 +239,10 @@ fn rules_explain_prints_the_description() {
         stdout.contains("Verilog and SystemVerilog: As in VHDL."),
         "{stdout}"
     );
-    let (_, stdout, _) = vfl(dir.path(), &["rules", "--explain", "style/magic-number"]);
+    let (_, stdout, _) = vfl(
+        dir.path(),
+        &["rules", "--explain", "sema/synthesis-file-io"],
+    );
     assert!(
         stdout.contains("Verilog and SystemVerilog: no, VHDL only"),
         "{stdout}"
@@ -259,7 +262,10 @@ fn rules_explain_prints_the_description() {
     };
     assert!(row("rule ").contains(" verilog "), "{stdout}");
     assert!(row("verilog/case-default ").contains(" yes "), "{stdout}");
-    assert!(!row("style/magic-number ").contains(" yes "), "{stdout}");
+    assert!(
+        !row("sema/synthesis-file-io ").contains(" yes "),
+        "{stdout}"
+    );
     assert!(row("naming/genvar ").contains(" yes "), "{stdout}");
     let (ok, stdout, _) = vfl(dir.path(), &["rules", "--explain", "naming/signal"]);
     assert!(ok);

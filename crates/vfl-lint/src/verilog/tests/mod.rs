@@ -5,12 +5,14 @@
 //! the line reported; [`check`] fails on a finding not marked and on a mark
 //! not found, so each test covers both what is reported and what is not.
 
+mod clocks;
 mod fsm;
 mod instances;
 mod macros;
 mod members;
 mod names;
 mod procedures;
+mod statements;
 mod style;
 mod width;
 
@@ -85,6 +87,15 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
     let lint: LintConfig = toml::from_str(lint).unwrap();
     let (conventions, errors) = crate::naming::conventions(&lint);
     assert!(errors.is_empty(), "{errors:?}");
+    let enabled = |rule: &str| rules.contains(&rule);
+    let mut errors = Vec::new();
+    let styled = Config {
+        lint: lint.clone(),
+        ..Config::default()
+    };
+    let options = crate::StyleOptions::new(&styled, &enabled, &mut errors);
+    let structure = crate::structure_options(&lint, &enabled, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
     let mut out = Vec::new();
     for (file, (name, _)) in parsed.iter().zip(files) {
         let root = file.parse.syntax();
@@ -100,6 +111,10 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
             conventions: &conventions,
             lint: &lint,
             parses: file.parse.errors().is_empty(),
+            systemverilog: !name.ends_with(".v"),
+            magic_allow: &options.magic_allow,
+            header: options.header.as_ref(),
+            structure: &structure,
         };
         let mut findings = Vec::new();
         super::check(&ctx, |rule| rules.contains(&rule), &mut findings);

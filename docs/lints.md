@@ -181,6 +181,9 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`verilog/undefined-macro`](#verilogundefined-macro) | warn | error | |
 | [`verilog/unchecked-names`](#verilogunchecked-names) | info | warn | |
 | [`verilog/case-default`](#verilogcase-default) | off | warn | |
+| [`verilog/casex`](#verilogcasex) | off | warn |  |
+| [`verilog/defparam`](#verilogdefparam) | off | warn |  |
+| [`verilog/empty-statement`](#verilogempty-statement) | off | warn | safe |
 | [`style/no-buffer-ports`](#styleno-buffer-ports) | warn | warn | unsafe |
 | [`style/no-std-logic-arith`](#styleno-std-logic-arith) | warn | warn | unsafe |
 | [`style/line-length`](#styleline-length) | off | warn | |
@@ -2314,6 +2317,26 @@ convention's case (`dataValid` becomes `s_data_valid` for `{ prefix = "s_", case
 "snake" }`). There is none when no such name matches the `pattern`, or when the new name
 would clash with another declaration.
 
+### `verilog/casex`
+
+A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
+selector alike: a selector that is unknown in simulation takes the first item, and the
+simulation shows a value the hardware may not have. `casez` with `?` in the items says the
+same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
+
+### `verilog/defparam`
+
+A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
+instance does not show its own configuration, and the standard lists it for removal. Give
+the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
+
+### `verilog/empty-statement`
+
+A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
+an empty statement and changes nothing, but it is often what is left of an edit. The `;`
+after a macro use is not reported, as the macro may be the whole statement, and neither is
+the one that stands for the body of an `if` or a loop. The fix removes it.
+
 ## Verilog and SystemVerilog
 
 With `[verilog]` `mode = "full"` (see [configuration.md](configuration.md#verilog)),
@@ -2339,9 +2362,40 @@ reported, and the rules that need a module do not run on it.
 | [`sema/unused-variable`](#semaunused-variable), [`sema/unused-constant`](#semaunused-constant), [`sema/unused-subprogram`](#semaunused-subprogram), [`sema/unused-use`](#semaunused-use) | A genvar, a `localparam`, a function or task, and an `import` of a module that nothing in it uses; for a `typedef` see [`verilog/unused-type`](#verilogunused-type). Those of a package or an interface are not reported, as other files use them; with its `public` option `sema/unused-subprogram` looks for calls of a package's functions and tasks in every Verilog file. An `import` is not reported when the package is not in the project or exports what it imports. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
 | [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
-| [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
+| [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. The width of a port sized by a parameter of its module (`input [W-1:0] d`) is computed with the values the instance gives, and with the defaults for the others. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
 | [`sema/missing-reset`](#semamissing-reset), [`sema/mixed-reset`](#semamixed-reset), [`sema/reset-polarity`](#semareset-polarity) | Clocked blocks with a reset: asynchronous in the event list, synchronous as the first `if` assigning constants. |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state), [`sema/fsm-stuck-state`](#semafsm-stuck-state) | A `case` on a variable of an enumeration, or on one whose labels are parameters (`localparam IDLE = 0`). |
+| [`sema/comparison-width`](#semacomparison-width) | `==`, `!=`, `<`, `<=`, `>` or `>=` between two values of different widths, the narrower one being extended, and a comparison with a sized constant that does not fit the other side. Not reported when a side uses arithmetic, a shift or a macro, for a constant that fits, or for `===` and `!==`. |
+| [`sema/index-range`](#semaindex-range) | A bit select, a part select (`[7:4]`, `[4 +: 4]`) or an index of a memory outside the declared range, or a part select that goes the other way than the declaration, bounds being computed from parameters. Not reported under an `if` or `case` generate, which may leave the select out. |
+| [`sema/value-range`](#semavalue-range) | A sized literal whose digits need more bits than its size: `4'hFF`. |
+| [`sema/constant-condition`](#semaconstant-condition) | An `if` or `?:` whose condition is a literal (`if (1'b0)`), and a comparison of an unsigned value with zero that is always true or false (`u >= 0`, `u < 0`). A condition that is a macro, a parameter or a generate `if` is a switch and not reported; with the `constants` option a `localparam` is. |
+| [`sema/duplicate-choice`](#semaduplicate-choice) | A `case` item whose value an earlier item of the same `case` has, values being computed from parameters and `localparam`s. Items are compared as values, not as patterns: two different `casez` patterns that overlap are not reported, and `case ... inside` is not checked. |
+| [`sema/dont-care-compare`](#semadont-care-compare) | `==` or `!=` with a literal that has `x` or `z` bits, which is never true, and a `case` item with `x` or `z` bits (`x` bits in a `casez`), which never matches. In SystemVerilog the unsafe fix writes `==?` or `!=?`. |
+| [`sema/combinational-loop`](#semacombinational-loop) | A net or variable that depends on itself through continuous assignments and combinational blocks. Whole names only: the bits of a vector that feed each other in turn are not followed, and neither are instances. |
+| [`sema/clock-domain-crossing`](#semaclock-domain-crossing) | A register of one clock read in a block clocked by another, unless it is copied into a register first (a synchronizer). Within one module: a crossing through the ports of an instance is not seen. |
+| [`sema/multi-bit-synchronizer`](#semamulti-bit-synchronizer) | A vector registered on one clock and copied whole into a register of another. |
+| [`sema/gated-clock`](#semagated-clock) | A clock of an `always` block that an `assign` or a block of the module makes with logic (`clk & en`, a multiplexer). A plain copy or an inversion is not reported. |
+| [`sema/clock-as-data`](#semaclock-as-data) | A clock of the module read in logic. An event list, a port connection, a copy to another clock and testbench code (`initial`, blocks with delays) are not reported. |
+| [`sema/mixed-clock-edges`](#semamixed-clock-edges) | A clock used with `posedge` in some blocks of a module and `negedge` in others. Blocks between `translate_off` and `translate_on` do not count. |
+| [`sema/reset-source`](#semareset-source) | An asynchronous reset that an `assign` makes with logic, or that is a register of another clock. |
+| [`sema/internal-tristate`](#semainternal-tristate) | A net or variable that is not a port and is assigned a value with `z` bits. |
+| [`sema/init-reset-mismatch`](#semainit-reset-mismatch) | A variable declared with an initial value that its reset branch sets to another constant. |
+| [`sema/synthesis-delay`](#semasynthesis-delay) | A `#` delay in a module with ports. Code between `translate_off` and `translate_on`, and a module without ports (a testbench), are not reported. |
+| [`sema/synthesis-initial-value`](#semasynthesis-initial-value) | A variable of a module with ports with an initial value in its declaration, or assigned in an `initial` block. |
+| [`sema/synthesis-loop`](#semasynthesis-loop) | A `for`, `while`, `do` or `repeat` loop of a module with ports whose bound or condition reads a net or variable. |
+| [`sema/infinite-loop`](#semainfinite-loop) | A `forever`, a `while (1)` or an `always` without an event list whose body has no delay, event control, `wait`, `fork`, `disable`, `break`, `return` or call of a task: it never lets simulation time advance. |
+| [`sema/hidden-declaration`](#semahidden-declaration) | A declaration of a function, task or block with the name of one of the module or of a scope around it. |
+| [`style/one-unit-per-file`](#styleone-unit-per-file) | A module, interface, program or package after the first one of a file. Nested modules are part of their module. |
+| [`style/file-header`](#stylefile-header) | The comments before the first code of the file, matched against `pattern`. |
+| [`style/magic-number`](#stylemagic-number) | A number in a statement, a continuous assignment or a port connection. Literals in declarations, in parameter values and in delays are not reported, nor are the numbers of `allow`. |
+| [`style/case-others`](#stylecase-others) | A `case` without a `default` item. One that [`verilog/case-default`](#verilogcase-default) reports is not reported twice. The fix adds `default: ;`, except to a `unique` or `priority` case. |
+| [`style/process-all`](#styleprocess-all) | A combinational `always @(a or b)`; in SystemVerilog also `always @*`. The unsafe fix writes `always_comb` in SystemVerilog files and `always @*` in Verilog files. |
+| [`style/nesting-depth`](#stylenesting-depth) | `if`, `case` and loop statements nested deeper than `max`. An `else if` is at the depth of its `if`. |
+| [`style/multiple-declarations`](#stylemultiple-declarations) | A declaration of several nets, variables, ports, parameters or genvars: `wire a, b;`. |
+| [`style/nested-comment`](#stylenested-comment) | As in VHDL-2008: a `/*` inside a block comment. |
+| [`style/range-direction`](#stylerange-direction) | A packed range that counts the other way than `direction`: `[0:7]` with the default. The unpacked dimensions of a memory (`mem [0:255]`) are not reported. |
+| [`style/prohibited`](#styleprohibited) | The keywords (`casex`, `defparam`, ...), operators (`===`, ...), attributes (`(* keep *)`) and pragmas (`// synopsys full_case`) the options list. |
+| [`style/missing-label`](#stylemissing-label) | A generate block without a label, for the kinds `statements` lists: `loop` for a `for` generate, `if` and `case` for the others. |
 | [`style/line-length`](#styleline-length), [`style/trailing-whitespace`](#styletrailing-whitespace), [`style/tabs`](#styletabs) | As in VHDL. |
 | [`style/process-label`](#styleprocess-label) | An `always`, `always_comb`, `always_ff` or `always_latch` block whose `begin` has no label. |
 | [`style/positional-association`](#stylepositional-association) | Ports or parameter values connected by position. Gates and primitives are positional by definition and not reported. |

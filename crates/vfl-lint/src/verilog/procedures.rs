@@ -368,10 +368,14 @@ fn full_case_directive(case: &SyntaxNode) -> bool {
         .any(|t| t.kind() != K::WHITESPACE && t.text().contains("full_case"))
 }
 
-pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
-    let procedures = procedures(unit);
+pub fn check(
+    unit: &Unit,
+    procedures: &[Procedure],
+    enabled: &impl Fn(&str) -> bool,
+    out: &mut Vec<Finding>,
+) {
     let mut resets = Vec::new();
-    for procedure in &procedures {
+    for procedure in procedures {
         let Some(body) = &procedure.body else {
             continue;
         };
@@ -402,10 +406,10 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
     }
     reset_consistency(unit, &resets, enabled, out);
     if enabled("verilog/multiple-drivers") {
-        drivers(unit, &procedures, out);
+        drivers(unit, procedures, out);
     }
     if enabled("verilog/mixed-assignments") {
-        mixed(unit, &procedures, out);
+        mixed(unit, procedures, out);
     }
     if enabled(vfl_sema::extra_codes::READ_ONLY_TARGET) {
         read_only(unit, out);
@@ -691,7 +695,7 @@ fn bit_literal(node: &SyntaxNode) -> Option<bool> {
 /// A test of one signal: `rst`, `!rst_n`, `~rst_n`, `rst == 1'b1`,
 /// `rst_n == 0`. The signal's name, its range and whether the test is
 /// true when it is high (`None` when compared with a parameter).
-fn signal_test(node: &SyntaxNode) -> Option<(String, TextRange, Option<bool>)> {
+pub fn signal_test(node: &SyntaxNode) -> Option<(String, TextRange, Option<bool>)> {
     match node.kind() {
         K::NAME_REF if scope::is_simple_ref(node) => {
             let token = scope::ref_name(node)?;
@@ -836,7 +840,7 @@ fn reset(
 
 /// Whether every assignment under `statement` assigns a constant, and
 /// there is one.
-fn sets_constants(unit: &Unit, statement: &SyntaxNode) -> bool {
+pub fn sets_constants(unit: &Unit, statement: &SyntaxNode) -> bool {
     fn constant(unit: &Unit, expr: &SyntaxNode) -> bool {
         match expr.kind() {
             K::LITERAL => true,

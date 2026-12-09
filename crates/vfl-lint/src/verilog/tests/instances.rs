@@ -147,6 +147,36 @@ endmodule
 }
 
 #[test]
+fn widths_of_ports_sized_by_a_parameter() {
+    let sized =
+        "module sized #(parameter int W = 8, parameter int N = 2, localparam int IDX = $clog2(N)) (
+    input  logic [W-1:0]   d,
+    input  logic [IDX-1:0] sel,
+    output logic [W*N-1:0] q
+);
+    assign q = {N{d}};
+endmodule
+";
+    let top = "module top #(parameter int P = 4) (input logic [7:0] a, input logic [15:0] w, input logic [1:0] s, input logic [P-1:0] p, output logic [15:0] y, output logic [63:0] z, output logic [2*P-1:0] r);
+    // The defaults of the module.
+    sized u_default (.d(a), .sel(s[0]), .q(y));
+    sized u_wide (.d(w), .sel(s[0]), .q(y)); // expect: sema/width-mismatch
+    // The values of the instance.
+    sized #(.W(16), .N(4)) u_set (.d(w), .sel(s), .q(z));
+    sized #(.W(16), .N(4)) u_short (.d(a), .sel(s), .q(z)); // expect: sema/width-mismatch
+    sized #(16) u_first (.d(w), .sel(s[0]), .q(y)); // expect: sema/width-mismatch
+    // A value that is a parameter of this module.
+    sized #(.W(P)) u_own (.d(p), .sel(s[0]), .q(r));
+    sized #(.W(P)) u_other (.d(a), .sel(s[0]), .q(r));
+endmodule
+";
+    check_files(
+        &[("sized.sv", sized), ("top.sv", top)],
+        &["sema/width-mismatch"],
+    );
+}
+
+#[test]
 fn width_message_names_the_port() {
     let top = "module top (input logic [3:0] n, input logic e, output logic [7:0] y);
     leaf u (.a(n), .en(e), .y(y));

@@ -20,15 +20,15 @@ module procedures (
         else q = d; // expect: verilog/blocking-in-clocked, verilog/mixed-assignments
     end
 
-    always @* begin : comb
+    always @* begin : comb // expect: style/process-all
         y <= d; // expect: verilog/nonblocking-in-combinational
     end
 
-    always @* begin : latch
+    always @* begin : latch // expect: style/process-all
         if (en) l = d; // expect: sema/inferred-latch
     end
 
-    always @(en) begin : sens // expect: sema/sensitivity-list
+    always @(en) begin : sens // expect: sema/sensitivity-list, style/process-all
         if (en) m = d;
         else m = 8'd0;
     end
@@ -45,7 +45,7 @@ module procedures (
         end
     end
 
-    always @* begin : dec
+    always @* begin : dec // expect: style/process-all
         case (sel) // expect: verilog/case-default
             2'd0: k = d; // expect: sema/inferred-latch
             2'd1: k = ~d;

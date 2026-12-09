@@ -11,14 +11,14 @@ package members_pkg;
     endfunction
 endpackage
 
-interface members_if;
+interface members_if; // expect: style/one-unit-per-file
     logic req;
     logic ack;
     modport master (output req, input ack);
 endinterface
 
 // The names after `::` and `.`, and the arguments of calls.
-module members (
+module members ( // expect: style/one-unit-per-file
     input  wire                     clk,
     input  wire members_pkg::word_t word,
     members_if.master               bus,
@@ -54,7 +54,7 @@ module members (
 endmodule
 
 // What cannot be assigned, and the two kinds of assignment.
-module targets #(
+module targets #( // expect: style/one-unit-per-file
     parameter int LIMIT = 4 // expect: sema/unused-generic
 ) (
     input  wire        clk,
@@ -79,7 +79,7 @@ module targets #(
 endmodule
 
 // An instance of a module the project does not have.
-module strangers (
+module strangers ( // expect: style/one-unit-per-file
     input  wire d,
     output wire q
 );

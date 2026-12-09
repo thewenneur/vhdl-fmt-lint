@@ -462,6 +462,14 @@ fn lint_file(
                 }
             }
             let root = parse.syntax();
+            // The options of the style rules Verilog shares with VHDL.
+            let shared = |id: &str| {
+                !matches!(id, "style/port-order" | "style/shared-variable") && enabled(id)
+            };
+            let options = StyleOptions::new(settings.config, &shared, &mut errors);
+            let structure_options = structure_options(lint_config, &enabled, &mut errors);
+            let systemverilog = vfl_project::verilog_standard(settings.config, &file.path)
+                .is_none_or(|standard| standard.as_str().starts_with("1800"));
             verilog::check(
                 &verilog::Context {
                     text: &file.text,
@@ -475,6 +483,10 @@ fn lint_file(
                     conventions: &conventions,
                     lint: lint_config,
                     parses: settings.syntax_errors.is_empty(),
+                    systemverilog,
+                    magic_allow: &options.magic_allow,
+                    header: options.header.as_ref(),
+                    structure: &structure_options,
                 },
                 enabled,
                 &mut findings,

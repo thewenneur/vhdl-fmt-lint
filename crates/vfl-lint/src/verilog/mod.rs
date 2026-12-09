@@ -9,12 +9,15 @@
 //! (`sema/inferred-latch`, `style/positional-association`); the others
 //! are `verilog/*`.
 
+mod clocks;
 mod fsm;
 mod instances;
 mod members;
 mod names;
 mod procedures;
 mod scope;
+mod statements;
+mod style;
 #[cfg(test)]
 mod tests;
 mod width;
@@ -541,6 +544,14 @@ pub struct Context<'a> {
     /// Whether the file parses: the rules that need its meaning are
     /// skipped while it does not.
     pub parses: bool,
+    /// Whether the file is SystemVerilog rather than Verilog.
+    pub systemverilog: bool,
+    /// The `allow` option of `style/magic-number`.
+    pub magic_allow: &'a [i64],
+    /// The `pattern` option of `style/file-header`.
+    pub header: Option<&'a regex::Regex>,
+    /// The options of the rules of `crate::structure`.
+    pub structure: &'a crate::structure::Options,
 }
 
 impl Context<'_> {
@@ -562,6 +573,13 @@ pub struct Unit<'a> {
     pub nettype_none: bool,
     /// Names nothing declares, used where they declare an implicit net.
     pub implicit: FxHashSet<String>,
+    /// For the header of an instantiated module: the values the instance
+    /// gives its parameters, the others taking their defaults. `None` for
+    /// a unit of the file, whose parameters are not known.
+    pub given: Option<FxHashMap<String, Option<width::Linear>>>,
+    /// The parts between `translate_off` and `translate_on` comments,
+    /// found when a rule first asks.
+    pub off: std::cell::OnceCell<Vec<TextRange>>,
 }
 
 impl Unit<'_> {
@@ -569,6 +587,45 @@ impl Unit<'_> {
     /// own.
     pub fn decl(&self, name: &str) -> Option<&scope::Decl> {
         self.scope.lookup(name)
+    }
+
+    /// Whether it is a module with ports: taken to be RTL, as a testbench
+    /// has none.
+    pub fn has_ports(&self) -> bool {
+        self.node.kind() == K::MODULE_DECL
+            && self.scope.decls.iter().any(|d| {
+                matches!(d.kind, scope::Kind::Port(_) | scope::Kind::HeaderPort)
+                    && d.region == self.node
+            })
+    }
+
+    /// Whether `range` is between `// synthesis translate_off` and
+    /// `// synthesis translate_on` comments (also `pragma`, `synopsys`,
+    /// `synthesis_off`, `RTL_SYNTHESIS OFF`), which synthesis does not
+    /// read.
+    pub fn translated_off(&self, range: TextRange) -> bool {
+        let off = self.off.get_or_init(|| {
+            let mut out = Vec::new();
+            let mut start = None;
+            vfl_syntax::green_walk::for_each_token(&self.node, |kind, range, text| {
+                let comment = matches!(kind, K::LINE_COMMENT | K::BLOCK_COMMENT);
+                if !comment || !text.contains(['_', 'O']) {
+                    return;
+                }
+                let text = text.to_ascii_lowercase();
+                let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+                if has(&["translate_off", "synthesis_off", "rtl_synthesis off"]) {
+                    start.get_or_insert(range.start());
+                } else if has(&["translate_on", "synthesis_on", "rtl_synthesis on"])
+                    && let Some(start) = start.take()
+                {
+                    out.push(TextRange::new(start, range.end()));
+                }
+            });
+            out.extend(start.map(|start| TextRange::new(start, self.node.text_range().end())));
+            out
+        });
+        off.iter().any(|off| off.contains_range(range))
     }
 
     /// The sites within `range`.
@@ -585,6 +642,7 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
     {
         crate::style::lines(ctx.text, ctx.max_line_length, ctx.indent, &enabled, out);
     }
+    style::text(ctx, &enabled, out);
     preprocessor(ctx, &enabled, out);
     // The other rules read the code that is compiled: with its macros
     // expanded, when it uses macros.
@@ -607,6 +665,10 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
         let written = expanded.written(finding.range);
         finding.range = expanded.range(finding.range);
         if !written {
+            // A macro that is a constant is a switch of the configuration.
+            if finding.rule == vfl_sema::codes::CONSTANT_CONDITION {
+                continue;
+            }
             finding.rename = None;
             if !seen.insert((finding.rule, finding.range, finding.message.clone())) {
                 continue;
@@ -711,6 +773,7 @@ fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Find
     if enabled("style/file-name") {
         file_name(ctx, &units, out);
     }
+    style::file(&units, enabled, out);
     let directives = nettype_directives(ctx.root);
     if enabled("verilog/default-nettype") {
         default_nettype(&directives, &units, out);
@@ -736,12 +799,18 @@ fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Find
             uses,
             sites,
             implicit: FxHashSet::default(),
+            given: None,
+            off: Default::default(),
         };
         names::check(&mut unit, enabled, out);
-        procedures::check(&unit, enabled, out);
+        let procedures = procedures::procedures(&unit);
+        procedures::check(&unit, &procedures, enabled, out);
+        statements::check(&unit, &procedures, enabled, out);
+        clocks::check(&unit, &procedures, enabled, out);
         fsm::check(&unit, enabled, out);
         width::check(&unit, enabled, out);
         instances::check(&unit, enabled, out);
+        style::unit(&unit, &procedures, enabled, out);
     }
 }
 

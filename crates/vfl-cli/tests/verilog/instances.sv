@@ -10,7 +10,7 @@ module leaf #(
     assign q = en ? d : '0;
 endmodule
 
-module fixed (
+module fixed ( // expect: style/one-unit-per-file
     input  wire [3:0] d,
     output wire [3:0] q
 );
@@ -18,11 +18,11 @@ module fixed (
 endmodule
 
 // Its macros may declare parameters and ports.
-module open_ended;
+module open_ended; // expect: style/one-unit-per-file
     `EXTRA_PARAMETERS // expect: verilog/undefined-macro, verilog/unchecked-names
 endmodule
 
-module instances (
+module instances ( // expect: style/one-unit-per-file
     input  wire [3:0] d,
     input  wire [7:0] wide,
     output wire [3:0] q0,

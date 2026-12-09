@@ -60,6 +60,26 @@ pub const VERILOG: &[&str] = &[
     codes::SENSITIVITY_LIST,
     codes::UNNEEDED_SENSITIVITY,
     codes::WIDTH_MISMATCH,
+    codes::COMPARISON_WIDTH,
+    codes::INDEX_RANGE,
+    codes::VALUE_RANGE,
+    codes::CONSTANT_CONDITION,
+    codes::DUPLICATE_CHOICE,
+    codes::DONT_CARE_COMPARE,
+    codes::COMBINATIONAL_LOOP,
+    codes::CLOCK_DOMAIN_CROSSING,
+    extra_codes::MULTI_BIT_SYNCHRONIZER,
+    extra_codes::GATED_CLOCK,
+    extra_codes::CLOCK_AS_DATA,
+    extra_codes::MIXED_CLOCK_EDGES,
+    extra_codes::RESET_SOURCE,
+    extra_codes::INTERNAL_TRISTATE,
+    codes::INIT_RESET_MISMATCH,
+    codes::SYNTHESIS_DELAY,
+    codes::SYNTHESIS_INITIAL_VALUE,
+    codes::SYNTHESIS_LOOP,
+    extra_codes::INFINITE_LOOP,
+    extra_codes::HIDDEN_DECLARATION,
     codes::INFERRED_LATCH,
     codes::MISSING_RESET,
     codes::MIXED_RESET,
@@ -74,6 +94,17 @@ pub const VERILOG: &[&str] = &[
     "style/process-label",
     "style/positional-association",
     "style/file-name",
+    "style/one-unit-per-file",
+    "style/file-header",
+    "style/magic-number",
+    "style/case-others",
+    "style/process-all",
+    crate::structure::NESTING_DEPTH,
+    crate::structure::MULTIPLE_DECLARATIONS,
+    crate::structure::NESTED_COMMENT,
+    crate::structure::RANGE_DIRECTION,
+    crate::structure::PROHIBITED,
+    crate::structure::MISSING_LABEL,
 ];
 
 /// The kinds of [`NAMING_KINDS`] that Verilog and SystemVerilog
@@ -672,6 +703,27 @@ pub const RULES: &[Rule] = &[
         Off,
         Warn,
         false,
+    ),
+    rule(
+        "verilog/casex",
+        "A `casex` statement, which takes an `x` or `z` in its selector as matching anything.",
+        Off,
+        Warn,
+        false,
+    ),
+    rule(
+        "verilog/defparam",
+        "A `defparam` sets a parameter of an instance from outside the instance.",
+        Off,
+        Warn,
+        false,
+    ),
+    rule(
+        "verilog/empty-statement",
+        "A `;` on its own among the statements of a block.",
+        Off,
+        Warn,
+        true,
     ),
     rule(
         "style/no-buffer-ports",
@@ -1643,6 +1695,9 @@ mod tests {
     /// The sources of the Verilog rules.
     const VERILOG_SOURCES: &[&str] = &[
         include_str!("verilog/mod.rs"),
+        include_str!("verilog/clocks.rs"),
+        include_str!("verilog/statements.rs"),
+        include_str!("verilog/style.rs"),
         include_str!("verilog/fsm.rs"),
         include_str!("verilog/instances.rs"),
         include_str!("verilog/members.rs"),
@@ -1656,11 +1711,12 @@ mod tests {
         for rule in RULES.iter().filter(|r| !r.id.starts_with("verilog/")) {
             // Written as its id, or as the constant named after it.
             let name = rule.id.split('/').nth(1).unwrap();
-            let constant = format!("codes::{}", name.to_uppercase().replace('-', "_"));
+            let name = name.to_uppercase().replace('-', "_");
+            let constants = [format!("codes::{name}"), format!("structure::{name}")];
             let literal = format!("\"{}\"", rule.id);
             let reported = VERILOG_SOURCES
                 .iter()
-                .any(|s| s.contains(&constant) || s.contains(&literal));
+                .any(|s| constants.iter().any(|c| s.contains(c)) || s.contains(&literal));
             // Parse errors are reported for every language.
             let reported = reported || rule.id == "syntax/error";
             assert_eq!(rule.verilog(), reported, "{}", rule.id);

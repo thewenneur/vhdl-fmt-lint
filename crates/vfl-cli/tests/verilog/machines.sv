@@ -12,7 +12,7 @@ module machines (
         DONE,
         LOST // expect: sema/fsm-unreachable-state
     } state_t;
-    state_t state, next;
+    state_t state, next; // expect: style/multiple-declarations
 
     always_ff @(posedge clk or negedge rst_n) begin : regs
         if (!rst_n) state <= IDLE;
