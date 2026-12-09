@@ -959,26 +959,32 @@ fn show_rules() {
         vfl_config::Level::Error => "error",
     };
     println!(
-        "{:<30} {:<12} {:<7} {:<4} summary",
-        "rule", "recommended", "strict", "fix"
+        "{:<36} {:<12} {:<7} {:<4} {:<8} summary",
+        "rule", "recommended", "strict", "fix", "verilog"
     );
     for rule in vfl_lint::RULES {
         println!(
-            "{:<30} {:<12} {:<7} {:<4} {}",
+            "{:<36} {:<12} {:<7} {:<4} {:<8} {}",
             rule.id,
             name(rule.recommended),
             name(rule.strict),
             if rule.fixable { "yes" } else { "" },
+            if rule.verilog() { "yes" } else { "" },
             rule.summary
         );
     }
     for (kind, what) in vfl_lint::NAMING_KINDS {
         println!(
-            "{:<30} {:<12} {:<7} {:<4} Naming convention for {what} (on when configured).",
+            "{:<36} {:<12} {:<7} {:<4} {:<8} Naming convention for {what} (on when configured).",
             format!("naming/{kind}"),
             "off",
             "off",
-            ""
+            "",
+            if vfl_lint::VERILOG_NAMING_KINDS.contains(kind) {
+                "yes"
+            } else {
+                ""
+            }
         );
     }
 }
@@ -1002,6 +1008,7 @@ fn explain_rule(id: &str) -> Result<()> {
                 name(rule.strict),
                 if rule.fixable { "yes" } else { "no" }
             );
+            println!("{}", verilog_note(&doc, rule));
             format!("### `{id}`")
         }
         None => {
@@ -1012,6 +1019,11 @@ fn explain_rule(id: &str) -> Result<()> {
                 .map_or("", |(_, what)| what);
             println!("{id}: Naming convention for {what}.");
             println!("recommended: off, strict: off, fix: no (editors rename)");
+            if vfl_lint::VERILOG_NAMING_KINDS.contains(&kind) {
+                println!("Verilog and SystemVerilog: yes");
+            } else {
+                println!("Verilog and SystemVerilog: no, VHDL only");
+            }
             "## `naming`".to_owned()
         }
     };
@@ -1032,6 +1044,26 @@ fn explain_rule(id: &str) -> Result<()> {
         println!();
     }
     Ok(())
+}
+
+/// Whether Verilog and SystemVerilog files get `rule`, and what it
+/// reports there: its row in the table of the lint reference.
+fn verilog_note(doc: &str, rule: &vfl_lint::Rule) -> String {
+    if !rule.verilog() {
+        return "Verilog and SystemVerilog: no, VHDL only".to_owned();
+    }
+    if rule.id.starts_with("verilog/") {
+        return "Verilog and SystemVerilog: yes, and only them".to_owned();
+    }
+    let section = doc.split("\n## Verilog and SystemVerilog\n").nth(1);
+    let row = section
+        .into_iter()
+        .flat_map(str::lines)
+        .find(|l| l.starts_with("| ") && l.contains(&format!("[`{}`]", rule.id)));
+    match row.and_then(|r| r.trim_end_matches('|').rsplit(" | ").next()) {
+        Some(text) => format!("Verilog and SystemVerilog: {}", strip_links(text.trim())),
+        None => "Verilog and SystemVerilog: yes".to_owned(),
+    }
 }
 
 /// `[text](target)` written as `text`.

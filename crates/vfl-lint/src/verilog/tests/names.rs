@@ -320,3 +320,228 @@ endmodule
         ]
     );
 }
+
+const UNUSED: &[&str] = &[
+    "sema/unused-constant",
+    "sema/unused-variable",
+    "sema/unused-subprogram",
+    "sema/unused-use",
+    "verilog/unused-type",
+];
+
+#[test]
+fn declarations_of_a_module_nothing_uses() {
+    check_files(
+        &[
+            (
+                "pkg.sv",
+                "package used_pkg;
+    localparam int WIDTH = 8;
+    typedef logic [WIDTH-1:0] word_t;
+endpackage
+package unused_pkg;
+    localparam int DEPTH = 4;
+endpackage
+package outer_pkg;
+    import used_pkg::*;
+    export used_pkg::*;
+endpackage
+",
+            ),
+            (
+                "m.sv",
+                "module m
+    import used_pkg::*;
+    import unused_pkg::*; // expect: sema/unused-use
+    import outer_pkg::*;
+    import vendor_pkg::*;
+#(parameter int P = 1, localparam int HEADER = P) ( // expect: sema/unused-constant
+    input logic [WIDTH-1:0] a, output logic [7:0] y
+);
+    import used_pkg::word_t;
+    import unused_pkg::DEPTH; // expect: sema/unused-use
+    localparam int LP = 3; // expect: sema/unused-constant
+    localparam int USED_LP = 3;
+    localparam int IN_TYPE = 4;
+    localparam int UNUSED_ON_PURPOSE = 1;
+    typedef logic [3:0] nib_t; // expect: verilog/unused-type
+    typedef logic [IN_TYPE-1:0] used_t;
+    typedef enum logic {IDLE, BUSY} state_e;
+    function automatic logic f_spare(input logic x); // expect: sema/unused-subprogram
+        return ~x;
+    endfunction
+    function automatic logic f_used(input logic x);
+        return ~x;
+    endfunction
+    task automatic t_spare; // expect: sema/unused-subprogram
+    endtask
+    task automatic t_used;
+    endtask
+    genvar gv; // expect: sema/unused-variable
+    genvar gi;
+    used_t u;
+    word_t w;
+    for (gi = 0; gi < 4; gi++) begin : g_bits
+        assign u[gi] = f_used(a[gi]);
+    end
+    assign w = a;
+    assign y = {w[3:0], u} + USED_LP + IDLE;
+    initial t_used;
+    // The value of an attribute uses a constant; its name and a string do not.
+    localparam int IN_ATTRIBUTE = 1;
+    localparam int keep = 1; // expect: sema/unused-constant
+    localparam int block = 1; // expect: sema/unused-constant
+    (* keep = IN_ATTRIBUTE, ram_style = \"block\" *) logic kept_unused;
+endmodule
+",
+            ),
+        ],
+        UNUSED,
+    );
+}
+
+#[test]
+fn unused_declaration_messages_and_fix() {
+    let text = "module m import p::*; ();
+    import p::X;
+    localparam int LP = 3;
+    typedef logic [3:0] nib_t;
+    function automatic logic f(input logic x);
+        return ~x;
+    endfunction
+    task automatic t;
+    endtask
+    genvar gv;
+endmodule
+package p;
+    localparam int X = 1;
+endpackage
+";
+    assert_eq!(
+        messages(text, UNUSED),
+        [
+            "nothing of the package `p` is used",
+            "`p::X` is imported but never used",
+            "`localparam` `LP` is never used",
+            "type `nib_t` is never used",
+            "function `f` is never called",
+            "task `t` is never called",
+            "genvar `gv` is never used",
+        ]
+    );
+    let text = "module m (input logic a, output logic y);
+    localparam int LP = 3;
+    assign y = a;
+endmodule
+";
+    assert_eq!(
+        fixed(text, "sema/unused-constant"),
+        "module m (input logic a, output logic y);
+    assign y = a;
+endmodule
+"
+    );
+}
+
+#[test]
+fn a_macro_that_is_not_expanded_may_use_any_declaration() {
+    check(
+        "module m (input logic a, output logic y);
+    localparam int LP = 3;
+    typedef logic [3:0] nib_t;
+    `UNKNOWN_MACRO(a, y)
+endmodule
+",
+        UNUSED,
+    );
+}
+
+#[test]
+fn naming_conventions_of_verilog_kinds() {
+    let text = "`define width 8
+`define DEPTH 4
+interface bus_if;
+    logic req;
+    modport Master (output req);
+endinterface
+module top (input logic clk_i);
+    typedef enum logic {idle, S_RUN} state_t;
+    genvar i, g_j;
+    function automatic logic f(input logic a);
+        return a;
+    endfunction
+endmodule
+";
+    let lint = r#"[rules]
+"naming/module" = { case = "upper" }
+"naming/interface" = { suffix = "_if" }
+"naming/enum-member" = { prefix = "S_" }
+"naming/genvar" = { prefix = "g_" }
+"naming/modport" = { case = "snake" }
+"naming/macro" = { case = "upper" }
+"naming/input-port" = { suffix = "_i" }
+"#;
+    let found = lint_with(&[("test.sv", text)], &[], lint);
+    let found: Vec<(usize, &str, &str)> = found
+        .iter()
+        .map(|(f, _)| (f.line, f.rule.as_str(), f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (1, "naming/macro", "macro `width` should be upper case"),
+            (5, "naming/modport", "modport `Master` should be snake case"),
+            (7, "naming/module", "module `top` should be upper case"),
+            (
+                8,
+                "naming/enum-member",
+                "enumeration name `idle` should start with `S_`"
+            ),
+            (9, "naming/genvar", "genvar `i` should start with `g_`"),
+        ]
+    );
+    // Without `naming/interface`, an interface is named as a module.
+    let lint = "[rules]\n\"naming/module\" = { case = \"upper\" }\n";
+    let found = lint_with(
+        &[("test.sv", "interface bus_if;\nendinterface\n")],
+        &[],
+        lint,
+    );
+    assert_eq!(
+        found[0].1.message,
+        "interface `bus_if` should be upper case"
+    );
+}
+
+#[test]
+fn public_routines_of_a_package_are_looked_for_in_the_project() {
+    let pkg = "package p;
+    function automatic logic f_called(input logic a);
+        return a;
+    endfunction
+    function automatic logic f_spare(input logic a);
+        return a;
+    endfunction
+    task automatic t_enabled;
+    endtask
+endpackage
+";
+    let user = "module m (input logic a, output logic y);
+    assign y = p::f_called(a);
+    initial p::t_enabled;
+endmodule
+";
+    let files = [("p.sv", pkg), ("m.sv", user)];
+    let rules = ["sema/unused-subprogram"];
+    assert!(lint_with(&files, &rules, "").is_empty());
+    let lint = "[rules]\n\"sema/unused-subprogram\" = { level = \"warn\", public = true }\n";
+    let found = lint_with(&files, &rules, lint);
+    let found: Vec<(usize, &str)> = found
+        .iter()
+        .map(|(f, _)| (f.line, f.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [(5, "function `f_spare` is never called in the project")]
+    );
+}

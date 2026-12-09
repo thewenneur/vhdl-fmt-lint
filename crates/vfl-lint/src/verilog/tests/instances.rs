@@ -244,3 +244,324 @@ endmodule
     );
     assert!(found[0].1.fix.is_none());
 }
+
+#[test]
+fn more_connections_by_position_than_ports() {
+    let top = "module top (input logic [7:0] a, input logic e, output logic [7:0] y);
+    leaf u_ok (a, e, e, y);
+    leaf u_more (a, e, e, y, e); // expect: sema/unresolved-name
+    leaf #(8, 0) u_params (.a(a), .en(e), .y(y));
+    leaf #(8, 0, 1) u_three (.a(a), .en(e), .y(y)); // expect: sema/unresolved-name
+endmodule
+";
+    check_files(
+        &[("leaf.sv", LEAF), ("top.sv", top)],
+        &["sema/unresolved-name"],
+    );
+    let top = "module top (input logic [7:0] a, input logic e, output logic [7:0] y);
+    leaf #(8, 0, 1) u_more (a, e, e, y, e, e);
+endmodule
+";
+    let found = lint_with(
+        &[("leaf.sv", LEAF), ("top.sv", top)],
+        &["sema/unresolved-name"],
+        "",
+    );
+    let messages: Vec<&str> = found.iter().map(|(f, _)| f.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "`leaf` has 2 parameters, but 3 are connected",
+            "`leaf` has 4 ports, but 6 are connected",
+        ]
+    );
+}
+
+#[test]
+fn modules_nothing_declares() {
+    check_files(
+        &[
+            ("leaf.sv", LEAF),
+            (
+                "udp.v",
+                "primitive mux_p (output y, input a, input b, input s);
+    table
+        0 ? 0 : 0;
+    endtable
+endprimitive
+",
+            ),
+            (
+                "ent.vhd",
+                "entity ent is
+end entity;
+",
+            ),
+            (
+                "top.sv",
+                "module top (input logic [7:0] a, input logic e, output logic [7:0] y);
+    leaf u_leaf (.a(a), .en(e), .y(y));
+    missing_mod u_missing (.a(a)); // expect: verilog/unknown-module
+    missing_mod #(.W(8)) u_again [1:0] (a); // expect: verilog/unknown-module
+    // A gate, a primitive, a VHDL entity, a nested module and a vendor cell.
+    and g_and (y[0], a[0], e);
+    mux_p u_mux (y[1], a[0], a[1], e);
+    ENT u_ent ();
+    nested u_nested ();
+    IBUFDS u_buf (.I(a[0]), .IB(a[1]), .O(y[2]));
+    // Vendor primitives known by name only.
+    IBUFDS_GTE4 u_gt (.I(a[0]), .IB(a[1]), .O(y[3]));
+    SB_SPRAM256KA u_ram (.CLOCK(e));
+    altsyncram u_alt (.clock0(e));
+    module nested;
+    endmodule
+endmodule
+",
+            ),
+        ],
+        &["verilog/unknown-module"],
+    );
+}
+
+#[test]
+fn a_file_that_is_not_there_or_a_branch_left_out_may_declare_a_module() {
+    check_files(
+        &[(
+            "top.sv",
+            "`include \"cells.v\"
+module top (input logic a);
+    lib_cell u_cell (.a(a));
+endmodule
+",
+        )],
+        &["verilog/unknown-module"],
+    );
+    check_files(
+        &[(
+            "top.sv",
+            "`ifdef FPGA
+module fpga_cell (input logic a);
+endmodule
+`endif
+module top (input logic a);
+    fpga_cell u_cell (.a(a));
+endmodule
+",
+        )],
+        &["verilog/unknown-module"],
+    );
+}
+
+#[test]
+fn units_declared_twice() {
+    let files = [
+        (
+            "a.sv",
+            "module sub (input logic a);
+endmodule
+module sub (input logic a);
+endmodule
+module only_a;
+endmodule
+package p;
+endpackage
+",
+        ),
+        (
+            "b.sv",
+            "module sub (input logic a);
+endmodule
+interface p;
+endinterface
+package p;
+endpackage
+",
+        ),
+    ];
+    let found = lint_with(&files, &["sema/duplicate-unit"], "");
+    let found: Vec<String> = found
+        .iter()
+        .map(|(f, _)| format!("{}:{}: {}", f.file, f.line, f.message))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "a.sv:1: module `sub` is also declared at line 3, in `b.sv`",
+            "a.sv:3: module `sub` is also declared at line 1, in `b.sv`",
+            "a.sv:7: package `p` is also declared in `b.sv`",
+            "b.sv:1: module `sub` is also declared in `a.sv`",
+            "b.sv:5: package `p` is also declared in `a.sv`",
+        ]
+    );
+}
+
+const ENTITY: &str = "library ieee;
+use ieee.std_logic_1164.all;
+entity ent is
+    generic (G : integer := 4; MODE : string);
+    port (
+        Clk : in std_logic;
+        d : in std_logic_vector(7 downto 0);
+        opt : in std_logic := '0';
+        q : out std_logic_vector(7 downto 0)
+    );
+end entity;
+";
+
+#[test]
+fn instances_of_vhdl_entities_are_checked_as_those_of_modules() {
+    check_files(
+        &[
+            ("ent.vhd", ENTITY),
+            (
+                "top.sv",
+                "module top (input logic clk, input logic [7:0] d, input logic [3:0] n, output logic [7:0] q);
+    logic [7:0] w;
+    // VHDL names have no case.
+    ent #(.g(4), .MODE(\"fast\")) u_ok (.CLK(clk), .D(d), .Q(q));
+    ent #(.NOSUCH(1)) u_param (.clk(clk), .d(d), .q(w)); // expect: sema/unresolved-name
+    ent u_port (.clk(clk), .d(d), .q(w), .bogus(clk)); // expect: sema/unresolved-name
+    ent u_missing (.clk(clk), .q(w)); // expect: verilog/unconnected-input
+    ent u_narrow (.clk(clk), .d(n), .q(w)); // expect: sema/width-mismatch
+    ent u_bit (.clk(d), .d(d), .q(w)); // expect: sema/width-mismatch
+    ent u_pos (clk, d, , w); // expect: style/positional-association
+    ent u_more (clk, d, , w, clk); // expect: style/positional-association, sema/unresolved-name
+endmodule
+",
+            ),
+        ],
+        RULES,
+    );
+}
+
+/// An instance that names none of the ports and generics of the entity is
+/// of another module of the name, in a file the project lacks: nothing of
+/// it is checked against the entity, and the module is reported as not
+/// declared, so that a typo in the only name written is not silent.
+#[test]
+fn an_instance_that_names_nothing_of_the_entity_is_of_an_unknown_module() {
+    let files = [
+        ("ent.vhd", ENTITY),
+        (
+            "top.sv",
+            "module top (input logic clk, input logic [7:0] d, output logic [7:0] q);
+    ent #(.DEPTH(2)) u_other (.clock(clk), .data(d)); // expect: verilog/unknown-module
+    ent u_typo (.clkk(clk)); // expect: verilog/unknown-module
+    ent u_one (.clk(clk), .dd(d), .q(q)); // expect: sema/unresolved-name
+    ent u_none ();
+endmodule
+",
+        ),
+    ];
+    let rules = ["sema/unresolved-name", "verilog/unknown-module"];
+    check_files(&files, &rules);
+    let found = lint_with(&files, &rules, "");
+    assert_eq!(
+        found[0].0.message,
+        "no file of the project declares the module `ent`: the VHDL entity of that name has \
+         none of the ports and parameters the instance names"
+    );
+}
+
+#[test]
+fn signals_connected_to_a_vhdl_entity_are_read_or_driven() {
+    check_files(
+        &[
+            ("ent.vhd", ENTITY),
+            (
+                "top.sv",
+                "module top (input logic clk, input logic [7:0] d);
+    logic [7:0] driven; // expect: sema/unread-signal
+    logic [7:0] read; // expect: sema/undriven-signal
+    ent u_a (.clk(clk), .d(d), .q(driven));
+    ent u_b (.clk(clk), .d(read), .q());
+endmodule
+",
+            ),
+        ],
+        &["sema/unread-signal", "sema/undriven-signal"],
+    );
+}
+
+/// `project/constant-port` counts the Verilog instances of an entity.
+#[test]
+fn a_verilog_instance_is_an_instance_of_the_vhdl_entity() {
+    use std::path::Path;
+    use vfl_config::{Config, VerilogStandard};
+    use vfl_project::{Encoding, VerilogFile};
+    use vfl_sema::{Analysis, FileInput, ForeignInput};
+
+    let vhdl = "entity e is
+    port (en : in bit; d : in bit; q : out bit);
+end entity;
+architecture rtl of e is
+begin
+    q <= d and en;
+end architecture;
+entity top is
+    port (d : in bit; q1, q2 : out bit);
+end entity;
+architecture rtl of top is
+begin
+    u1 : entity work.e port map (en => '1', d => d, q => q1);
+    u2 : entity work.e port map (en => '1', d => d, q => q2);
+end architecture;
+";
+    let findings = |verilog: &str| -> Vec<String> {
+        let root = Path::new("/project");
+        let file = VerilogFile::new(
+            root.join("b.sv"),
+            verilog.to_owned(),
+            Encoding::Utf8,
+            &Config::default(),
+            root,
+            VerilogStandard::Sv2023,
+        );
+        let inputs = vec![FileInput {
+            path: root.join("a.vhd"),
+            text: vhdl.into(),
+            green: (vfl_syntax::parse(vhdl, vfl_syntax::Standard::Vhdl2008).green()).clone(),
+            libraries: vec!["work".into()],
+        }];
+        let foreign = vec![ForeignInput {
+            path: file.path.clone(),
+            text: file.text.clone(),
+            libraries: vec!["work".into()],
+            modules: file.foreign.clone(),
+        }];
+        let analysis = Analysis::with_foreign(inputs, foreign);
+        (analysis.constant_ports().into_iter())
+            .map(|d| d.message)
+            .collect()
+    };
+    let module = |connections: &str| {
+        format!(
+            "module b (input logic en, input logic d, output logic q);\n    E u3 ({connections});\nendmodule\n"
+        )
+    };
+    // A signal, by name, by position or with `.*`: the port is not constant.
+    for live in [
+        ".en(en), .d(d), .q(q)",
+        ".EN(en), .d(d), .q(q)",
+        "en, d, q",
+        ".*",
+    ] {
+        assert_eq!(findings(&module(live)), Vec::<String>::new(), "{live}");
+    }
+    // The same constant, as Verilog writes it.
+    let tied = findings(&module(".en(1'b1), .d(d), .q(q)"));
+    assert_eq!(tied.len(), 1, "{tied:?}");
+    assert!(
+        tied[0].starts_with("every instance (3) ties `en` to `'1'`"),
+        "{tied:?}"
+    );
+    // Another constant.
+    assert_eq!(
+        findings(&module(".en(1'b0), .d(d), .q(q)")),
+        Vec::<String>::new()
+    );
+    // An instance that names nothing of the entity is of another module.
+    let other = findings(&module(".enable(1'b0), .data(d)"));
+    assert_eq!(other.len(), 1, "{other:?}");
+    assert!(other[0].starts_with("every instance (2) ties"), "{other:?}");
+}

@@ -7,7 +7,7 @@
 //! module body (`module m(a); input [7:0] a;`).
 
 use crate::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
-use vfl_syntax::green_walk::{ChildTokens, descendants_where_green};
+use vfl_syntax::green_walk::{ChildTokens, descendants_where, descendants_where_green};
 
 use rustc_hash::FxHashMap;
 
@@ -313,7 +313,8 @@ pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
 /// target.
 fn binds(root: &SyntaxNode, modules: &mut [Module]) -> Vec<Bind> {
     let mut elsewhere = Vec::new();
-    for bind in root.descendants().filter(is_bind) {
+    let opaque = descendants_where(root, |k| k == SyntaxKind::OPAQUE_DECL);
+    for bind in opaque.into_iter().filter(is_bind) {
         // `bind top.u_sub ...` binds to an instance: not looked up.
         let target = bind
             .first_child()

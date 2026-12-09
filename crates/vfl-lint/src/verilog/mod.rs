@@ -11,6 +11,7 @@
 
 mod fsm;
 mod instances;
+mod members;
 mod names;
 mod procedures;
 mod scope;
@@ -20,14 +21,16 @@ mod width;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use vfl_sema::{Analysis, ForeignModule};
+use vfl_sema::{Analysis, ForeignModule, foreign_key};
+use vfl_syntax::green_walk::{ChildTokens, descendants_where};
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::Finding;
 use crate::naming::Convention;
+use members::Members;
 use scope::{Access, Scope, Use, is_unit, name_token};
 
 /// What a file declares for other files to see, and what it uses of them.
@@ -37,8 +40,16 @@ pub struct Exports {
     units: Vec<String>,
     /// Its packages, with the names each declares.
     packages: Vec<(String, Vec<String>)>,
+    /// Its packages and interfaces, with what each declares for the
+    /// names selected in it.
+    members: Vec<Members>,
+    /// The units it selects names in (`p::x`) or uses as a type.
+    selected: Vec<String>,
     /// What it declares outside units, in the compilation unit.
     globals: Vec<String>,
+    /// The same with the types, for the names selected in them from a
+    /// file that includes this one.
+    file: Members,
     /// Every name it declares, for files that include it.
     names: Vec<String>,
     /// The packages it imports.
@@ -50,6 +61,9 @@ pub struct Exports {
     /// Its units with a macro as an item, which may declare ports and
     /// parameters: `` `NESTED_TEST_SUITE ``.
     open: Vec<String>,
+    /// The names it calls as functions or tasks, and every word of what
+    /// it keeps as text: what may call a routine of a package.
+    called: Vec<String>,
     /// The macros it defines.
     defined: Vec<String>,
     /// The macros it uses that nothing it sees defines.
@@ -70,36 +84,88 @@ impl Exports {
         let root = &parse.expanded_syntax();
         let file = Scope::collect(root);
         out.globals = file.decls.iter().map(|d| d.name.clone()).collect();
+        out.file = Members::new("", root, &file);
+        out.called.extend(file.hidden.iter().cloned());
+        // A primitive, a checker and an `extern` module can be instantiated.
+        let instantiable = |n: &SyntaxNode| {
+            matches!(
+                n.kind(),
+                K::PRIMITIVE_DECL | K::CHECKER_DECL | K::EXTERN_DECL
+            )
+        };
+        for declaration in root.children().filter(instantiable) {
+            if let Some(name) = all_tokens(&declaration).find(|t| scope::is_ident(t.kind())) {
+                out.globals.push(scope::ident(&name));
+            }
+        }
         out.names.extend(out.globals.iter().cloned());
         out.imports.extend(file.imports.iter().cloned());
-        for unit in root.descendants().filter(|n| is_unit(n.kind())) {
+        for unit in descendants_where(root, is_unit) {
             let Some(name) = name_token(&unit) else {
                 continue;
             };
             let name = scope::ident(&name);
             let scope = Scope::collect(&unit);
+            out.called.extend(scope.hidden.iter().cloned());
             let names: Vec<String> = scope.decls.iter().map(|d| d.name.clone()).collect();
             out.names.extend(names.iter().cloned());
             out.imports.extend(scope.imports.iter().cloned());
             if unit.kind() == K::PACKAGE_DECL {
                 out.packages.push((name.clone(), names));
             }
+            if matches!(unit.kind(), K::PACKAGE_DECL | K::INTERFACE_DECL) {
+                out.members.push(Members::new(&name, &unit, &scope));
+            }
             if scope.open {
                 out.open.push(name.clone());
             }
             out.units.push(name);
         }
-        for instantiation in root.descendants().filter(|n| n.kind() == K::INSTANTIATION) {
-            if let Some(module) = instantiation
-                .first_child()
+        for node in root.descendants() {
+            let callee = match node.kind() {
+                K::INSTANTIATION => {
+                    if let Some(module) = node
+                        .first_child()
+                        .filter(|n| n.kind() == K::NAME_REF)
+                        .and_then(|n| scope::ref_name(&n))
+                    {
+                        out.instantiated.push(scope::ident(&module));
+                    }
+                    None
+                }
+                K::CALL_EXPR => node.first_child(),
+                // `init;` enables a task.
+                K::EXPR_STMT => node.first_child().filter(|n| n.next_sibling().is_none()),
+                k if scope::is_macro(k) => {
+                    out.called.extend(
+                        all_tokens(&node)
+                            .filter(|t| scope::is_ident(t.kind()))
+                            .map(|t| scope::ident(&t)),
+                    );
+                    None
+                }
+                _ => None,
+            };
+            if let Some(name) = callee
                 .filter(|n| n.kind() == K::NAME_REF)
-                .and_then(|n| scope::ref_name(&n))
+                .and_then(|n| n.last_child_token(scope::is_ident))
             {
-                out.instantiated.push(scope::ident(&module));
+                out.called.push(scope::ident(&name));
+            }
+            if node.kind() != K::NAME_REF {
+                continue;
+            }
+            let scoped = !scope::is_simple_ref(&node);
+            if (scoped || node.parent().is_some_and(|p| p.kind() == K::DATA_TYPE))
+                && let Some(first) = scope::ref_name(&node)
+            {
+                out.selected.push(scope::ident(&first));
             }
         }
         for list in [
             &mut out.imports,
+            &mut out.called,
+            &mut out.selected,
             &mut out.instantiated,
             &mut out.names,
             &mut out.defined,
@@ -113,14 +179,54 @@ impl Exports {
 }
 
 /// What the Verilog files of a project declare, for the rules of each.
+/// A module an instance instantiates.
+#[derive(Clone, Copy, Hash)]
+pub struct Target<'p> {
+    pub module: &'p ForeignModule,
+    /// Whether it is a VHDL entity, whose names have no case.
+    pub vhdl: bool,
+}
+
+impl Target<'_> {
+    fn same(&self, declared: &str, written: &str) -> bool {
+        if self.vhdl {
+            foreign_key(declared) == foreign_key(written)
+        } else {
+            declared == written
+        }
+    }
+
+    /// The index of the port `name`.
+    pub fn port(&self, name: &str) -> Option<usize> {
+        let ports = &self.module.ports;
+        ports.iter().position(|p| self.same(&p.name, name))
+    }
+
+    pub fn has_parameter(&self, name: &str) -> bool {
+        let generics = &self.module.generics;
+        generics.iter().any(|g| self.same(&g.name, name))
+    }
+}
+
 pub struct Project<'a> {
     files: Vec<(PathBuf, Arc<Exports>)>,
     packages: FxHashMap<String, Vec<String>>,
+    /// Where the packages and interfaces are: a file and an index in its
+    /// `members`. `None` for a name declared twice.
+    members: FxHashMap<String, Option<(usize, usize)>>,
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
+    /// The VHDL entities the Verilog files instantiate, by name in lower
+    /// case. `None` for a name two libraries have.
+    entities: FxHashMap<String, Option<ForeignModule>>,
+    /// The units declared more than once in a library, by whether they
+    /// are packages and by name: the files that declare each.
+    duplicates: FxHashMap<(bool, String), Vec<usize>>,
     /// The files that another file includes.
     included: FxHashSet<PathBuf>,
+    /// Every name a file calls, gathered when a rule first asks.
+    called: OnceLock<FxHashSet<String>>,
     /// A hash of what every file sees: the globals and the units.
     shared: u64,
 }
@@ -131,6 +237,15 @@ impl<'a> Project<'a> {
         let mut globals = FxHashSet::default();
         let mut units = FxHashSet::default();
         let mut open = FxHashSet::default();
+        let mut members: FxHashMap<String, Option<(usize, usize)>> = FxHashMap::default();
+        for (file, (_, exports)) in files.iter().enumerate() {
+            for (index, unit) in exports.members.iter().enumerate() {
+                members
+                    .entry(unit.name.clone())
+                    .and_modify(|m| *m = None)
+                    .or_insert(Some((file, index)));
+            }
+        }
         for (_, exports) in &files {
             open.extend(exports.open.iter().map(String::as_str));
             for (name, names) in &exports.packages {
@@ -142,16 +257,96 @@ impl<'a> Project<'a> {
             globals.extend(exports.globals.iter().cloned());
             units.extend(exports.units.iter().cloned());
         }
+        // `export q::*;`: a package gives the names of those it imports
+        // as its own, and so does a package that exports its names.
+        let exporting: Vec<&Members> = (files.iter())
+            .flat_map(|(_, e)| &e.members)
+            .filter(|m| !m.reexported().is_empty())
+            .collect();
+        for _ in 0..exporting.len() {
+            let mut grew = false;
+            for members in &exporting {
+                let imported = members.reexported().iter();
+                let given: Vec<String> = (imported.filter_map(|p| packages.get(p)).flatten())
+                    .cloned()
+                    .collect();
+                let Some(names) = packages.get_mut(&members.name) else {
+                    continue;
+                };
+                let before = names.len();
+                names.extend(given);
+                names.sort();
+                names.dedup();
+                grew |= names.len() != before;
+            }
+            if !grew {
+                break;
+            }
+        }
         // A module defined twice (two test benches), or whose macros may
         // declare more ports and parameters, is not looked up.
         let mut modules: FxHashMap<&str, Option<&ForeignModule>> = FxHashMap::default();
-        for id in 0..analysis.files().len() {
-            for module in analysis.foreign_modules(id as u32).unwrap_or(&[]) {
+        let mut libraries: FxHashMap<&Path, &[String]> = FxHashMap::default();
+        for (id, file) in analysis.files().iter().enumerate() {
+            let Some(foreign) = analysis.foreign_modules(id as u32) else {
+                continue;
+            };
+            libraries.insert(&file.path, &file.libraries);
+            for module in foreign {
                 let known = !open.contains(module.name.as_str());
                 modules
                     .entry(module.name.as_str())
                     .and_modify(|m| *m = None)
                     .or_insert(known.then_some(module));
+            }
+        }
+        // The units declared more than once in a library: a package and a
+        // module may share a name.
+        let mut declared: FxHashMap<(bool, &str), Vec<usize>> = FxHashMap::default();
+        for (index, (_, exports)) in files.iter().enumerate() {
+            for name in &exports.units {
+                let package = exports.packages.iter().any(|(p, _)| p == name);
+                declared.entry((package, name)).or_default().push(index);
+            }
+        }
+        let mut duplicates: FxHashMap<(bool, String), Vec<usize>> = FxHashMap::default();
+        for ((package, name), list) in declared {
+            let library = |i: usize| libraries.get(files[i].0.as_path()).copied();
+            let shared = |a: usize, b: usize| match (library(a), library(b)) {
+                (Some(a), Some(b)) => a.iter().any(|l| b.contains(l)),
+                _ => true,
+            };
+            let clash = |&a: &usize| list.iter().filter(|&&b| shared(a, b)).count() > 1;
+            let clashing: Vec<usize> = list.iter().copied().filter(clash).collect();
+            if !clashing.is_empty() {
+                duplicates.insert((package, name.to_owned()), clashing);
+            }
+        }
+        // The VHDL entities the Verilog files instantiate, as modules. A
+        // project without VHDL files, or whose Verilog files instantiate
+        // only Verilog, looks nothing up.
+        let mut entities: FxHashMap<String, Option<ForeignModule>> = FxHashMap::default();
+        if !analysis.user_files().is_empty() {
+            let wanted: FxHashSet<String> = (files.iter())
+                .flat_map(|(_, e)| &e.instantiated)
+                .filter(|name| !units.contains(*name))
+                .map(|name| foreign_key(name))
+                .collect();
+            for (unit, info) in analysis.units().iter().enumerate() {
+                let file = &analysis.files()[info.file as usize];
+                if wanted.is_empty()
+                    || info.kind != vfl_sema::DeclKind::Entity
+                    || file.builtin
+                    || file.foreign.is_some()
+                    || !wanted.contains(&info.name)
+                {
+                    continue;
+                }
+                let module = analysis.entity_as_module(unit as u32);
+                entities
+                    .entry(info.name.clone())
+                    .and_modify(|m| *m = None)
+                    .or_insert(module);
             }
         }
         let mut sorted_globals: Vec<&String> = globals.iter().collect();
@@ -174,10 +369,14 @@ impl<'a> Project<'a> {
         Project {
             files,
             packages,
+            members,
             globals,
             units,
             modules,
+            entities,
+            duplicates,
             included,
+            called: OnceLock::new(),
             shared: hasher.finish(),
         }
     }
@@ -197,6 +396,13 @@ impl<'a> Project<'a> {
             .map(|(file, _)| file.as_path())
     }
 
+    /// What the package or interface `name` declares, when one unit of
+    /// the project has that name.
+    fn members(&self, name: &str) -> Option<&Members> {
+        let (file, index) = (*self.members.get(name)?)?;
+        Some(&self.files[file].1.members[index])
+    }
+
     /// The file `name` (as written after `` `include ``) names.
     fn include(&self, name: &str) -> Option<&Exports> {
         let name = name.trim_matches(['"', '<', '>']);
@@ -210,27 +416,108 @@ impl<'a> Project<'a> {
             .map(|(_, e)| &**e)
     }
 
-    pub fn module(&self, name: &str) -> Option<&'a ForeignModule> {
-        self.modules.get(name).copied().flatten()
+    /// The module `name` instantiates: a Verilog module, or else a VHDL
+    /// entity, whose names are compared without case.
+    pub fn module(&self, name: &str) -> Option<Target<'_>> {
+        match self.modules.get(name) {
+            Some(module) => module.map(|module| Target {
+                module,
+                vhdl: false,
+            }),
+            None => {
+                let module = self.entities.get(&foreign_key(name))?.as_ref()?;
+                Some(Target { module, vhdl: true })
+            }
+        }
+    }
+
+    /// Whether a file of the project calls a function or task `name`, or
+    /// names it in what it keeps as text.
+    pub fn called(&self, name: &str) -> bool {
+        let called = self.called.get_or_init(|| {
+            let lists = self.files.iter().flat_map(|(_, e)| &e.called);
+            lists.cloned().collect()
+        });
+        called.contains(name)
+    }
+
+    /// Whether `name` is something of the project an instantiation can
+    /// name: a unit, a primitive, or a VHDL entity.
+    pub fn instantiable(&self, name: &str) -> bool {
+        self.units.contains(name)
+            || self.globals.contains(name)
+            || (!self.entities.is_empty() && self.entities.contains_key(&foreign_key(name)))
+    }
+
+    /// The other files of its library that declare the unit `name` of the
+    /// file at `path` too, and whether that file declares it again.
+    pub fn duplicates(&self, path: &Path, package: bool, name: &str) -> (Vec<&Path>, bool) {
+        let Some(files) = self.duplicates.get(&(package, name.to_owned())) else {
+            return (Vec::new(), false);
+        };
+        let mut others: Vec<&Path> = (files.iter())
+            .map(|&i| self.files[i].0.as_path())
+            .filter(|p| *p != path)
+            .collect();
+        others.sort();
+        others.dedup();
+        let own = files.iter().filter(|&&i| self.files[i].0 == path).count();
+        (others, own > 1)
     }
 
     /// A hash of what the findings of the file at `path` depend on beyond
     /// its own text.
-    pub fn dependencies(&self, path: &Path, exports: &Exports) -> u64 {
+    ///
+    /// With `public`, the `public` option of `sema/unused-subprogram`,
+    /// the routines of its packages are looked for in every file.
+    pub fn dependencies(&self, path: &Path, exports: &Exports, public: bool) -> u64 {
         let mut hasher = DefaultHasher::new();
+        if public {
+            for members in exports.members.iter().filter(|m| !m.interface) {
+                for name in members.routines() {
+                    self.called(name).hash(&mut hasher);
+                }
+            }
+        }
         self.shared.hash(&mut hasher);
         self.included(path).hash(&mut hasher);
         for package in &exports.imports {
             self.packages.get(package).hash(&mut hasher);
         }
+        let included = (exports.includes.iter()).filter_map(|i| self.include(i));
         for include in &exports.includes {
-            self.include(include).map(|e| &e.names).hash(&mut hasher);
+            let include = self.include(include);
+            include.map(|e| (&e.names, e.file.hash)).hash(&mut hasher);
         }
         for name in &exports.undefined {
             self.definer(path, name).hash(&mut hasher);
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);
+        }
+        for name in &exports.units {
+            let package = exports.packages.iter().any(|(p, _)| p == name);
+            self.duplicates(path, package, name).hash(&mut hasher);
+        }
+        // The packages and interfaces it names, and those they name.
+        let mut seen = FxHashSet::default();
+        let mut queue: Vec<&String> = (exports.imports.iter())
+            .chain(&exports.selected)
+            .chain(&exports.instantiated)
+            .chain(included.flat_map(|e| &e.file.mentions))
+            .collect();
+        while let Some(name) = queue.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            match self.members.get(name) {
+                Some(Some((file, index))) => {
+                    let members = &self.files[*file].1.members[*index];
+                    members.hash.hash(&mut hasher);
+                    queue.extend(&members.mentions);
+                }
+                found => found.hash(&mut hasher),
+            }
         }
         hasher.finish()
     }
@@ -249,6 +536,8 @@ pub struct Context<'a> {
     pub max_line_length: usize,
     pub indent: usize,
     pub conventions: &'a [(&'static str, Convention)],
+    /// The `[lint]` table, for the options of the rules.
+    pub lint: &'a vfl_config::LintConfig,
     /// Whether the file parses: the rules that need its meaning are
     /// skipped while it does not.
     pub parses: bool,
@@ -266,6 +555,11 @@ pub struct Unit<'a> {
     pub node: SyntaxNode,
     pub scope: Scope,
     pub uses: Vec<Use>,
+    /// Its assignments, calls and selected names (`a.b`), in order: what
+    /// several rules look at, found in the one walk that finds the uses.
+    pub sites: Vec<SyntaxNode>,
+    /// Whether `` `default_nettype none `` is in effect where it starts.
+    pub nettype_none: bool,
     /// Names nothing declares, used where they declare an implicit net.
     pub implicit: FxHashSet<String>,
 }
@@ -275,6 +569,14 @@ impl Unit<'_> {
     /// own.
     pub fn decl(&self, name: &str) -> Option<&scope::Decl> {
         self.scope.lookup(name)
+    }
+
+    /// The sites within `range`.
+    pub fn sites_in(&self, range: TextRange) -> &[SyntaxNode] {
+        let start = |n: &SyntaxNode| n.text_range().start();
+        let from = self.sites.partition_point(|n| start(n) < range.start());
+        let len = self.sites[from..].partition_point(|n| start(n) < range.end());
+        &self.sites[from..from + len]
     }
 }
 
@@ -322,6 +624,31 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
 
 /// What the preprocessor could not resolve: files and macros.
 fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+    if let Some((kind, convention)) = ctx.conventions.iter().find(|(k, _)| *k == "macro") {
+        let tokens = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token());
+        for token in tokens.filter(|t| t.kind() == K::DIRECTIVE) {
+            let Some(rest) = token.text().strip_prefix("`define") else {
+                continue;
+            };
+            let name = rest.trim_start();
+            let name = &name[..name
+                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .unwrap_or(name.len())];
+            let Some(problem) = convention.check(name) else {
+                continue;
+            };
+            let start = token.text_range().start()
+                + rowan::TextSize::from((token.text().len() - rest.trim_start().len()) as u32);
+            out.push(Finding::new(
+                crate::naming::leak_id(kind),
+                TextRange::at(start, rowan::TextSize::from(name.len() as u32)),
+                format!("macro `{name}` {problem}"),
+            ));
+        }
+    }
     let missing = ctx.parse.missing_includes();
     if enabled("verilog/missing-include") {
         for (name, range) in missing {
@@ -380,16 +707,16 @@ fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fi
 
 /// The rules that read the code of the file: `ctx.root` and `ctx.text`.
 fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
-    let units: Vec<SyntaxNode> = ctx
-        .root
-        .descendants()
-        .filter(|n| is_unit(n.kind()))
-        .collect();
+    let units = descendants_where(ctx.root, is_unit);
     if enabled("style/file-name") {
         file_name(ctx, &units, out);
     }
+    let directives = nettype_directives(ctx.root);
     if enabled("verilog/default-nettype") {
-        default_nettype(ctx, &units, out);
+        default_nettype(&directives, &units, out);
+    }
+    if enabled(vfl_sema::codes::DUPLICATE_UNIT) {
+        duplicate_units(ctx, &units, out);
     }
     for node in units {
         if enabled("style/process-label") {
@@ -400,12 +727,14 @@ fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Find
         }
         let scope = Scope::collect(&node);
         let port_access = |connection: &SyntaxNode| instances::port_access(ctx.project, connection);
-        let uses = scope::uses(&node, &port_access);
+        let (uses, sites) = scope::uses(&node, &port_access);
         let mut unit = Unit {
             ctx,
+            nettype_none: nettype_none(&directives, node.text_range().start()),
             node,
             scope,
             uses,
+            sites,
             implicit: FxHashSet::default(),
         };
         names::check(&mut unit, enabled, out);
@@ -452,21 +781,76 @@ fn file_name(ctx: &Context, units: &[SyntaxNode], out: &mut Vec<Finding>) {
     }
 }
 
+/// Units of the file that it, or another file of its library, declares
+/// again.
+fn duplicate_units(ctx: &Context, units: &[SyntaxNode], out: &mut Vec<Finding>) {
+    let top = |u: &&SyntaxNode| u.parent().is_some_and(|p| p.kind() == K::SOURCE_FILE);
+    let named: Vec<(&SyntaxNode, SyntaxToken)> = (units.iter().filter(top))
+        .filter_map(|u| Some((u, name_token(u)?)))
+        .collect();
+    for (unit, name) in &named {
+        let package = unit.kind() == K::PACKAGE_DECL;
+        let (files, again) = ctx
+            .project
+            .duplicates(ctx.path, package, &scope::ident(name));
+        let mut places: Vec<String> = Vec::new();
+        if again {
+            let same = |(u, n): &&(&SyntaxNode, SyntaxToken)| {
+                u != unit && (u.kind() == K::PACKAGE_DECL) == package && n.text() == name.text()
+            };
+            for (_, other) in named.iter().filter(same) {
+                places.push(format!("at line {}", ctx.line(other.text_range().start())));
+            }
+        }
+        // Each file from where its path leaves that of this one.
+        let shown = 3;
+        for file in files.iter().take(shown) {
+            let common = (file.components().zip(ctx.path.components()))
+                .take_while(|(a, b)| a == b)
+                .count();
+            let rest: std::path::PathBuf = file.components().skip(common).collect();
+            places.push(format!("in `{}`", rest.display()));
+        }
+        if files.len() > shown {
+            places.push(format!("and in {} more files", files.len() - shown));
+        }
+        if places.is_empty() {
+            continue;
+        }
+        let what = match unit.kind() {
+            K::PACKAGE_DECL => "package",
+            K::INTERFACE_DECL => "interface",
+            K::PROGRAM_DECL => "program",
+            _ => "module",
+        };
+        out.push(Finding::new(
+            vfl_sema::codes::DUPLICATE_UNIT,
+            name.text_range(),
+            format!(
+                "{what} `{}` is also declared {}",
+                scope::ident(name),
+                places.join(", ")
+            ),
+        ));
+    }
+}
+
 /// The `` `default_nettype `` in effect at each offset: `(offset, none)`
 /// for each directive that sets it.
 fn nettype_directives(root: &SyntaxNode) -> Vec<(rowan::TextSize, bool)> {
-    root.descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .filter(|t| t.kind() == K::DIRECTIVE)
-        .filter_map(|t| {
-            let mut words = t.text().split_whitespace();
-            match words.next()? {
-                "`default_nettype" => Some((t.text_range().start(), words.next() == Some("none"))),
-                "`resetall" => Some((t.text_range().start(), false)),
-                _ => None,
-            }
-        })
-        .collect()
+    let mut out = Vec::new();
+    vfl_syntax::green_walk::for_each_token(root, |kind, range, text| {
+        if kind != K::DIRECTIVE {
+            return;
+        }
+        let mut words = text.split_whitespace();
+        match words.next() {
+            Some("`default_nettype") => out.push((range.start(), words.next() == Some("none"))),
+            Some("`resetall") => out.push((range.start(), false)),
+            _ => {}
+        }
+    });
+    out
 }
 
 /// Whether `` `default_nettype none `` is in effect at `offset`.
@@ -478,10 +862,13 @@ fn nettype_none(directives: &[(rowan::TextSize, bool)], offset: rowan::TextSize)
         .is_some_and(|(_, none)| *none)
 }
 
-fn default_nettype(ctx: &Context, units: &[SyntaxNode], out: &mut Vec<Finding>) {
-    let directives = nettype_directives(ctx.root);
+fn default_nettype(
+    directives: &[(rowan::TextSize, bool)],
+    units: &[SyntaxNode],
+    out: &mut Vec<Finding>,
+) {
     for unit in units.iter().filter(|u| u.kind() == K::MODULE_DECL) {
-        if nettype_none(&directives, unit.text_range().start()) {
+        if nettype_none(directives, unit.text_range().start()) {
             continue;
         }
         let Some(keyword) = all_tokens(unit).next() else {
@@ -526,7 +913,7 @@ fn block_label(block: &SyntaxNode) -> Option<SyntaxToken> {
 }
 
 fn process_labels(unit: &SyntaxNode, out: &mut Vec<Finding>) {
-    for procedure in unit.descendants().filter(|n| n.kind() == K::PROCEDURE) {
+    for procedure in descendants_where(unit, |k| k == K::PROCEDURE) {
         let Some(keyword) = scope::tokens(&procedure).next() else {
             continue;
         };

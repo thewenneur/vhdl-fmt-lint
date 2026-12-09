@@ -59,5 +59,5 @@ pub use decl::{
 pub use diagnostic::{Diagnostic, Edit, Fix, codes};
 pub use drivers::{DriverChecks, ResolvedDrivers};
 pub use extra::extra_codes;
-pub use foreign::{ForeignInput, ForeignModule, ForeignObject, foreign_key};
-pub use stdlib::{VENDOR, VENDOR_LIBRARIES};
+pub use foreign::{ForeignInput, ForeignInstance, ForeignModule, ForeignObject, foreign_key};
+pub use stdlib::{VENDOR, VENDOR_LIBRARIES, vendor_primitive};

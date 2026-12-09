@@ -1125,6 +1125,104 @@ fn verilog_modules_across_languages() {
     assert_eq!(messages(&mut client), Vec::<String>::new());
 }
 
+const VHDL_LEAF: &str = "library ieee;
+use ieee.std_logic_1164.all;
+entity leaf is
+  generic (G : integer := 4);
+  port (clk : in std_logic; d : in std_logic; q : out std_logic);
+end entity;
+architecture rtl of leaf is
+begin
+  q <= d when rising_edge(clk);
+end architecture;
+";
+
+const VERILOG_USER: &str =
+    "module user (input logic clk, input logic a, output logic y, output logic z);
+  leaf #(.G(8)) u_a (.clk(clk), .D(a), .q(y));
+  LEAF u_b (.clk, .d(a), .q(z));
+endmodule
+";
+
+/// Renaming a VHDL entity, port or generic renames it in the Verilog
+/// files that instantiate the entity.
+#[test]
+fn rename_reaches_verilog_instances_of_a_vhdl_entity() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    std::fs::write(dir.path().join("leaf.vhd"), VHDL_LEAF).unwrap();
+    std::fs::write(dir.path().join("user.sv"), VERILOG_USER).unwrap();
+    let leaf = url(&dir.path().join("leaf.vhd"));
+    let user = url(&dir.path().join("user.sv"));
+    let mut client = Client::start(dir.path());
+
+    let edit = rename(&mut client, find(&leaf, VHDL_LEAF, "d : in", 0, 0), "data");
+    let renamed = apply(VERILOG_USER, &edit, &user);
+    assert!(
+        renamed.contains("u_a (.clk(clk), .data(a), .q(y));"),
+        "{renamed}"
+    );
+    assert!(
+        renamed.contains("u_b (.clk, .data(a), .q(z));"),
+        "{renamed}"
+    );
+    assert!(apply(VHDL_LEAF, &edit, &leaf).contains("data : in std_logic"));
+
+    let edit = rename(&mut client, find(&leaf, VHDL_LEAF, "G :", 0, 0), "DEPTH");
+    let renamed = apply(VERILOG_USER, &edit, &user);
+    assert!(renamed.contains("leaf #(.DEPTH(8)) u_a"), "{renamed}");
+
+    let edit = rename(
+        &mut client,
+        find(&leaf, VHDL_LEAF, "leaf is", 0, 0),
+        "stage",
+    );
+    let renamed = apply(VERILOG_USER, &edit, &user);
+    assert!(renamed.contains("  stage #(.G(8)) u_a"), "{renamed}");
+    assert!(renamed.contains("  stage u_b"), "{renamed}");
+
+    // `.clk` connects the signal of the port's name: not renamed blindly.
+    let mut params = find(&leaf, VHDL_LEAF, "clk : in", 0, 0);
+    params["newName"] = json!("clock");
+    let error = client.request_error("textDocument/rename", params);
+    assert!(
+        error.contains("`user.sv` connects `clk` with `.clk`"),
+        "{error}"
+    );
+    // A Verilog keyword is not a name there.
+    let mut params = find(&leaf, VHDL_LEAF, "d : in", 0, 0);
+    params["newName"] = json!("wire");
+    let error = client.request_error("textDocument/rename", params);
+    assert!(error.contains("is not a name there"), "{error}");
+}
+
+/// An instance that names none of the entity's ports and generics is of
+/// another module of the name: renaming the entity leaves it alone.
+#[test]
+fn rename_leaves_verilog_instances_of_another_module_of_the_name() {
+    const USER: &str = "module user (input logic clk, input logic a, output logic y);
+  leaf u_a (.clk(clk), .d(a), .q(y));
+  leaf #(.DEPTH(2)) u_other (.clock(clk), .data(a));
+endmodule
+";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    std::fs::write(dir.path().join("leaf.vhd"), VHDL_LEAF).unwrap();
+    std::fs::write(dir.path().join("user.sv"), USER).unwrap();
+    let leaf = url(&dir.path().join("leaf.vhd"));
+    let user = url(&dir.path().join("user.sv"));
+    let mut client = Client::start(dir.path());
+
+    let edit = rename(
+        &mut client,
+        find(&leaf, VHDL_LEAF, "leaf is", 0, 0),
+        "stage",
+    );
+    let renamed = apply(USER, &edit, &user);
+    assert!(renamed.contains("  stage u_a"), "{renamed}");
+    assert!(renamed.contains("  leaf #(.DEPTH(2)) u_other"), "{renamed}");
+}
+
 /// Found by fuzzing: a word start after a multi-byte character.
 #[test]
 fn completion_after_a_non_ascii_character() {

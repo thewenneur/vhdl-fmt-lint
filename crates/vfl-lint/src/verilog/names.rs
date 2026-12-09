@@ -4,11 +4,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::{Edit, Fix, codes};
+use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::summary::Direction;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange, TextSize};
 
 use super::scope::{self, Access, Decl, Kind, is_unit};
-use super::{Unit, instances, nettype_directives, nettype_none};
+use super::{Unit, instances, members};
 use crate::Finding;
 use crate::naming::Convention;
 
@@ -21,6 +22,7 @@ pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fin
     if enabled(codes::UNRESOLVED_NAME) {
         unresolved(unit, &visible, out);
     }
+    members::check(unit, &visible, enabled, out);
     if enabled(codes::DUPLICATE_DECLARATION) {
         duplicates(unit, out);
     }
@@ -32,10 +34,12 @@ pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fin
 
 /// Whether the unit sees a declaration of `name` beyond its own: from the
 /// compilation unit, a package, an included file or another unit.
-struct Visible {
+pub struct Visible {
     file: FxHashSet<String>,
+    /// What the file declares outside its units.
+    pub scope: scope::Scope,
     /// Some names may come from where the rules cannot see.
-    open: bool,
+    pub open: bool,
     /// The first package the unit imports and the first file it includes
     /// that the project does not have.
     package: Option<String>,
@@ -72,6 +76,7 @@ impl Visible {
         }
         Visible {
             file,
+            scope: file_scope,
             open,
             package,
             include,
@@ -155,8 +160,7 @@ fn implicit_nets(
     enabled: &impl Fn(&str) -> bool,
     out: &mut Vec<Finding>,
 ) {
-    let directives = nettype_directives(unit.ctx.root);
-    if nettype_none(&directives, unit.node.text_range().start()) {
+    if unit.nettype_none {
         return;
     }
     let mut found: Vec<(String, TextRange)> = Vec::new();
@@ -270,7 +274,7 @@ fn duplicates(unit: &Unit, out: &mut Vec<Finding>) {
 
 /// Whether two nodes are in different alternatives of an `if` or `case`
 /// generate, which never coexist: `if (A) m u (); else n u ();`.
-fn exclusive(a: &SyntaxNode, b: &SyntaxNode) -> bool {
+pub fn exclusive(a: &SyntaxNode, b: &SyntaxNode) -> bool {
     a.ancestors()
         .filter(|g| matches!(g.kind(), K::GENERATE_IF | K::GENERATE_CASE))
         .any(|g| {
@@ -298,7 +302,15 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
         codes::UNDRIVEN_SIGNAL,
         codes::UNUSED_PORT,
         codes::UNUSED_GENERIC,
+        codes::UNUSED_CONSTANT,
+        codes::UNUSED_VARIABLE,
+        codes::UNUSED_SUBPROGRAM,
+        codes::UNUSED_USE,
+        UNUSED_TYPE,
     ];
+    if unit.node.kind() == K::PACKAGE_DECL && enabled(codes::UNUSED_SUBPROGRAM) {
+        public_routines(unit, out);
+    }
     if !rules.iter().any(|r| enabled(r))
         || matches!(unit.node.kind(), K::INTERFACE_DECL | K::PACKAGE_DECL)
     {
@@ -330,11 +342,7 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
         );
     }
     // `.*` and `.name` connect ports to signals of the same name.
-    for connection in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::CONNECTION)
-    {
+    for connection in descendants_where(&unit.node, |k| k == K::CONNECTION) {
         if scope::has_token(&connection, K::DOT_STAR) {
             match instances::wildcard_ports(unit.ctx.project, &connection) {
                 Some(ports) => {
@@ -363,6 +371,9 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     }
     if all {
         return;
+    }
+    if enabled(codes::UNUSED_USE) && !unit.scope.open {
+        unused_imports(unit, &usage, out);
     }
     let names: FxHashSet<&str> = unit.scope.decls.iter().map(|d| d.name.as_str()).collect();
     let mut reported: FxHashSet<&str> = FxHashSet::default();
@@ -426,6 +437,45 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
                 format!("parameter `{}` is never used", decl.name),
                 None,
             )),
+            // A macro that is not expanded may use any of these.
+            _ if unit.scope.open => None,
+            (Kind::LocalParam, _) if !used.reads => Some((
+                codes::UNUSED_CONSTANT,
+                format!("`localparam` `{}` is never used", decl.name),
+                removal(unit, decl),
+            )),
+            (Kind::Genvar, _) if !used.reads && !used.writes => Some((
+                codes::UNUSED_VARIABLE,
+                format!("genvar `{}` is never used", decl.name),
+                None,
+            )),
+            (Kind::Function | Kind::Task, _) if !used.reads => {
+                let what = if decl.kind == Kind::Task {
+                    "task"
+                } else {
+                    "function"
+                };
+                Some((
+                    codes::UNUSED_SUBPROGRAM,
+                    format!("{what} `{}` is never called", decl.name),
+                    None,
+                ))
+            }
+            // The names of an enumeration are used without its type.
+            (Kind::Type, _) if !used.reads => {
+                let members = (decl.data_type.iter())
+                    .flat_map(|t| t.descendants())
+                    .filter(|n| n.kind() == K::ENUM_MEMBER)
+                    .filter_map(|m| scope::name_token(&m))
+                    .any(|t| usage.contains_key(scope::ident(&t).as_str()));
+                (!members).then(|| {
+                    (
+                        UNUSED_TYPE,
+                        format!("type `{}` is never used", decl.name),
+                        None,
+                    )
+                })
+            }
             _ => None,
         };
         if let Some((rule, message, fix)) = finding
@@ -439,11 +489,90 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     }
 }
 
-/// Removing the declaration of an unused signal, when it declares nothing
-/// else: the whole line, if nothing else is on it.
+/// The functions and tasks of a package that no file of the project
+/// calls: with the `public` option of `sema/unused-subprogram`, as the
+/// subprograms of VHDL packages.
+fn public_routines(unit: &Unit, out: &mut Vec<Finding>) {
+    let lint = unit.ctx.lint;
+    let public = crate::rules::bool_option(lint, codes::UNUSED_SUBPROGRAM, "public", false);
+    if public != Ok(true) || unit.scope.open {
+        return;
+    }
+    for decl in &unit.scope.decls {
+        let what = match decl.kind {
+            Kind::Function => "function",
+            Kind::Task => "task",
+            _ => continue,
+        };
+        // A use without `()` in the package itself is one too.
+        let used = || unit.uses.iter().any(|u| u.name == decl.name);
+        if decl.region != unit.node
+            || decl.name.to_ascii_lowercase().contains("unused")
+            || unit.ctx.project.called(&decl.name)
+            || used()
+        {
+            continue;
+        }
+        out.push(Finding::new(
+            codes::UNUSED_SUBPROGRAM,
+            decl.range,
+            format!("{what} `{}` is never called in the project", decl.name),
+        ));
+    }
+}
+
+/// A type declared in a module that nothing in it names. VHDL has no such
+/// rule: a type there is declared in a package, for others.
+const UNUSED_TYPE: &str = "verilog/unused-type";
+
+/// The imports of the unit that give it nothing it uses.
+fn unused_imports(unit: &Unit, usage: &FxHashMap<&str, Usage>, out: &mut Vec<Finding>) {
+    let project = unit.ctx.project;
+    for item in descendants_where(&unit.node, |k| k == K::IMPORT_ITEM) {
+        let mut idents = scope::tokens(&item).filter(|t| scope::is_ident(t.kind()));
+        let Some(package) = idents.next() else {
+            continue;
+        };
+        let name = scope::ident(&package);
+        let message = match idents.next() {
+            // `import p::x;`
+            Some(item) => {
+                let item = scope::ident(&item);
+                (!usage.contains_key(item.as_str()))
+                    .then(|| format!("`{name}::{item}` is imported but never used"))
+            }
+            // `import p::*;`: a package that imports others may export
+            // their names, and one the project lacks declares anything.
+            None => {
+                let known = project.packages.get(&name);
+                let exports = (project.members(&name)).is_none_or(|m| m.exports());
+                known.filter(|_| !exports).and_then(|names| {
+                    (!names.iter().any(|n| usage.contains_key(n.as_str())))
+                        .then(|| format!("nothing of the package `{name}` is used"))
+                })
+            }
+        };
+        if let Some(message) = message {
+            out.push(Finding::new(
+                codes::UNUSED_USE,
+                package.text_range(),
+                message,
+            ));
+        }
+    }
+}
+
+/// Removing the declaration of an unused signal or constant, when it
+/// declares nothing else: the whole line, if nothing else is on it.
 fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
     let declaration = decl.node.parent()?;
-    if !matches!(declaration.kind(), K::NET_DECL | K::DATA_DECL)
+    let item = declaration
+        .parent()
+        .is_some_and(|p| p.kind() != K::PARAM_PORT_LIST);
+    if !matches!(
+        declaration.kind(),
+        K::NET_DECL | K::DATA_DECL | K::PARAM_DECL
+    ) || !item
         || declaration
             .children()
             .filter(|n| n.kind() == K::DECLARATOR)
@@ -481,6 +610,10 @@ fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
 /// first.
 fn kinds(unit: &Unit, decl: &Decl) -> Vec<&'static str> {
     match decl.kind {
+        // An argument of a function or task is a variable of it.
+        Kind::Port(_) if matches!(decl.region.kind(), K::FUNCTION_DECL | K::TASK_DECL) => {
+            vec!["variable"]
+        }
         Kind::Port(dir) => match dir {
             Some(Direction::Input) => vec!["port", "input-port"],
             Some(Direction::Output) => vec!["port", "output-port"],
@@ -504,6 +637,9 @@ fn kinds(unit: &Unit, decl: &Decl) -> Vec<&'static str> {
             }
         }
         Kind::Type => vec!["type"],
+        Kind::EnumMember => vec!["enum-member"],
+        Kind::Genvar => vec!["genvar"],
+        Kind::Modport => vec!["modport"],
         Kind::Function => vec!["function"],
         Kind::Task => vec!["task"],
         Kind::Instance => vec!["instance"],
@@ -552,6 +688,10 @@ fn naming(unit: &Unit, out: &mut Vec<Finding>) {
     if let Some(name) = scope::name_token(&unit.node) {
         let (kind, what) = match unit.node.kind() {
             K::PACKAGE_DECL => ("package", "package"),
+            // Without a convention of their own, that of modules.
+            K::INTERFACE_DECL if conventions.iter().any(|(k, _)| *k == "interface") => {
+                ("interface", "interface")
+            }
             K::INTERFACE_DECL => ("module", "interface"),
             K::PROGRAM_DECL => ("module", "program"),
             _ => ("module", "module"),
@@ -568,7 +708,11 @@ fn naming(unit: &Unit, out: &mut Vec<Finding>) {
             continue;
         }
         let what = match decl.kind {
+            Kind::Port(_) if kinds[0] == "variable" => "argument",
             Kind::Port(_) => "port",
+            Kind::EnumMember => "enumeration name",
+            Kind::Genvar => "genvar",
+            Kind::Modport => "modport",
             Kind::Param => "parameter",
             Kind::LocalParam => "constant",
             Kind::Net | Kind::Var if kinds[0] == "signal" => "signal",

@@ -79,6 +79,7 @@ impl Analysis {
                 .map(|a| canonical(&a));
             actuals.entry(id).or_default().push(key);
         }
+        self.foreign_actuals(&mut actuals);
         let mut out = Vec::new();
         for (id, values) in actuals {
             if values.len() < 2 {
@@ -108,5 +109,61 @@ impl Analysis {
         }
         out.sort_by_key(|d| (d.file, d.range.start()));
         out
+    }
+}
+
+impl Analysis {
+    /// What the instances in files of another language tie the input
+    /// ports of the VHDL entities they instantiate to.
+    fn foreign_actuals(&self, actuals: &mut FxHashMap<DeclId, Vec<Option<String>>>) {
+        let instances = || {
+            (self.files().iter())
+                .filter_map(|f| f.foreign.as_deref())
+                .flat_map(|modules| modules.iter().flat_map(|m| &m.instances))
+        };
+        if instances().next().is_none() {
+            return;
+        }
+        // The entities of the VHDL files, by name.
+        let mut entities: FxHashMap<&str, Vec<u32>> = FxHashMap::default();
+        for (unit, info) in self.units().iter().enumerate() {
+            let file = &self.files()[info.file as usize];
+            if info.kind == DeclKind::Entity && !file.builtin && file.foreign.is_none() {
+                entities.entry(&info.name).or_default().push(unit as u32);
+            }
+        }
+        for instance in instances() {
+            let key = crate::foreign_key(&instance.module);
+            for &unit in entities.get(key.as_str()).into_iter().flatten() {
+                if !self.entity_takes(unit, instance.named()) {
+                    continue;
+                }
+                let inputs: Vec<(DeclId, &str, bool)> = (self.unit_decls(unit).iter().enumerate())
+                    .filter_map(|(index, d)| match d.kind {
+                        DeclKind::Port { mode, .. } => {
+                            let id = DeclId {
+                                unit,
+                                index: index as u32,
+                            };
+                            Some((id, d.name.as_str(), mode == Mode::In))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                for (position, (port, value)) in instance.connections.iter().enumerate() {
+                    let named = crate::foreign_key(port);
+                    let connected: Vec<&(DeclId, &str, bool)> = match port.as_str() {
+                        "" => inputs.get(position).into_iter().collect(),
+                        "*" => inputs.iter().collect(),
+                        _ => inputs.iter().filter(|(_, n, _)| *n == named).collect(),
+                    };
+                    for (id, _, input) in connected {
+                        if *input {
+                            actuals.entry(*id).or_default().push(value.clone());
+                        }
+                    }
+                }
+            }
+        }
     }
 }

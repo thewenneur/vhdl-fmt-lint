@@ -5,6 +5,7 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::codes;
+use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::Unit;
@@ -110,11 +111,7 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
     if !enabled(codes::FSM_UNREACHABLE_STATE) && !enabled(codes::FSM_STUCK_STATE) {
         return;
     }
-    let procedures: Vec<SyntaxNode> = unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::PROCEDURE)
-        .collect();
+    let procedures = descendants_where(&unit.node, |k| k == K::PROCEDURE);
     // `state <= next;`: `next` holds the state's next value.
     let mut copies: Vec<(String, String)> = Vec::new();
     let assigns = procedures

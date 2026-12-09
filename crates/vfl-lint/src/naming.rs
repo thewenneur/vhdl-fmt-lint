@@ -336,6 +336,11 @@ pub(crate) fn leak_id(kind: &str) -> &'static str {
         ("module", "naming/module"),
         ("parameter", "naming/parameter"),
         ("task", "naming/task"),
+        ("interface", "naming/interface"),
+        ("enum-member", "naming/enum-member"),
+        ("genvar", "naming/genvar"),
+        ("modport", "naming/modport"),
+        ("macro", "naming/macro"),
     ];
     IDS.iter()
         .find(|(k, _)| *k == kind)

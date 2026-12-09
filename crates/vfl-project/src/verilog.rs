@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use vfl_config::{Config, VerilogStandard};
-use vfl_sema::{ForeignModule, ForeignObject, Mode};
+use vfl_sema::{ForeignInstance, ForeignModule, ForeignObject, Mode};
 use vfl_verilog_syntax::summary::{self, Bind, Direction, Module};
 
 use crate::load::{Encoding, decode};
@@ -563,6 +563,21 @@ fn foreign_module(module: &Module) -> ForeignModule {
                 width: p.width,
                 value: None,
                 declaration: p.declaration(),
+            })
+            .collect(),
+        instances: module
+            .instances
+            .iter()
+            .map(|i| ForeignInstance {
+                module: i.module.clone(),
+                module_range: i.module_range,
+                connections: (i.connections.iter())
+                    .map(|(port, value)| (port.clone(), ForeignInstance::constant(value)))
+                    .collect(),
+                parameters: (i.parameters.iter())
+                    .filter(|(name, _)| !name.is_empty())
+                    .map(|(name, _)| name.clone())
+                    .collect(),
             })
             .collect(),
     }

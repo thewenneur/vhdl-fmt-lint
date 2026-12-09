@@ -170,7 +170,7 @@ pub fn is_opaque(kind: K) -> bool {
     )
 }
 
-fn is_macro(kind: K) -> bool {
+pub fn is_macro(kind: K) -> bool {
     matches!(kind, K::MACRO_ITEM | K::MACRO_EXPR | K::MACRO_ARGS)
 }
 
@@ -250,6 +250,15 @@ impl Scope {
                     let define = t.kind() == K::DIRECTIVE && t.text().starts_with("`define");
                     if t.kind() == K::INACTIVE || define {
                         out.hidden.extend(words(t.text()).map(str::to_owned));
+                    }
+                    // `(* keep = DEBUG *)`: the value of an attribute uses
+                    // the constants it names.
+                    if t.kind() == K::ATTRIBUTE {
+                        let code = t.text().split('"').step_by(2);
+                        for value in code.flat_map(|c| c.split(',')) {
+                            let value = value.split_once('=').map_or("", |(_, v)| v);
+                            out.hidden.extend(words(value).map(str::to_owned));
+                        }
                     }
                     continue;
                 }
@@ -596,9 +605,11 @@ pub fn is_simple_ref(node: &SyntaxNode) -> bool {
 /// module it instantiates.
 pub type PortDirection<'a> = &'a dyn Fn(&SyntaxNode) -> Option<Access>;
 
-/// Every name used in `scope`, with how it is used.
-pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
+/// Every name used in `scope`, with how it is used; and its assignments,
+/// calls and selected names (`a.b`), in order.
+pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> (Vec<Use>, Vec<SyntaxNode>) {
     let mut out = Vec::new();
+    let mut sites = Vec::new();
     let mut walk = scope.preorder();
     while let Some(event) = walk.next() {
         let WalkEvent::Enter(node) = event else {
@@ -626,6 +637,18 @@ pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
             walk.skip_subtree();
             continue;
         }
+        if matches!(
+            node.kind(),
+            K::FIELD_EXPR
+                | K::CALL_EXPR
+                | K::BLOCKING_ASSIGN
+                | K::NONBLOCKING_ASSIGN
+                | K::COMPOUND_ASSIGN
+                | K::ASSIGN_EXPR
+        ) {
+            sites.push(node);
+            continue;
+        }
         if node.kind() != K::NAME_REF {
             continue;
         }
@@ -642,7 +665,7 @@ pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
             checked,
         });
     }
-    out
+    (out, sites)
 }
 
 /// Whether a `NAME_REF` names a type, a module or a pattern key rather

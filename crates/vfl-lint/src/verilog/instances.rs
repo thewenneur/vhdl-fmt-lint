@@ -2,11 +2,12 @@
 //! parameters that do not exist, inputs left unconnected, and widths that
 //! differ from the port's.
 
-use vfl_sema::{Edit, Fix, ForeignModule, Mode, codes};
+use vfl_sema::{Edit, Fix, Mode, codes};
+use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::scope::{self, Access, has_token, ident};
-use super::{Project, Unit, width};
+use super::{Project, Target, Unit, width};
 use crate::Finding;
 
 /// A connection of an instance or of a parameter value list.
@@ -35,12 +36,36 @@ fn connections(list: &SyntaxNode) -> Vec<Connection> {
 
 /// The module an instance or connection instantiates, through its
 /// `INSTANTIATION`.
-fn module_of<'a>(project: &Project<'a>, node: &SyntaxNode) -> Option<&'a ForeignModule> {
+fn module_of<'p>(project: &'p Project, node: &SyntaxNode) -> Option<Target<'p>> {
     let instantiation = node.ancestors().find(|n| n.kind() == K::INSTANTIATION)?;
+    resolve(project, &instantiation).ok()
+}
+
+/// The module `instantiation` names, when the project has it. The error
+/// says whether the project has a VHDL entity of the name that the
+/// instance cannot be one of.
+fn resolve<'p>(project: &'p Project, instantiation: &SyntaxNode) -> Result<Target<'p>, bool> {
     let module = instantiation
         .first_child()
-        .filter(|n| n.kind() == K::NAME_REF && scope::is_simple_ref(n))?;
-    project.module(&ident(&scope::ref_name(&module)?))
+        .filter(|n| n.kind() == K::NAME_REF && scope::is_simple_ref(n));
+    let name = module.as_ref().and_then(scope::ref_name).ok_or(false)?;
+    let target = project.module(&ident(&name)).ok_or(false)?;
+    // An entity that has none of the ports and generics the instance names
+    // is another module of the name, in a file the project does not have.
+    let mut named = (instantiation.children())
+        .filter(|n| matches!(n.kind(), K::PARAM_VALUES | K::INSTANCE))
+        .flat_map(|list| {
+            let parameters = list.kind() == K::PARAM_VALUES;
+            (connections(&list).into_iter()).filter_map(move |c| Some((parameters, c.name?)))
+        })
+        .peekable();
+    let stranger = target.vhdl
+        && named.peek().is_some()
+        && !named.any(|(parameters, name)| match parameters {
+            true => target.has_parameter(&name),
+            false => target.port(&name).is_some(),
+        });
+    if stranger { Err(true) } else { Ok(target) }
 }
 
 fn access(mode: Option<Mode>) -> Access {
@@ -74,26 +99,23 @@ pub fn port_access(project: &Project, connection: &SyntaxNode) -> Option<Access>
             Access::Read
         });
     }
-    let module = module_of(project, connection)?;
-    let port = match scope::name_token(connection).filter(|_| has_token(connection, K::DOT)) {
-        Some(name) => {
-            let name = ident(&name);
-            module.ports.iter().find(|p| p.name == name)?
-        }
-        None => module.ports.get(position)?,
+    let target = module_of(project, connection)?;
+    let index = match scope::name_token(connection).filter(|_| has_token(connection, K::DOT)) {
+        Some(name) => target.port(&ident(&name))?,
+        None => position,
     };
-    Some(access(port.mode))
+    Some(access(target.module.ports.get(index)?.mode))
 }
 
 /// The ports `.*` connects, with how each is used; `None` when the module
-/// is not known.
-pub fn wildcard_ports<'a>(
-    project: &Project<'a>,
+/// is not known, or is a VHDL entity, whose names have no case.
+pub fn wildcard_ports<'p>(
+    project: &'p Project,
     connection: &SyntaxNode,
-) -> Option<Vec<(&'a str, Access)>> {
-    let module = module_of(project, connection)?;
+) -> Option<Vec<(&'p str, Access)>> {
+    let target = module_of(project, connection).filter(|t| !t.vhdl)?;
     Some(
-        module
+        (target.module)
             .ports
             .iter()
             .map(|p| (p.name.as_str(), access(p.mode)))
@@ -107,11 +129,7 @@ const UNCONNECTED: &str = "verilog/unconnected-input";
 
 pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let project = unit.ctx.project;
-    for instantiation in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::INSTANTIATION)
-    {
+    for instantiation in descendants_where(&unit.node, |k| k == K::INSTANTIATION) {
         // Gates and primitives are positional by definition.
         let Some(type_ref) = instantiation
             .first_child()
@@ -119,7 +137,14 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
         else {
             continue;
         };
-        let module = scope::ref_name(&type_ref).and_then(|t| project.module(&ident(&t)));
+        let Some(name) = scope::ref_name(&type_ref) else {
+            continue;
+        };
+        let module = resolve(project, &instantiation);
+        if enabled(UNKNOWN) {
+            unknown(unit, &name, matches!(module, Err(true)), out);
+        }
+        let module = module.ok();
         let lists = instantiation
             .children()
             .filter(|n| n.kind() == K::PARAM_VALUES || n.kind() == K::INSTANCE);
@@ -132,14 +157,23 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
             if enabled("style/positional-association") {
                 positional(&list, &conns, module, parameters, out);
             }
-            let Some(module) = module else {
+            let Some(target) = module else {
                 continue;
             };
+            let module = target.module;
+            if enabled(codes::UNRESOLVED_NAME) {
+                let (what, declared) = if parameters {
+                    ("parameter", module.generics.len())
+                } else {
+                    ("port", module.ports.len())
+                };
+                too_many(&conns, &module.name, what, declared, out);
+            }
             if parameters {
                 if enabled(codes::UNRESOLVED_NAME) {
                     for c in &conns {
                         if let Some(name) = &c.name
-                            && !module.generics.iter().any(|g| g.name == *name)
+                            && !target.has_parameter(name)
                         {
                             out.push(Finding::new(
                                 codes::UNRESOLVED_NAME,
@@ -151,9 +185,72 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
                 }
                 continue;
             }
-            ports(unit, &list, &conns, module, wildcard, enabled, out);
+            ports(unit, &list, &conns, target, wildcard, enabled, out);
         }
     }
+}
+
+/// A module nothing of the project declares. A file that is not there, or
+/// a macro, may declare it.
+const UNKNOWN: &str = "verilog/unknown-module";
+
+fn unknown(
+    unit: &Unit,
+    name: &vfl_verilog_syntax::SyntaxToken,
+    stranger: bool,
+    out: &mut Vec<Finding>,
+) {
+    let ctx = unit.ctx;
+    let module = ident(name);
+    let declared = (ctx.project.instantiable(&module) && !stranger)
+        || unit.scope.by_name.contains_key(&module)
+        || unit.scope.hidden.contains(&module)
+        || vfl_sema::vendor_primitive(&module);
+    let open = || {
+        !ctx.parse.missing_includes().is_empty()
+            || ctx.root.children().any(|n| n.kind() == K::MACRO_ITEM)
+            || (ctx.root.children_with_tokens())
+                .filter_map(|e| e.into_token())
+                .any(|t| t.kind() == K::INACTIVE && scope::words(t.text()).any(|w| w == module))
+    };
+    if declared || open() {
+        return;
+    }
+    // A typo in the only name an instance of the entity writes looks the
+    // same, so the entity is named.
+    let entity = if stranger {
+        ": the VHDL entity of that name has none of the ports and parameters the instance names"
+    } else {
+        ""
+    };
+    out.push(Finding::new(
+        UNKNOWN,
+        name.text_range(),
+        format!("no file of the project declares the module `{module}`{entity}"),
+    ));
+}
+
+/// More connections by position than the module has ports or parameters.
+fn too_many(
+    conns: &[Connection],
+    module: &str,
+    what: &str,
+    declared: usize,
+    out: &mut Vec<Finding>,
+) {
+    if conns.len() <= declared || !conns.iter().all(|c| c.name.is_none()) {
+        return;
+    }
+    let range = (conns[declared].node.text_range()).cover(conns[conns.len() - 1].node.text_range());
+    let plural = if declared == 1 { "" } else { "s" };
+    out.push(Finding::new(
+        codes::UNRESOLVED_NAME,
+        range,
+        format!(
+            "`{module}` has {declared} {what}{plural}, but {} are connected",
+            conns.len()
+        ),
+    ));
 }
 
 fn name_range(c: &Connection) -> TextRange {
@@ -164,11 +261,12 @@ fn ports(
     unit: &Unit,
     instance: &SyntaxNode,
     conns: &[Connection],
-    module: &ForeignModule,
+    target: Target,
     wildcard: bool,
     enabled: &impl Fn(&str) -> bool,
     out: &mut Vec<Finding>,
 ) {
+    let module = target.module;
     let by_position = conns.iter().all(|c| c.name.is_none());
     // An instance with no connections at all: `sub u();` connects nothing
     // on purpose or is an interface.
@@ -178,7 +276,7 @@ fn ports(
     let mut connected = vec![false; module.ports.len()];
     for (i, c) in conns.iter().enumerate() {
         let port = match &c.name {
-            Some(name) => module.ports.iter().position(|p| p.name == *name),
+            Some(name) => target.port(name),
             None if by_position => (i < module.ports.len()).then_some(i),
             None => None,
         };
@@ -300,10 +398,11 @@ fn empty_position(connection: &SyntaxNode, name: &str) -> Option<Edit> {
 fn positional(
     list: &SyntaxNode,
     conns: &[Connection],
-    module: Option<&ForeignModule>,
+    module: Option<Target>,
     parameters: bool,
     out: &mut Vec<Finding>,
 ) {
+    let module = module.map(|t| t.module);
     if !conns.iter().any(|c| c.name.is_none() && c.expr.is_some()) {
         return;
     }

@@ -4,7 +4,11 @@
 //!   rules on that line; on a line of its own, on the next line of code.
 //! - `-- vfl-ignore-file rule-a` anywhere silences them in the whole file.
 //!
-//! Verilog files write them in `//` comments.
+//! Verilog files write them in `//` and `/* */` comments. With
+//! `verilator_pragmas` of `[verilog]`, the lines from a
+//! `// verilator lint_off CODE` to its `lint_on` are silenced for the rules
+//! that report what the Verilator message does; `lint_save` and
+//! `lint_restore` keep and bring back what is switched off.
 //!
 //! Without rule ids every rule is silenced. A category (`naming`) silences
 //! all its rules.
@@ -17,6 +21,8 @@ pub struct Suppressions {
     /// (zero-based line, rules; empty for all).
     lines: Vec<(u32, Vec<String>)>,
     file: Vec<Vec<String>>,
+    /// (first line, last line, rules) of the Verilator regions.
+    regions: Vec<(u32, u32, &'static [&'static str])>,
 }
 
 impl Suppressions {
@@ -30,15 +36,77 @@ impl Suppressions {
         Self::from_comments(comments.into_iter(), text, index, "--")
     }
 
-    /// The suppressions of a Verilog file: `// vfl-ignore rule`.
-    pub fn verilog(root: &vfl_verilog_syntax::SyntaxNode, text: &str, index: &LineIndex) -> Self {
+    /// The suppressions of a Verilog file: `// vfl-ignore rule` and
+    /// `/* vfl-ignore rule */`; with `pragmas`, Verilator's `lint_off`,
+    /// `lint_on`, `lint_save` and `lint_restore` too.
+    pub fn verilog(
+        root: &vfl_verilog_syntax::SyntaxNode,
+        text: &str,
+        index: &LineIndex,
+        pragmas: bool,
+    ) -> Self {
+        use vfl_verilog_syntax::SyntaxKind as K;
         let mut comments = Vec::new();
+        let mut switches: Vec<(u32, Switch)> = Vec::new();
         for_each_token(root, |kind, range, text| {
-            if kind == vfl_verilog_syntax::SyntaxKind::LINE_COMMENT {
-                comments.extend(suppression(range, text.trim_start_matches('/')));
+            let body = match kind {
+                K::LINE_COMMENT => text.trim_start_matches('/'),
+                K::BLOCK_COMMENT => text.trim_start_matches("/*").trim_end_matches("*/"),
+                _ => return,
+            };
+            comments.extend(suppression(range, body));
+            if !pragmas {
+                return;
+            }
+            let mut words = body.split_whitespace();
+            if words.next() != Some("verilator") {
+                return;
+            }
+            let line = index.line(range.start());
+            match words.next() {
+                Some("lint_off") => {
+                    switches.extend(words.map(|code| (line, Switch::Off(code.to_owned()))));
+                }
+                Some("lint_on") => {
+                    switches.extend(words.map(|code| (line, Switch::On(code.to_owned()))));
+                }
+                Some("lint_save") => switches.push((line, Switch::Save)),
+                Some("lint_restore") => switches.push((line, Switch::Restore)),
+                _ => {}
             }
         });
-        Self::from_comments(comments.into_iter(), text, index, "//")
+        let mut out = Self::from_comments(comments.into_iter(), text, index, "//");
+        let mut open: Vec<(u32, String)> = Vec::new();
+        let mut saved: Vec<Vec<String>> = Vec::new();
+        for (line, switch) in switches {
+            match switch {
+                Switch::Off(code) => open.push((line, code)),
+                Switch::On(code) => {
+                    if let Some(at) = open.iter().rposition(|(_, c)| *c == code) {
+                        let (first, code) = open.remove(at);
+                        out.regions.push((first, line, verilator_rules(&code)));
+                    }
+                }
+                Switch::Save => saved.push(open.iter().map(|(_, c)| c.clone()).collect()),
+                // What was off at the `lint_save` is off again from here,
+                // and nothing else: a restore without a save changes
+                // nothing, as in Verilator.
+                Switch::Restore => {
+                    let Some(saved) = saved.pop() else {
+                        continue;
+                    };
+                    for (first, code) in open.drain(..) {
+                        out.regions.push((first, line, verilator_rules(&code)));
+                    }
+                    open.extend(saved.into_iter().map(|code| (line, code)));
+                }
+            }
+        }
+        // One never switched on again holds to the end of the file.
+        for (first, code) in open {
+            out.regions.push((first, u32::MAX, verilator_rules(&code)));
+        }
+        out
     }
 
     /// The suppressions of a vendor file: `# vfl-ignore rule` (or `//`), in
@@ -105,6 +173,54 @@ impl Suppressions {
                 .lines
                 .iter()
                 .any(|(l, rules)| *l == line && matches(rules, rule))
+            || self.regions.iter().any(|(first, last, rules)| {
+                (*first..=*last).contains(&line) && rules.contains(&rule)
+            })
+    }
+}
+
+/// A Verilator comment that switches messages.
+enum Switch {
+    Off(String),
+    On(String),
+    Save,
+    Restore,
+}
+
+/// The rules that report what the Verilator message `code` does; none for
+/// a message vfl has no rule for.
+fn verilator_rules(code: &str) -> &'static [&'static str] {
+    match code {
+        "WIDTH" | "WIDTHEXPAND" | "WIDTHTRUNC" | "WIDTHCONCAT" => &["sema/width-mismatch"],
+        "CASEINCOMPLETE" => &["verilog/case-default"],
+        "BLKSEQ" => &["verilog/blocking-in-clocked"],
+        "COMBDLY" => &["verilog/nonblocking-in-combinational"],
+        "BLKANDNBLK" => &["verilog/mixed-assignments"],
+        "MULTIDRIVEN" => &["verilog/multiple-drivers"],
+        "IMPLICIT" => &["verilog/implicit-net"],
+        "UNUSED" => &[
+            "sema/unused-signal",
+            "sema/unused-variable",
+            "sema/unused-port",
+            "sema/unread-signal",
+            "sema/unused-generic",
+            "sema/unused-constant",
+        ],
+        "UNUSEDSIGNAL" => &[
+            "sema/unused-signal",
+            "sema/unused-variable",
+            "sema/unused-port",
+            "sema/unread-signal",
+        ],
+        "UNUSEDPARAM" => &["sema/unused-generic", "sema/unused-constant"],
+        "UNUSEDGENVAR" => &["sema/unused-variable"],
+        "UNDRIVEN" => &["sema/undriven-signal"],
+        "LATCH" => &["sema/inferred-latch"],
+        "PINMISSING" => &["verilog/unconnected-input"],
+        "DECLFILENAME" => &["style/file-name"],
+        "MODDUP" => &["sema/duplicate-unit"],
+        "SYNCASYNCNET" => &["sema/mixed-reset"],
+        _ => &[],
     }
 }
 
@@ -170,6 +286,75 @@ mod tests {
         assert!(s.suppressed("naming/signal", 3));
         assert!(!s.suppressed("naming/signal", 2));
         assert!(s.suppressed("sema/unused-signal", 0));
+    }
+
+    fn verilog(text: &str, pragmas: bool) -> Suppressions {
+        let parse = vfl_verilog_syntax::parse(text, vfl_verilog_syntax::Standard::Sv2017);
+        Suppressions::verilog(&parse.syntax(), text, &LineIndex::new(text), pragmas)
+    }
+
+    #[test]
+    fn verilog_block_comments() {
+        let text = "module m;
+                    /* vfl-ignore sema/unused-signal */
+                    wire a;
+                    wire b; /* vfl-ignore naming */
+                    /* vfl-ignore-file style/tabs */
+                    endmodule
+";
+        let s = verilog(text, false);
+        assert!(s.suppressed("sema/unused-signal", 2));
+        assert!(!s.suppressed("sema/unused-signal", 3));
+        assert!(s.suppressed("naming/signal", 3));
+        assert!(s.suppressed("style/tabs", 0));
+    }
+
+    #[test]
+    fn verilator_regions_are_read_when_asked() {
+        let text = "module m;
+                    // verilator lint_off WIDTH
+                    assign a = b;
+                    /* verilator lint_on WIDTH */
+                    assign c = d;
+                    // verilator lint_off UNUSED
+                    // verilator lint_off NOSUCHCODE
+                    wire e;
+                    endmodule
+";
+        let s = verilog(text, true);
+        assert!(s.suppressed("sema/width-mismatch", 2));
+        assert!(!s.suppressed("verilog/implicit-net", 2));
+        assert!(!s.suppressed("sema/width-mismatch", 4));
+        // Never switched on again: to the end of the file.
+        assert!(s.suppressed("sema/unused-signal", 7));
+        assert!(!s.suppressed("sema/unused-signal", 4));
+        assert!(!s.suppressed("verilog/default-nettype", 7));
+        let s = verilog(text, false);
+        assert!(!s.suppressed("sema/width-mismatch", 2));
+    }
+
+    #[test]
+    fn verilator_restore_ends_what_was_switched_off_since_the_save() {
+        let text = "module m;
+                    // verilator lint_off UNUSED
+                    // verilator lint_save
+                    // verilator lint_off WIDTH
+                    assign a = b;
+                    // verilator lint_on UNUSED
+                    // verilator lint_restore
+                    assign c = d;
+                    // verilator lint_restore
+                    wire e;
+                    endmodule
+";
+        let s = verilog(text, true);
+        assert!(s.suppressed("sema/width-mismatch", 4));
+        assert!(!s.suppressed("sema/width-mismatch", 7));
+        // Switched on after the save: off again after the restore, and a
+        // restore with nothing saved changes nothing.
+        assert!(s.suppressed("sema/unused-signal", 4));
+        assert!(s.suppressed("sema/unused-signal", 7));
+        assert!(s.suppressed("sema/unused-signal", 9));
     }
 
     #[test]

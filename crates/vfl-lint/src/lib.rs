@@ -34,7 +34,7 @@ use vfl_syntax::green_walk::ChildTokens;
 use vfl_syntax::{GreenNode, SyntaxError, TextRange};
 
 pub use hazards::Target;
-pub use rules::{NAMING_KINDS, RULES, Rule};
+pub use rules::{NAMING_KINDS, RULES, Rule, VERILOG_NAMING_KINDS};
 pub use suppress::{Suppressions, matches as rule_matches};
 pub use vfl_sema::{Edit, Fix};
 
@@ -211,7 +211,17 @@ pub fn lint_cached(
             .iter()
             .filter(|s| s.verilog.is_some())
             .zip(&exports)
-            .map(|(s, (path, e))| (s.file, project.dependencies(path, e)))
+            .map(|(s, (path, e))| {
+                let lint = &s.config.lint;
+                let public = rules::level(lint, vfl_sema::codes::UNUSED_SUBPROGRAM) != Level::Off
+                    && rules::bool_option(
+                        lint,
+                        vfl_sema::codes::UNUSED_SUBPROGRAM,
+                        "public",
+                        false,
+                    ) == Ok(true);
+                (s.file, project.dependencies(path, e, public))
+            })
             .collect(),
         None => FxHashMap::default(),
     };
@@ -463,12 +473,14 @@ fn lint_file(
                     max_line_length,
                     indent: settings.config.format.indent as usize,
                     conventions: &conventions,
+                    lint: lint_config,
                     parses: settings.syntax_errors.is_empty(),
                 },
                 enabled,
                 &mut findings,
             );
-            Suppressions::verilog(&root, &file.text, &file.line_index)
+            let pragmas = settings.config.verilog.verilator_pragmas;
+            Suppressions::verilog(&root, &file.text, &file.line_index, pragmas)
         }
         _ => {
             let root = file.syntax();

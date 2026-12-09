@@ -4,27 +4,22 @@
 
 ### Added
 
-- **`vfl order` orders SystemVerilog files**: a package comes before the files that import
-  it or name what it declares (`pkg::name`), an interface before the modules with a port of
-  it, and `--top` keeps the packages and interfaces a module needs. A file that another one
-  includes and that declares no module, package or interface is no longer listed as a file to
-  compile. A package or module is found in the other libraries too, and the Questa script
-  has `-L` for them. The Questa and Vivado scripts pass the include directories and macros
-  (`+incdir+`, `+define+`, `set_property include_dirs` and `verilog_define`), and the JSON
-  output has them as `include_dirs` and `defines`, for the project and for each file.
-- **Tool files place Verilog files and give them include directories and macros**: `.f`
-  lists (`+incdir+`, `+define+`, `-incdir`, `-define`, `-I`, `-D`), FuseSoC `.core` and EDAM
-  files (`is_include_file`, and the `vlogdefine` of an EDAM file), Vivado projects and Tcl scripts
-  (`read_verilog -library`, `include_dirs`, `verilog_define`), Quartus settings
-  (`VERILOG_FILE`, `SYSTEMVERILOG_FILE`, `SEARCH_PATH`, `VERILOG_MACRO`), VUnit `run.py`
-  (`include_dirs`, `defines`), hdlmake `Manifest.py` and Questa projects (`vlog_options`).
-  Those of a tool file are for the files it lists: they are added to `[verilog]`
-  `include_dirs` and `defines`, whose macros win, and `vfl project` lists them
-  (`vfl config show` too, with `mode = "full"`). A file without a type is Verilog by the
-  `[verilog]` `extensions` and `sv_extensions`.
 
 ### Changed
 
+- **The arguments of a Verilog function or task follow `naming/variable`**, not the
+  conventions for the ports of a module (`naming/port`, `naming/input-port`).
+- **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL
+  entity that a Verilog instance connects to something else is no longer reported.
+- **Linting a Verilog file walks its tree fewer times**: the `` `default_nettype ``
+  directives are read once for a file, not for each of its modules, and the rules share one
+  walk for assignments, calls and selected names.
+- **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
+  instantiate it.** The rename is refused, with the place, where it cannot be written:
+  a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain
+  Verilog identifier.
+- **A signal connected to a port of a VHDL entity in a Verilog instance is read or driven
+  by it**, following the port's mode, instead of being taken as both.
 - **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
   the items of a `case`, the statements of a block, the names of an `enum` or the items of a
   class kept in an include file no longer report syntax errors, and a real error in such a
