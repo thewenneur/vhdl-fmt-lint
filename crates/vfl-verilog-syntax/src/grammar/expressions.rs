@@ -81,6 +81,14 @@ impl Parser<'_> {
                 self.pattern();
                 self.start_at(checkpoint, MATCHES_EXPR);
                 self.finish_node();
+                // `x matches p &&& cond`: a condition on what the pattern
+                // binds.
+                while self.at(AMP3) {
+                    self.bump();
+                    self.expr_bp(CONDITIONAL_BP + 1);
+                    self.start_at(checkpoint, BINARY_EXPR);
+                    self.finish_node();
+                }
                 continue;
             }
             if op == INSIDE_KW || op == DIST_KW {
@@ -130,8 +138,15 @@ impl Parser<'_> {
         match self.current() {
             INT_NUMBER | BASED_NUMBER | REAL_NUMBER | TIME_LITERAL | UNBASED_UNSIZED
             | STRING_LITERAL | NULL_KW | DOLLAR => {
+                // `` 8'h`VALUE ``: the digits come from a macro.
+                let digits = self.at(BASED_NUMBER)
+                    && crate::lexer::lacks_digits(self.nth_text(0))
+                    && matches!(self.nth(1), MACRO_REF | MACRO_CALL);
                 self.start(LITERAL);
                 self.bump();
+                if digits {
+                    self.bump_name_token();
+                }
                 self.finish_node();
                 false
             }
@@ -142,6 +157,13 @@ impl Parser<'_> {
             MACRO_REF | MACRO_CALL => {
                 self.start(MACRO_EXPR);
                 self.bump_name_token();
+                // `` `WIDTH'd1 ``: the macro is the size of the number.
+                // `` `EACH(x) 1 ``: it holds the operator before the
+                // number, which no statement starts with.
+                let sized = self.at(BASED_NUMBER) && self.nth_text(0).starts_with('\'');
+                if sized || matches!(self.current(), INT_NUMBER | REAL_NUMBER | BASED_NUMBER) {
+                    self.bump();
+                }
                 self.finish_node();
                 // `` `F(x) `` may itself expand to a name: allow calls.
                 true

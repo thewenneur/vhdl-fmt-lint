@@ -4,8 +4,8 @@
 
 use rowan::{Checkpoint, GreenNode, GreenNodeBuilder, TextRange, TextSize};
 
-use crate::lexer::Token;
-use crate::{SyntaxError, SyntaxKind};
+use crate::lexer::{Shape, Token};
+use crate::{Standard, SyntaxError, SyntaxKind};
 use SyntaxKind::*;
 
 /// A set of token kinds.
@@ -45,6 +45,17 @@ impl TokenSet {
 pub(crate) struct Parser<'t> {
     text: &'t str,
     tokens: &'t [Token],
+    /// What the macros used stand for, by token index, in order.
+    shapes: &'t [(u32, Shape)],
+    /// The standard the file is read with, for the error messages.
+    standard: Standard,
+    /// Whether an error said already that the file uses keywords of a
+    /// later standard.
+    later_keyword_noted: bool,
+    /// The label before the statement or item being parsed: `name: begin`.
+    pub(crate) label: Option<&'t str>,
+    /// In the arguments of a subroutine prototype, which need no names.
+    pub(crate) prototype: bool,
     /// Start offset of each token.
     starts: Vec<TextSize>,
     /// Indices of the non-trivia tokens.
@@ -68,7 +79,12 @@ pub(crate) struct Parser<'t> {
 const MAX_DEPTH: u32 = 128;
 
 impl<'t> Parser<'t> {
-    pub(crate) fn new(text: &'t str, tokens: &'t [Token]) -> Self {
+    pub(crate) fn new(
+        text: &'t str,
+        tokens: &'t [Token],
+        shapes: &'t [(u32, Shape)],
+        standard: Standard,
+    ) -> Self {
         let mut starts = Vec::with_capacity(tokens.len() + 1);
         let mut offset = TextSize::from(0);
         for token in tokens {
@@ -85,6 +101,11 @@ impl<'t> Parser<'t> {
         Parser {
             text,
             tokens,
+            shapes,
+            standard,
+            later_keyword_noted: false,
+            label: None,
+            prototype: false,
             starts,
             significant,
             raw_pos: 0,
@@ -112,10 +133,36 @@ impl<'t> Parser<'t> {
 
     // ---- Looking at tokens ----------------------------------------------
 
+    /// The kind of the `n`th significant token ahead. A macro that stands
+    /// for one keyword or operator (`` `define BLK_BEGIN begin ``) counts
+    /// as that keyword or operator.
     pub(crate) fn nth(&self, n: usize) -> SyntaxKind {
+        let Some(&i) = self.significant.get(self.pos + n) else {
+            return EOF;
+        };
+        match self.tokens[i].kind {
+            MACRO_REF if !self.shapes.is_empty() => match self.shape_of(i) {
+                Some(Shape::Token(kind)) => kind,
+                _ => MACRO_REF,
+            },
+            kind => kind,
+        }
+    }
+
+    fn shape_of(&self, token: usize) -> Option<Shape> {
+        let found = self.shapes.binary_search_by_key(&(token as u32), |s| s.0);
+        found.ok().map(|i| self.shapes[i].1)
+    }
+
+    /// What the macro at the `n`th significant token ahead stands for,
+    /// when its definition says.
+    pub(crate) fn nth_shape(&self, n: usize) -> Option<Shape> {
+        if self.shapes.is_empty() {
+            return None;
+        }
         self.significant
             .get(self.pos + n)
-            .map_or(EOF, |&i| self.tokens[i].kind)
+            .and_then(|&i| self.shape_of(i))
     }
 
     pub(crate) fn current(&self) -> SyntaxKind {
@@ -191,10 +238,13 @@ impl<'t> Parser<'t> {
         let Some(&i) = self.significant.get(self.pos) else {
             return;
         };
+        self.last_kind = match self.tokens[i].kind {
+            MACRO_REF => self.current(),
+            kind => kind,
+        };
         self.flush_trivia(i);
         self.flush_trivia(i + 1);
         self.prev_end = self.starts[i + 1];
-        self.last_kind = self.tokens[i].kind;
         self.pos += 1;
     }
 
@@ -270,14 +320,43 @@ impl<'t> Parser<'t> {
         } else {
             format!("`{}`", self.nth_text(0))
         };
-        let message = format!("expected {what}, found {found}");
+        let mut message = format!("expected {what}, found {found}");
         // Don't pile up errors at the same spot.
         let at = self.prev_end;
         if self.errors.last().is_some_and(|e| e.range.start() == at) {
             return;
         }
+        if let Some(note) = self.later_keyword_note() {
+            message.push_str(&note);
+        }
         self.errors
             .push(SyntaxError::new(message, TextRange::empty(at)));
+    }
+
+    /// For the first error at or right after a word that is a keyword of a
+    /// later standard than the one in effect (`logic` in a `.v` file):
+    /// what to add to the message, as the error is likely about that.
+    fn later_keyword_note(&mut self) -> Option<String> {
+        if self.later_keyword_noted {
+            return None;
+        }
+        let word = (0..3).find_map(|back| {
+            let &i = self.significant.get(self.pos.checked_sub(back)?)?;
+            let text = &self.text[TextRange::new(self.starts[i], self.starts[i + 1])];
+            let later = self.tokens[i].kind == IDENT
+                && SyntaxKind::keyword(text, Standard::Sv2023).is_some();
+            later.then_some(text)
+        })?;
+        self.later_keyword_noted = true;
+        Some(if self.standard.is_systemverilog() {
+            format!("; `{word}` is a keyword of a later standard than the one in effect here")
+        } else {
+            format!(
+                "; `{word}` is a SystemVerilog keyword and this file is read as Verilog \
+                 (IEEE {}): name it `.sv`, or set `standard` under `[verilog]`",
+                self.standard
+            )
+        })
     }
 
     /// Wraps the current token in an `ERROR` node.

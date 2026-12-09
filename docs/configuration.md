@@ -943,8 +943,18 @@ of the file it covers.
 Compiler directives are not run as a separate pass: `` `ifdef `` / `` `ifndef `` /
 `` `elsif `` / `` `else `` pick the branch that is parsed, from the macros defined by
 `defines`, by `` `define `` in the file and in the files it includes. Included files are
-looked up in the including file's directory, then in `include_dirs`. Macro uses are not
-expanded.
+looked up in the including file's directory, then in `include_dirs`. `vfl check`,
+`vfl lint` and the language server expand macro uses (with arguments, defaults,
+`` `` `` and `` `" ``) and check the resulting code; what they report in it is reported at
+the macro use. `vfl fmt` formats the text as written and does not expand anything. A file
+that another file of the project includes is a fragment of that file, so its own syntax
+errors are not reported. An `` `include `` that is not found and a macro nothing defines are
+reported by [`verilog/missing-include`](lints.md#verilogmissing-include) and
+[`verilog/undefined-macro`](lints.md#verilogundefined-macro).
+
+`` `define ``s do not carry from one file to the next, as each file is read on its own. A
+project that relies on the compilation order for its macros (a `defines.vh` compiled first)
+names those files in `define_files`.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -954,7 +964,8 @@ expanded.
 | `sv_extensions` | array of strings | `["sv", "svh"]` | File extensions, without the dot, of SystemVerilog sources. |
 | `sv_standard` | string | `"1800-2017"` | The SystemVerilog standard of those files: `"1800-2005"`, `"1800-2009"`, `"1800-2012"`, `"1800-2017"`, `"1800-2023"` (or `"sv2005"` ... `"sv2023"`). |
 | `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files. |
-| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"` (only whether a macro is defined matters so far). |
+| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"`. |
+| `define_files` | array of strings | `[]` | Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first. |
 
 ## `[lsp]`
 
@@ -1140,6 +1151,7 @@ sv_extensions = ["sv", "svh"]
 sv_standard = "1800-2017"
 include_dirs = []
 defines = []
+define_files = []
 
 [lsp.inlay_hints]
 ports = true

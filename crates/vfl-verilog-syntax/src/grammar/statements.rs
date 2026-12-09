@@ -4,14 +4,14 @@ use super::{ANY_END, is_compound_assign};
 use crate::SyntaxKind::{self, *};
 use crate::parser::Parser;
 
-impl Parser<'_> {
+impl<'t> Parser<'t> {
     /// A declaration or a statement, in a block or a subroutine body.
     pub(crate) fn block_item(&mut self) {
         match self.current() {
             TYPEDEF_KW => self.typedef_decl(),
             PARAMETER_KW | LOCALPARAM_KW => self.param_decl_stmt(),
             IMPORT_KW => self.package_import(),
-            LET_KW => self.opaque_to_semi(OPAQUE_DECL),
+            LET_KW => self.let_decl(),
             // `void'(f());`, `int'(x)` is not a declaration.
             _ if self.nth_at(1, TICK) => self.statement(),
             _ if self.at_declaration() => self.data_decl(LOCAL_DECL),
@@ -45,6 +45,7 @@ impl Parser<'_> {
                 self.finish_node();
             }
             _ => {
+                self.label = None;
                 let checkpoint = self.checkpoint();
                 let kind = self.statement_kind();
                 self.start_at(checkpoint, kind);
@@ -55,25 +56,27 @@ impl Parser<'_> {
 
     /// Parses a statement's tokens and returns the node kind that wraps them.
     fn statement_kind(&mut self) -> SyntaxKind {
+        // `name: begin ... end : name`.
+        let label = self.label.take();
         match self.current() {
             BEGIN_KW => {
                 self.bump();
-                self.end_label();
+                let name = self.end_label().or(label);
                 self.block_items();
                 self.expect(END_KW);
-                self.end_label();
+                self.closing_label(name);
                 BLOCK_STMT
             }
             FORK_KW => {
                 self.bump();
-                self.end_label();
+                let name = self.end_label().or(label);
                 self.block_items();
                 if matches!(self.current(), JOIN_KW | JOIN_ANY_KW | JOIN_NONE_KW) {
                     self.bump();
                 } else {
                     self.error_expected("`join`");
                 }
-                self.end_label();
+                self.closing_label(name);
                 FORK_STMT
             }
             UNIQUE_KW | UNIQUE0_KW | PRIORITY_KW if self.nth_at(1, IF_KW) => {
@@ -302,6 +305,10 @@ impl Parser<'_> {
         }
         while !self.at_eof() && !self.at_set(ANY_END) {
             let progress = self.progress();
+            if self.at_case_item_macro() {
+                self.macro_item();
+                continue;
+            }
             self.start(CASE_ITEM);
             if matches && !self.at(DEFAULT_KW) {
                 // A pattern, kept as is up to the `:`.

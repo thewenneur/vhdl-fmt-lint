@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Verilog macros are expanded** (with `[verilog]` `mode = "full"`): `vfl check`, `vfl lint`
+  and the language server check the code a macro makes, with arguments, default arguments,
+  `` `` `` and `` `" ``, and report what they find at the macro use. Macros that stand for a
+  keyword, a dimension, a type, a parameter list, a case item or the size or digits of a
+  number (`` `W'd1 ``) now parse. `vfl fmt` still formats the text as written.
+- **`define_files` under `[verilog]`**: files whose `` `define ``s are in effect in every
+  file, for projects that compile a `defines.vh` first. The values of `defines`
+  (`"NAME=value"`) are now used, and `` `include `MACRO `` is followed.
+- **Three Verilog rules**: [`verilog/missing-include`](docs/lints.md#verilogmissing-include)
+  (an `` `include `` that is not found), [`verilog/undefined-macro`](docs/lints.md#verilogundefined-macro)
+  (a macro nothing defines) and [`verilog/unchecked-names`](docs/lints.md#verilogunchecked-names)
+  (says when and why the names of a module are not checked).
+- **More SystemVerilog parses**: `bind`, DPI `import`/`export`, `extern` modules and
+  subroutines, `alias`, `let`, `timeunit`/`timeprecision`, `primitive` (UDP) declarations,
+  `matches ... &&&` conditions, and `` `begin_keywords "1364-2001-noconfig" ``. A module
+  bound into another one shows in the hierarchy.
+
+### Changed
+
+- **A file that another Verilog file includes is not checked on its own**: a list of ports
+  or the body of a `case` kept in an include file no longer reports syntax errors.
+- **An end label that does not match is an error** (`endmodule : other`,
+  `end : other`), as the standard has it.
+- **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
+  how to have the file read as SystemVerilog.
+
 ## [0.15.0] - 2026-11-19
 
 ### Added

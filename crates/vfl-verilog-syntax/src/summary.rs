@@ -162,10 +162,77 @@ pub struct Instance {
 
 /// The modules declared at the top level of a file, in order.
 pub fn modules(root: &SyntaxNode) -> Vec<Module> {
-    root.children()
+    let mut modules: Vec<Module> = root
+        .children()
         .filter(|n| n.kind() == SyntaxKind::MODULE_DECL)
         .filter_map(|n| module(&n))
-        .collect()
+        .collect();
+    binds(root, &mut modules);
+    modules
+}
+
+/// The modules of a file parsed with its macros expanded
+/// ([`crate::parse_expanded`]), with their ranges in the file as it is
+/// written.
+pub fn modules_of(parse: &crate::Parse) -> Vec<Module> {
+    let mut modules = modules(&parse.expanded_syntax());
+    if let Some(expanded) = parse.expanded() {
+        let map = |range: &mut TextRange| *range = expanded.range(*range);
+        for module in &mut modules {
+            map(&mut module.name_range);
+            map(&mut module.range);
+            map(&mut module.header);
+            for parameter in &mut module.parameters {
+                map(&mut parameter.name_range);
+                map(&mut parameter.range);
+            }
+            for port in &mut module.ports {
+                map(&mut port.name_range);
+                map(&mut port.range);
+            }
+            for instance in &mut module.instances {
+                map(&mut instance.module_range);
+                map(&mut instance.name_range);
+            }
+        }
+    }
+    modules
+}
+
+/// `bind target checker u (...);`: the instance is one of the target
+/// when that is a module of the file, of the module that holds the `bind`
+/// otherwise.
+fn binds(root: &SyntaxNode, modules: &mut [Module]) {
+    for bind in root.descendants().filter(is_bind) {
+        // `bind top.u_sub ...` binds to an instance: not looked up.
+        let target = bind
+            .first_child()
+            .filter(|n| n.kind() == SyntaxKind::NAME_REF)
+            .and_then(|n| name_token(&n));
+        let Some(bound) = child(&bind, SyntaxKind::INSTANTIATION) else {
+            continue;
+        };
+        let holder = bind
+            .ancestors()
+            .find(|n| n.kind() == SyntaxKind::MODULE_DECL);
+        let holder = holder
+            .and_then(|n| child(&n, SyntaxKind::NAME))
+            .and_then(|n| name_token(&n));
+        let by_name = |name: &Option<SyntaxToken>| {
+            let name = name.as_ref()?.text();
+            modules.iter().position(|m| m.name == name)
+        };
+        if let Some(i) = by_name(&target).or_else(|| by_name(&holder)) {
+            instantiation(&bound, &mut modules[i].instances);
+        }
+    }
+}
+
+fn is_bind(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::OPAQUE_DECL
+        && node
+            .first_token()
+            .is_some_and(|t| t.kind() == SyntaxKind::BIND_KW)
 }
 
 fn module(node: &SyntaxNode) -> Option<Module> {
@@ -230,6 +297,8 @@ fn module(node: &SyntaxNode) -> Option<Module> {
     for inst in node
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::INSTANTIATION)
+        // Those of a `bind` go to its target: see `binds`.
+        .filter(|n| !n.parent().is_some_and(|p| is_bind(&p)))
     {
         instantiation(&inst, &mut instances);
     }

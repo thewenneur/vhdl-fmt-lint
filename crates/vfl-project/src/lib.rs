@@ -23,7 +23,9 @@ pub use order::{CompileOrder, CompileStep, Language, OrderError, compile_order};
 pub use summary::{
     FileSummary, UnitKind, UnitRef, UnitSummary, name_token, simple_name, summarize,
 };
-pub use verilog::{VerilogFile, module_key, parse_verilog, verilog_standard, with_verilog_options};
+pub use verilog::{
+    VerilogFile, included_files, module_key, parse_verilog, verilog_standard, with_verilog_options,
+};
 
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;

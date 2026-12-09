@@ -124,3 +124,29 @@ fn lints_only_the_requested_verilog_files() {
     assert!(stdout.contains("a.v:2:14"), "{stdout}");
     assert!(!stdout.contains("b.v"), "{stdout}");
 }
+
+#[test]
+fn an_included_fragment_is_not_checked_on_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    // A list of ports is not a file that parses, but it is included.
+    std::fs::write(
+        dir.path().join("ports.svh"),
+        "input logic a,\noutput logic y\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("top.sv"),
+        "`define DRIVE(q, d) assign q = d;\n\
+         module top (\n`include \"ports.svh\"\n);\n  `DRIVE(y, a)\nendmodule\n",
+    )
+    .unwrap();
+    for command in ["check", "lint"] {
+        let (ok, stdout, stderr) = vfl(dir.path(), &[command]);
+        assert!(ok && stdout.is_empty(), "{command}: {stdout}{stderr}");
+    }
+    // Once nothing includes it, it is a file like any other.
+    std::fs::write(dir.path().join("top.sv"), "module top;\nendmodule\n").unwrap();
+    let (ok, stdout, stderr) = vfl(dir.path(), &["check"]);
+    assert!(!ok && stdout.contains("ports.svh"), "{stdout}{stderr}");
+}

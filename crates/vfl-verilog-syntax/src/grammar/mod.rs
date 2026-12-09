@@ -52,7 +52,7 @@ const ANY_END: TokenSet = UNIT_END.union(TokenSet::new(&[
 /// Tokens that can be a name.
 const NAME_TOKENS: TokenSet = TokenSet::new(&[IDENT, ESC_IDENT, MACRO_REF, MACRO_CALL]);
 
-impl Parser<'_> {
+impl<'t> Parser<'t> {
     pub(crate) fn source_file(&mut self) {
         self.start_root(SOURCE_FILE);
         while !self.at_eof() {
@@ -95,23 +95,45 @@ impl Parser<'_> {
         }
     }
 
-    /// `: name` after an `end` keyword.
-    pub(crate) fn end_label(&mut self) {
-        if self.at(COLON) {
-            self.start(END_LABEL);
-            self.bump();
-            if self.at_set(NAME_TOKENS) || self.at(NEW_KW) {
-                self.bump_name_token();
-            } else {
-                self.error_expected("identifier");
-            }
-            self.finish_node();
+    /// The name at the cursor when it is a plain identifier, to compare
+    /// with the name after the `end` keyword.
+    pub(crate) fn plain_name(&self) -> Option<&'t str> {
+        matches!(self.current(), IDENT | ESC_IDENT).then(|| self.nth_text(0))
+    }
+
+    /// `: name` after `begin` or `fork`, or after an `end` keyword. Returns
+    /// the name when it is a plain identifier.
+    pub(crate) fn end_label(&mut self) -> Option<&'t str> {
+        self.closing_label(None)
+    }
+
+    /// `: name` after an `end` keyword, which must be the name `open` the
+    /// construct has, when both are plain identifiers.
+    pub(crate) fn closing_label(&mut self, open: Option<&'t str>) -> Option<&'t str> {
+        if !self.at(COLON) {
+            return None;
         }
+        self.start(END_LABEL);
+        self.bump();
+        let name = self.plain_name();
+        if self.at_set(NAME_TOKENS) || self.at(NEW_KW) {
+            if let (Some(open), Some(name)) = (open, name)
+                && open.trim_start_matches('\\') != name.trim_start_matches('\\')
+            {
+                self.error_here(format!("end label `{name}` does not match `{open}`"));
+            }
+            self.bump_name_token();
+        } else {
+            self.error_expected("identifier");
+        }
+        self.finish_node();
+        name
     }
 
     /// `name :` before a statement or an item, if there is one.
     pub(crate) fn opt_label(&mut self) -> bool {
         if matches!(self.current(), IDENT | ESC_IDENT) && self.nth_at(1, COLON) {
+            self.label = self.plain_name();
             self.start(LABEL);
             self.bump();
             self.bump();

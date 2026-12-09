@@ -1,7 +1,9 @@
 //! Lint rules for Verilog and SystemVerilog files.
 //!
-//! The rules read the syntax tree of one file, and what the other Verilog
-//! files of the project declare: packages, compilation-unit declarations,
+//! The rules read the syntax tree of one file, with its macros expanded
+//! when it uses macros (findings in what a macro expands to are reported
+//! at the use of the macro), and what the other Verilog files of the
+//! project declare: packages, compilation-unit declarations,
 //! included files and modules with their ports (a [`Project`]). Rules that
 //! mean the same in both languages share the VHDL rules' ids
 //! (`sema/inferred-latch`, `style/positional-association`); the others
@@ -51,11 +53,13 @@ pub struct Exports {
 }
 
 impl Exports {
-    pub fn new(root: &SyntaxNode, includes: &[String]) -> Exports {
+    pub fn new(parse: &vfl_verilog_syntax::Parse) -> Exports {
         let mut out = Exports {
-            includes: includes.to_vec(),
+            includes: parse.includes().to_vec(),
             ..Exports::default()
         };
+        // What the file declares with its macros expanded.
+        let root = &parse.expanded_syntax();
         let file = Scope::collect(root);
         out.globals = file.decls.iter().map(|d| d.name.clone()).collect();
         out.names.extend(out.globals.iter().cloned());
@@ -101,6 +105,8 @@ pub struct Project<'a> {
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
+    /// The files that another file includes.
+    included: FxHashSet<PathBuf>,
     /// A hash of what every file sees: the globals and the units.
     shared: u64,
 }
@@ -141,14 +147,33 @@ impl<'a> Project<'a> {
         let mut hasher = DefaultHasher::new();
         sorted_globals.hash(&mut hasher);
         sorted_units.hash(&mut hasher);
+        let includes: Vec<(&Path, &[String])> = files
+            .iter()
+            .map(|(path, exports)| (path.as_path(), exports.includes.as_slice()))
+            .collect();
+        let included = vfl_project::included_files(&includes)
+            .into_iter()
+            .zip(&files)
+            .filter(|(included, _)| *included)
+            .map(|(_, (path, _))| path.clone())
+            .collect();
         Project {
             files,
             packages,
             globals,
             units,
             modules,
+            included,
             shared: hasher.finish(),
         }
+    }
+
+    /// Whether `path` is a file that another file includes. One that does
+    /// not parse alone is a piece of the code of the file that includes
+    /// it (the items of an `enum`, the statements of a block): its syntax
+    /// errors are not reported.
+    pub fn included(&self, path: &Path) -> bool {
+        self.included.contains(path)
     }
 
     /// The file `name` (as written after `` `include ``) names.
@@ -168,10 +193,12 @@ impl<'a> Project<'a> {
         self.modules.get(name).copied().flatten()
     }
 
-    /// A hash of what a file's findings depend on beyond its own text.
-    pub fn dependencies(&self, exports: &Exports) -> u64 {
+    /// A hash of what the findings of the file at `path` depend on beyond
+    /// its own text.
+    pub fn dependencies(&self, path: &Path, exports: &Exports) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.shared.hash(&mut hasher);
+        self.included(path).hash(&mut hasher);
         for package in &exports.imports {
             self.packages.get(package).hash(&mut hasher);
         }
@@ -186,9 +213,12 @@ impl<'a> Project<'a> {
 }
 
 /// What the rules need to know about one file.
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub text: &'a str,
     pub root: &'a SyntaxNode,
+    /// The file as parsed: `root` is its tree.
+    pub parse: &'a vfl_verilog_syntax::Parse,
     pub path: &'a Path,
     pub includes: &'a [String],
     pub project: &'a Project<'a>,
@@ -229,6 +259,87 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
     {
         crate::style::lines(ctx.text, ctx.max_line_length, ctx.indent, &enabled, out);
     }
+    preprocessor(ctx, &enabled, out);
+    // The other rules read the code that is compiled: with its macros
+    // expanded, when it uses macros.
+    let Some(expanded) = ctx.parse.expanded() else {
+        check_code(ctx, &enabled, out);
+        return;
+    };
+    let root = expanded.syntax();
+    let code = Context {
+        text: expanded.text(),
+        root: &root,
+        ..*ctx
+    };
+    let mut findings = Vec::new();
+    check_code(&code, &enabled, &mut findings);
+    // A finding in what a macro expands to is reported at the use of the
+    // macro, once, and cannot be fixed there.
+    let mut seen = FxHashSet::default();
+    for mut finding in findings {
+        let written = expanded.written(finding.range);
+        finding.range = expanded.range(finding.range);
+        if !written {
+            finding.rename = None;
+            if !seen.insert((finding.rule, finding.range, finding.message.clone())) {
+                continue;
+            }
+        }
+        finding.fix = finding
+            .fix
+            .filter(|fix| fix.edits.iter().all(|e| expanded.written(e.range)));
+        for edit in finding.fix.iter_mut().flat_map(|fix| &mut fix.edits) {
+            edit.range = expanded.range(edit.range);
+        }
+        out.push(finding);
+    }
+}
+
+/// What the preprocessor could not resolve: files and macros.
+fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+    let missing = ctx.parse.missing_includes();
+    if enabled("verilog/missing-include") {
+        for (name, range) in missing {
+            let direct = ctx.text[*range].contains(name.as_str());
+            let through = if direct {
+                ""
+            } else {
+                ", which a file included here includes,"
+            };
+            out.push(Finding::new(
+                "verilog/missing-include",
+                *range,
+                format!(
+                    "`{name}`{through} is not in the directory of the file that includes it \
+                     nor in the `include_dirs` of `[verilog]`"
+                ),
+            ));
+        }
+    }
+    // A file that was not found may define them.
+    if enabled("verilog/undefined-macro") && missing.is_empty() {
+        let mut seen = FxHashSet::default();
+        for range in ctx.parse.undefined_macros() {
+            let name = &ctx.text[*range];
+            if seen.insert(name) {
+                out.push(Finding::new(
+                    "verilog/undefined-macro",
+                    *range,
+                    format!(
+                        "the macro `{}` is not defined: no `` `define `` before it in the file \
+                         or in a file it includes, and none in `defines` or `define_files` of \
+                         `[verilog]`",
+                        name.trim_start_matches('`')
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+/// The rules that read the code of the file: `ctx.root` and `ctx.text`.
+fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let units: Vec<SyntaxNode> = ctx
         .root
         .descendants()
@@ -257,11 +368,11 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
             uses,
             implicit: FxHashSet::default(),
         };
-        names::check(&mut unit, &enabled, out);
-        procedures::check(&unit, &enabled, out);
-        fsm::check(&unit, &enabled, out);
-        width::check(&unit, &enabled, out);
-        instances::check(&unit, &enabled, out);
+        names::check(&mut unit, enabled, out);
+        procedures::check(&unit, enabled, out);
+        fsm::check(&unit, enabled, out);
+        width::check(&unit, enabled, out);
+        instances::check(&unit, enabled, out);
     }
 }
 

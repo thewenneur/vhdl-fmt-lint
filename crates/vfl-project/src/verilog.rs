@@ -3,7 +3,8 @@
 //! modules.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use vfl_config::{Config, VerilogStandard};
 use vfl_sema::{ForeignModule, ForeignObject, Mode};
@@ -43,7 +44,8 @@ impl VerilogFile {
         standard: VerilogStandard,
     ) -> Self {
         let parse = parse_verilog(&path, &text, config, root, standard);
-        let modules: Arc<[Module]> = summary::modules(&parse.syntax()).into();
+        // What the file declares is read with its macros expanded.
+        let modules: Arc<[Module]> = summary::modules_of(&parse).into();
         let summary = file_summary(&modules);
         let foreign = modules.iter().map(foreign_module).collect();
         VerilogFile {
@@ -77,9 +79,10 @@ pub fn verilog_standard(config: &Config, path: &Path) -> Option<VerilogStandard>
         .and_then(|e| config.verilog.standard_for_extension(e))
 }
 
-/// Parses a Verilog or SystemVerilog file, reading the files it includes
-/// (for the macros they define) from its directory and the configured
-/// include directories, relative to `root`.
+/// Parses a Verilog or SystemVerilog file, as written and with its macros
+/// expanded, reading the files it includes (for the macros they define)
+/// from its directory and the configured include directories, relative to
+/// `root`.
 pub fn parse_verilog(
     path: &Path,
     text: &str,
@@ -88,8 +91,85 @@ pub fn parse_verilog(
     standard: VerilogStandard,
 ) -> vfl_verilog_syntax::Parse {
     with_verilog_options(path, config, root, standard, |options| {
-        vfl_verilog_syntax::parse_with(text, options)
+        vfl_verilog_syntax::parse_expanded(text, options)
     })
+}
+
+/// Which of `files`, each with the names it includes, another of them
+/// includes: a name is taken for the files whose path ends with it, as
+/// the include directories are not searched.
+pub fn included_files(files: &[(&Path, &[String])]) -> Vec<bool> {
+    let mut by_name: std::collections::HashMap<&std::ffi::OsStr, Vec<usize>> = Default::default();
+    for (i, (path, _)) in files.iter().enumerate() {
+        if let Some(name) = path.file_name() {
+            by_name.entry(name).or_default().push(i);
+        }
+    }
+    let mut included = vec![false; files.len()];
+    for (i, (_, includes)) in files.iter().enumerate() {
+        for include in includes.iter() {
+            let wanted = Path::new(include.trim_start_matches("./"));
+            let candidates = wanted.file_name().and_then(|name| by_name.get(name));
+            for &j in candidates.into_iter().flatten() {
+                if j != i && files[j].0.ends_with(wanted) {
+                    included[j] = true;
+                }
+            }
+        }
+    }
+    included
+}
+
+/// The macros of the `[verilog]` `define_files`, read when first asked
+/// for and again when one of the files changes.
+fn predefined(config: &Config, root: &Path) -> Option<Arc<vfl_verilog_syntax::Predefined>> {
+    type Key = (Vec<(PathBuf, Option<SystemTime>)>, Vec<String>, Vec<String>);
+    type Cache = Vec<(Key, Arc<vfl_verilog_syntax::Predefined>)>;
+    static CACHE: Mutex<Cache> = Mutex::new(Vec::new());
+    if config.verilog.define_files.is_empty() {
+        return None;
+    }
+    let files = (config.verilog.define_files.iter())
+        .map(|file| {
+            let path = root.join(file);
+            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            (path, modified)
+        })
+        .collect();
+    let key: Key = (
+        files,
+        config.verilog.defines.clone(),
+        config.verilog.include_dirs.clone(),
+    );
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, predefined)) = cache.iter().find(|(k, _)| *k == key) {
+        return Some(predefined.clone());
+    }
+    // A file that cannot be read defines nothing.
+    let texts: Vec<String> = (key.0.iter())
+        .filter_map(|(path, _)| std::fs::read(path).ok())
+        .map(|bytes| decode(bytes).0)
+        .collect();
+    // What they include is looked for next to them, then in the include
+    // directories.
+    let dirs = key.0.iter().filter_map(|(path, _)| path.parent());
+    let search: Vec<PathBuf> = dirs
+        .map(Path::to_owned)
+        .chain(config.verilog.include_dirs.iter().map(|d| root.join(d)))
+        .collect();
+    let read = |name: &str| read_include(&search, name);
+    let options = vfl_verilog_syntax::Options {
+        defines: &config.verilog.defines,
+        include: Some(&read),
+        ..Default::default()
+    };
+    let predefined = Arc::new(vfl_verilog_syntax::predefine(&texts, &options));
+    // A few configs at most are in use at once.
+    if cache.len() >= 8 {
+        cache.remove(0);
+    }
+    cache.push((key, predefined.clone()));
+    Some(predefined)
 }
 
 /// Calls `f` with the options a Verilog or SystemVerilog file is parsed
@@ -111,19 +191,29 @@ pub fn with_verilog_options<R>(
     let search: Vec<PathBuf> = std::iter::once(dir)
         .chain(config.verilog.include_dirs.iter().map(|d| root.join(d)))
         .collect();
-    let read = |name: &str| -> Option<String> {
-        search
-            .iter()
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|bytes| decode(bytes).0)
-    };
+    let read = |name: &str| read_include(&search, name);
+    let predefined = predefined(config, root);
     f(&vfl_verilog_syntax::Options {
         standard,
-        defines: &config.verilog.defines,
+        // The predefined macros hold those of `defines`.
+        defines: match predefined {
+            Some(_) => &[],
+            None => &config.verilog.defines,
+        },
         include: Some(&read),
+        predefined: predefined.as_deref(),
     })
+}
+
+/// The text of the file `name` in the first directory of `search` that has
+/// it.
+fn read_include(search: &[PathBuf], name: &str) -> Option<String> {
+    search
+        .iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|bytes| decode(bytes).0)
 }
 
 /// The modules as entities, and the modules they instantiate as implied
@@ -200,5 +290,42 @@ fn foreign_module(module: &Module) -> ForeignModule {
                 declaration: p.declaration(),
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_another_file_includes() {
+        let includes = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let top = includes(&["defs.svh", "./parts/body.svh"]);
+        let none = includes(&[]);
+        let files: Vec<(&Path, &[String])> = vec![
+            (Path::new("/p/rtl/top.sv"), &top),
+            (Path::new("/p/rtl/defs.svh"), &none),
+            (Path::new("/p/rtl/parts/body.svh"), &none),
+            (Path::new("/p/other/body.svh"), &none),
+        ];
+        assert_eq!(included_files(&files), [false, true, true, false]);
+    }
+
+    #[test]
+    fn define_files_give_their_macros_to_every_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("defs.svh"), "`define WIDTH 8\n").unwrap();
+        let text = "module m (input logic [`WIDTH-1:0] a);\nendmodule\n";
+        let parse = |config: &Config| {
+            let path = dir.path().join("m.sv");
+            parse_verilog(&path, text, config, dir.path(), VerilogStandard::Sv2023)
+        };
+        let mut config = Config::default();
+        assert_eq!(parse(&config).undefined_macros().len(), 1);
+        config.verilog.define_files = vec!["defs.svh".into()];
+        assert!(parse(&config).undefined_macros().is_empty());
+        // The file is read again when it changes.
+        std::fs::remove_file(dir.path().join("defs.svh")).unwrap();
+        assert_eq!(parse(&config).undefined_macros().len(), 1);
     }
 }

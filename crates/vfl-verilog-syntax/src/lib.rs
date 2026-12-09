@@ -8,9 +8,13 @@
 //! The preprocessor is not run as a separate pass. Compiler directives stay
 //! in the tree as trivia tokens, and code in a conditional branch that is
 //! not compiled (`` `ifdef `` of an undefined macro) becomes one `INACTIVE`
-//! trivia token. Macro uses are not expanded: a macro is parsed as an
-//! expression where an expression goes, and as an item or a statement where
-//! those go, which covers how macros are used in practice.
+//! trivia token. Macro uses stay in the tree as they are written: a macro
+//! is parsed as an expression where an expression goes, as an item or a
+//! statement where those go, and as what its definition stands for when
+//! that is a type, a dimension, a keyword or an operator.
+//!
+//! [`parse_expanded`] also parses the text with its macros expanded, for
+//! what the code means: see [`Expanded`].
 //!
 //! The grammar covers Verilog (IEEE 1364) and the synthesizable part of
 //! SystemVerilog (IEEE 1800): modules, interfaces, packages, programs,
@@ -38,7 +42,7 @@ mod syntax_kind;
 use std::fmt;
 use std::str::FromStr;
 
-pub use lexer::{Token, lex};
+pub use lexer::{Predefined, Token, lex, predefine};
 pub use parser::TokenSet;
 pub use rowan::{GreenNode, TextRange, TextSize};
 pub use syntax_kind::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, Verilog};
@@ -157,6 +161,8 @@ pub struct Options<'a> {
     /// macros that take arguments from those that don't. Without it,
     /// included files are not read.
     pub include: Option<IncludeReader<'a>>,
+    /// The macros of the headers that are in effect in every file.
+    pub predefined: Option<&'a Predefined>,
 }
 
 /// The result of parsing a file: a syntax tree and the errors found.
@@ -165,6 +171,82 @@ pub struct Parse {
     green: GreenNode,
     errors: Vec<SyntaxError>,
     includes: Vec<String>,
+    missing_includes: Vec<(String, TextRange)>,
+    undefined_macros: Vec<TextRange>,
+    expanded: Option<std::sync::Arc<Expanded>>,
+}
+
+/// A file with its macro uses replaced by what they stand for: the code
+/// the compiler sees. Its tree is not the file's text; [`Expanded::range`]
+/// gives where in the file a range of it comes from. Each line of the
+/// file is one line of it, so line numbers are the same in both.
+#[derive(Debug)]
+pub struct Expanded {
+    green: GreenNode,
+    text: String,
+    map: Vec<lexer::Segment>,
+}
+
+impl Expanded {
+    /// The root `SOURCE_FILE` node of the expanded text.
+    pub fn syntax(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// The expanded text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The segment that holds `offset`.
+    fn segment(&self, offset: u32) -> lexer::Segment {
+        let after = self.map.partition_point(|s| s.expanded <= offset);
+        self.map[after.saturating_sub(1)]
+    }
+
+    /// Where `range` of the expanded text is in the file. What a macro
+    /// expands to is at the use of the macro, as a whole.
+    pub fn range(&self, range: TextRange) -> TextRange {
+        let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+        let first = self.segment(start);
+        let start = match first.use_end {
+            0 => first.original + (start - first.expanded),
+            _ => first.original,
+        };
+        if range.is_empty() {
+            // A place in an expansion is after the use, unless it is
+            // where the expansion starts.
+            let after = first.use_end != 0 && u32::from(range.start()) > first.expanded;
+            let at = if after { first.use_end } else { start };
+            return TextRange::empty(at.into());
+        }
+        let last = self.segment(end - 1);
+        let end = match last.use_end {
+            0 => last.original + (end - last.expanded),
+            use_end => use_end,
+        };
+        TextRange::new(start.into(), end.max(start).into())
+    }
+
+    /// Whether `range` of the expanded text is the file's text as
+    /// written: no part of it comes from a macro.
+    pub fn written(&self, range: TextRange) -> bool {
+        self.macro_use(range).is_none()
+    }
+
+    /// The first macro use of the file that `range` of the expanded text
+    /// holds a part of the expansion of.
+    pub fn macro_use(&self, range: TextRange) -> Option<TextRange> {
+        let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+        let first = self.map.partition_point(|s| s.expanded <= start);
+        let last = self
+            .map
+            .partition_point(|s| s.expanded < end.max(start + 1));
+        self.map[first.saturating_sub(1)..last]
+            .iter()
+            .find(|s| s.use_end != 0)
+            .map(|s| TextRange::new(s.original.into(), s.use_end.into()))
+    }
 }
 
 impl Parse {
@@ -177,9 +259,37 @@ impl Parse {
         &self.green
     }
 
-    /// Lexer and parser errors, sorted by position.
+    /// Lexer and parser errors, sorted by position. With
+    /// [`parse_expanded`], the parser errors are those of the code with
+    /// its macros expanded.
     pub fn errors(&self) -> &[SyntaxError] {
         &self.errors
+    }
+
+    /// The code with its macros expanded, when [`parse_expanded`] found
+    /// macro uses to expand.
+    pub fn expanded(&self) -> Option<&Expanded> {
+        self.expanded.as_deref()
+    }
+
+    /// The tree to read the meaning of the code from: with macros
+    /// expanded when there is one, as written otherwise.
+    pub fn expanded_syntax(&self) -> SyntaxNode {
+        self.expanded()
+            .map_or_else(|| self.syntax(), Expanded::syntax)
+    }
+
+    /// The included files that were not found, each with the range of the
+    /// `` `include `` of the file that leads to it. Empty when included
+    /// files are not read.
+    pub fn missing_includes(&self) -> &[(String, TextRange)] {
+        &self.missing_includes
+    }
+
+    /// The uses of macros that no `` `define `` before them defines, in
+    /// the file or in the files it includes.
+    pub fn undefined_macros(&self) -> &[TextRange] {
+        &self.undefined_macros
     }
 
     /// The names written after `` `include `` in the file, and in the files
@@ -208,10 +318,47 @@ pub fn parse(text: &str, standard: Standard) -> Parse {
 
 /// Parses a whole file.
 pub fn parse_with(text: &str, options: &Options) -> Parse {
-    let lexed = lex(text, options);
-    let mut parser = parser::Parser::new(text, &lexed.tokens);
+    parse_lexed(text, options, lex(text, options))
+}
+
+/// Parses a whole file, and the file with its macros expanded when it
+/// uses macros: see [`Parse::expanded`]. The tree of [`Parse::syntax`] is
+/// the one [`parse_with`] gives.
+pub fn parse_expanded(text: &str, options: &Options) -> Parse {
+    parse_lexed(text, options, lexer::lex_expanded(text, options))
+}
+
+fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed) -> Parse {
+    let standard = options.standard;
+    let mut parser = parser::Parser::new(text, &lexed.tokens, &lexed.shapes, standard);
     parser.source_file();
-    let (green, parse_errors) = parser.finish();
+    let (green, mut parse_errors) = parser.finish();
+    let expanded = lexed.expanded.map(|expansion| {
+        let mut parser = parser::Parser::new(&expansion.text, &expansion.tokens, &[], standard);
+        parser.source_file();
+        let (green, errors) = parser.finish();
+        let expanded = Expanded {
+            green,
+            text: expansion.text,
+            map: expansion.map,
+        };
+        // The errors of the code that is compiled, where the file has it.
+        parse_errors = errors;
+        for error in &mut parse_errors {
+            if let Some(macro_use) = expanded.macro_use(error.range) {
+                let name = text[macro_use]
+                    .split(|c: char| {
+                        !(c == '`' || c == '$' || c == '_' || c.is_ascii_alphanumeric())
+                    })
+                    .next()
+                    .unwrap_or_default();
+                error.message = format!("{} (in the expansion of `` {name} ``)", error.message);
+            }
+            error.range = expanded.range(error.range);
+        }
+        parse_errors.dedup();
+        std::sync::Arc::new(expanded)
+    });
     let mut errors = lexed.errors;
     errors.extend(parse_errors);
     errors.sort_by_key(|e| (e.range.start(), e.range.end()));
@@ -219,6 +366,9 @@ pub fn parse_with(text: &str, options: &Options) -> Parse {
         green,
         errors,
         includes: lexed.includes,
+        missing_includes: lexed.missing_includes,
+        undefined_macros: lexed.undefined_macros,
+        expanded,
     }
 }
 

@@ -13,9 +13,13 @@ use crate::Finding;
 use crate::naming::Convention;
 
 pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
-    implicit_nets(unit, enabled, out);
+    let visible = Visible::new(unit);
+    if enabled("verilog/unchecked-names") {
+        unchecked(unit, &visible, out);
+    }
+    implicit_nets(unit, &visible, enabled, out);
     if enabled(codes::UNRESOLVED_NAME) {
-        unresolved(unit, out);
+        unresolved(unit, &visible, out);
     }
     if enabled(codes::DUPLICATE_DECLARATION) {
         duplicates(unit, out);
@@ -28,62 +32,136 @@ pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fin
 
 /// Whether the unit sees a declaration of `name` beyond its own: from the
 /// compilation unit, a package, an included file or another unit.
-struct Visible<'a> {
-    unit: &'a Unit<'a>,
+struct Visible {
     file: FxHashSet<String>,
     /// Some names may come from where the rules cannot see.
     open: bool,
+    /// The first package the unit imports and the first file it includes
+    /// that the project does not have.
+    package: Option<String>,
+    include: Option<String>,
 }
 
-impl<'a> Visible<'a> {
-    fn new(unit: &'a Unit<'a>) -> Visible<'a> {
+impl Visible {
+    fn new(unit: &Unit) -> Visible {
         let project = unit.ctx.project;
         let mut file = FxHashSet::default();
         let mut open = unit.scope.open;
+        let mut package = None;
+        let mut include = None;
         let file_scope = scope::Scope::collect(unit.ctx.root);
         file.extend(file_scope.decls.iter().map(|d| d.name.clone()));
         file.extend(file_scope.hidden.iter().cloned());
-        for package in file_scope.imports.iter().chain(&unit.scope.imports) {
-            match project.packages.get(package) {
+        for name in file_scope.imports.iter().chain(&unit.scope.imports) {
+            match project.packages.get(name) {
                 Some(names) => file.extend(names.iter().cloned()),
-                None => open = true,
+                None => {
+                    open = true;
+                    package.get_or_insert_with(|| name.clone());
+                }
             }
         }
-        for include in unit.ctx.includes {
-            match project.include(include) {
+        for name in unit.ctx.includes {
+            match project.include(name) {
                 Some(exports) => file.extend(exports.names.iter().cloned()),
-                None => open = true,
+                None => {
+                    open = true;
+                    include.get_or_insert_with(|| name.clone());
+                }
             }
         }
-        Visible { unit, file, open }
+        Visible {
+            file,
+            open,
+            package,
+            include,
+        }
     }
 
-    fn declared(&self, name: &str) -> bool {
-        let project = self.unit.ctx.project;
-        self.unit.scope.by_name.contains_key(name)
-            || self.unit.scope.hidden.contains(name)
-            || self.unit.implicit.contains(name)
+    fn declared(&self, unit: &Unit, name: &str) -> bool {
+        let project = unit.ctx.project;
+        unit.scope.by_name.contains_key(name)
+            || unit.scope.hidden.contains(name)
+            || unit.implicit.contains(name)
             || self.file.contains(name)
             || project.globals.contains(name)
             || project.units.contains(name)
     }
 }
 
+/// Says why the names of the unit are not checked, where the cause is.
+fn unchecked(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
+    if !visible.open {
+        return;
+    }
+    let root = unit.ctx.root;
+    let tokens = |node: &SyntaxNode| {
+        node.descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+    };
+    // A macro where a declaration goes, a package, then a file.
+    let item = unit.node.descendants().find(|n| {
+        n.kind() == K::MACRO_ITEM
+            && (n.parent()).is_some_and(|p| is_unit(p.kind()) || p.kind() == K::GENERATE_BLOCK)
+    });
+    let cause = if let Some(token) = item.as_ref().and_then(|n| n.first_token()) {
+        let what = format!("{} may declare names", token.text());
+        Some((token.text_range(), what))
+    } else if let Some(package) = &visible.package {
+        let import = tokens(root).find(|t| {
+            t.text() == package && t.parent().is_some_and(|p| p.kind() == K::IMPORT_ITEM)
+        });
+        let what = format!("no file of the project declares the package `{package}`");
+        import.map(|t| (t.text_range(), what))
+    } else if let Some(include) = &visible.include {
+        let directive = tokens(root).find(|t| {
+            t.kind() == K::DIRECTIVE
+                && t.text().starts_with("`include")
+                && t.text().contains(include.as_str())
+        });
+        let what = format!("no file of the project is the included file `{include}`");
+        directive.map(|t| (t.text_range(), what))
+    } else {
+        None
+    };
+    let Some(name) = scope::name_token(&unit.node) else {
+        return;
+    };
+    // A file included by an included file is reported at the unit.
+    let (range, what) = cause.unwrap_or_else(|| {
+        let include = visible.include.as_deref().unwrap_or_default();
+        let what = format!("no file of the project is the included file `{include}`");
+        (name.text_range(), what)
+    });
+    out.push(Finding::new(
+        "verilog/unchecked-names",
+        range,
+        format!("the names of `{}` are not checked: {what}", name.text()),
+    ));
+}
+
 /// Names nothing declares where they declare an implicit net: connected
 /// to a port, or the target of a continuous assignment.
-fn implicit_nets(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+fn implicit_nets(
+    unit: &mut Unit,
+    visible: &Visible,
+    enabled: &impl Fn(&str) -> bool,
+    out: &mut Vec<Finding>,
+) {
     let directives = nettype_directives(unit.ctx.root);
     if nettype_none(&directives, unit.node.text_range().start()) {
         return;
     }
     let mut found: Vec<(String, TextRange)> = Vec::new();
     {
-        let visible = Visible::new(unit);
         if visible.open {
             return;
         }
         for u in &unit.uses {
-            if !u.checked || visible.declared(&u.name) || found.iter().any(|(n, _)| *n == u.name) {
+            if !u.checked
+                || visible.declared(unit, &u.name)
+                || found.iter().any(|(n, _)| *n == u.name)
+            {
                 continue;
             }
             let Some(parent) = u.node.parent() else {
@@ -116,8 +194,7 @@ fn implicit_nets(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec
     }
 }
 
-fn unresolved(unit: &Unit, out: &mut Vec<Finding>) {
-    let visible = Visible::new(unit);
+fn unresolved(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
     if visible.open {
         return;
     }
@@ -127,7 +204,10 @@ fn unresolved(unit: &Unit, out: &mut Vec<Finding>) {
         let keyword = K::keyword(&u.name, vfl_verilog_syntax::Standard::Sv2023).is_some();
         // `a.find(x) with (item > 0)`: the iterator an array method names.
         let iterator = u.name == "item" && u.node.ancestors().any(|a| a.kind() == K::WITH_CLAUSE);
-        if u.checked && !keyword && !iterator && !visible.declared(&u.name) {
+        // `randomize(x)` with no scope is `std::randomize` (1800-2017 18.12).
+        let std =
+            u.name == "randomize" && u.node.parent().is_some_and(|p| p.kind() == K::CALL_EXPR);
+        if u.checked && !keyword && !iterator && !std && !visible.declared(unit, &u.name) {
             out.push(Finding::new(
                 codes::UNRESOLVED_NAME,
                 u.range,

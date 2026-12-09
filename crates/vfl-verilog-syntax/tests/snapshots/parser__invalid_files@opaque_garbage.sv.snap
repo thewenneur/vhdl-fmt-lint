@@ -1,0 +1,105 @@
+---
+source: crates/vfl-verilog-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-verilog-syntax/tests/data/err/opaque_garbage.sv
+---
+SOURCE_FILE@0..195
+  MODULE_DECL@0..194
+    MODULE_KW@0..6 "module"
+    WHITESPACE@6..7 " "
+    NAME@7..8
+      IDENT@7..8 "m"
+    SEMI@8..9 ";"
+    WHITESPACE@9..12 "\n  "
+    PRIMITIVE_DECL@12..67
+      PRIMITIVE_KW@12..21 "primitive"
+      WHITESPACE@21..22 " "
+      NAME@22..25
+        IDENT@22..25 "foo"
+      WHITESPACE@25..26 " "
+      IDENT@26..29 "bar"
+      WHITESPACE@29..30 " "
+      IDENT@30..33 "baz"
+      WHITESPACE@33..34 " "
+      SEMI@34..35 ";"
+      WHITESPACE@35..36 " "
+      IDENT@36..43 "garbage"
+      WHITESPACE@43..44 " "
+      IDENT@44..50 "tokens"
+      WHITESPACE@50..51 " "
+      LPAREN@51..52 "("
+      LPAREN@52..53 "("
+      LPAREN@53..54 "("
+      WHITESPACE@54..55 " "
+      ENDPRIMITIVE_KW@55..67 "endprimitive"
+    WHITESPACE@67..70 "\n  "
+    OPAQUE_DECL@70..89
+      BIND_KW@70..74 "bind"
+      WHITESPACE@74..75 " "
+      NAME_REF@75..79
+        IDENT@75..79 "what"
+      WHITESPACE@79..80 " "
+      INSTANTIATION@80..89
+        NAME_REF@80..84
+          IDENT@80..84 "ever"
+        WHITESPACE@84..85 " "
+        INSTANCE@85..88
+          LPAREN@85..86 "("
+          CONNECTION@86..88
+            PAREN_EXPR@86..88
+              LPAREN@86..87 "("
+              PAREN_EXPR@87..88
+                LPAREN@87..88 "("
+        SEMI@88..89 ";"
+    WHITESPACE@89..92 "\n  "
+    EXTERN_DECL@92..108
+      EXTERN_KW@92..98 "extern"
+      WHITESPACE@98..99 " "
+      FUNCTION_KW@99..107 "function"
+      DATA_TYPE@107..107
+      NAME@107..107
+      SEMI@107..108 ";"
+    WHITESPACE@108..111 "\n  "
+    DPI_DECL@111..125
+      IMPORT_KW@111..117 "import"
+      WHITESPACE@117..118 " "
+      STRING_LITERAL@118..125 "\"DPI-C\""
+    WHITESPACE@125..126 " "
+    DATA_DECL@126..144
+      DATA_TYPE@126..134
+        NAME_REF@126..134
+          IDENT@126..134 "whatever"
+      WHITESPACE@134..135 " "
+      DECLARATOR@135..143
+        NAME@135..143
+          IDENT@135..143 "nonsense"
+      SEMI@143..144 ";"
+    WHITESPACE@144..147 "\n  "
+    TIMEUNIT_DECL@147..168
+      TIMEUNIT_KW@147..155 "timeunit"
+      WHITESPACE@155..156 " "
+      ERROR@156..168
+        IDENT@156..161 "bogus"
+        WHITESPACE@161..162 " "
+        IDENT@162..167 "stuff"
+        SEMI@167..168 ";"
+    WHITESPACE@168..171 "\n  "
+    OPAQUE_DECL@171..177
+      ALIAS_KW@171..176 "alias"
+      SEMI@176..177 ";"
+    WHITESPACE@177..180 "\n  "
+    OPAQUE_DECL@180..184
+      LET_KW@180..183 "let"
+      SEMI@183..184 ";"
+    WHITESPACE@184..185 "\n"
+    ENDMODULE_KW@185..194 "endmodule"
+  WHITESPACE@194..195 "\n"
+
+errors:
+  25..25: expected `;`, found `bar`
+  88..88: expected expression, found `;`
+  107..107: expected data type, found `;`
+  125..125: expected `function` or `task`, found `whatever`
+  155..155: expected time literal, found `bogus`
+  176..176: expected expression, found `;`
+  183..183: expected identifier, found `;`

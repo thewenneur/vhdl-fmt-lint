@@ -7,6 +7,7 @@
 
 mod fsm;
 mod instances;
+mod macros;
 mod names;
 mod procedures;
 mod style;
@@ -63,7 +64,7 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
     let exports: Vec<(PathBuf, Arc<Exports>)> = parsed
         .iter()
         .map(|f| {
-            let exports = Exports::new(&f.parse.syntax(), f.parse.includes());
+            let exports = Exports::new(&f.parse);
             (f.path.clone(), Arc::new(exports))
         })
         .collect();
@@ -77,6 +78,7 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
         let ctx = Context {
             text: &file.text,
             root: &root,
+            parse: &file.parse,
             path: &file.path,
             includes: file.parse.includes(),
             project: &project,

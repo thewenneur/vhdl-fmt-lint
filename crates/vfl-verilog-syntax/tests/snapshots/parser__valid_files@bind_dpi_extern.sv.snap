@@ -1,0 +1,717 @@
+---
+source: crates/vfl-verilog-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-verilog-syntax/tests/data/ok/bind_dpi_extern.sv
+---
+SOURCE_FILE@0..1373
+  LINE_COMMENT@0..71 "// Constructs that were kept as tokens: `bind`, DPI, `extern`, `alias`,"
+  WHITESPACE@71..72 "\n"
+  LINE_COMMENT@72..124 "// `let`, `timeunit`, and the header of a primitive."
+  WHITESPACE@124..125 "\n"
+  TIMEUNIT_DECL@125..144
+    TIMEUNIT_KW@125..133 "timeunit"
+    WHITESPACE@133..134 " "
+    TIME_LITERAL@134..137 "1ns"
+    WHITESPACE@137..138 " "
+    SLASH@138..139 "/"
+    WHITESPACE@139..140 " "
+    TIME_LITERAL@140..143 "1ps"
+    SEMI@143..144 ";"
+  WHITESPACE@144..145 "\n"
+  TIMEUNIT_DECL@145..163
+    TIMEPRECISION_KW@145..158 "timeprecision"
+    WHITESPACE@158..159 " "
+    TIME_LITERAL@159..162 "1ps"
+    SEMI@162..163 ";"
+  WHITESPACE@163..165 "\n\n"
+  DPI_DECL@165..225
+    IMPORT_KW@165..171 "import"
+    WHITESPACE@171..172 " "
+    STRING_LITERAL@172..179 "\"DPI-C\""
+    WHITESPACE@179..180 " "
+    FUNCTION_KW@180..188 "function"
+    WHITESPACE@188..189 " "
+    DATA_TYPE@189..192
+      INT_KW@189..192 "int"
+    WHITESPACE@192..193 " "
+    NAME@193..198
+      IDENT@193..198 "c_add"
+    PORT_LIST@198..224
+      LPAREN@198..199 "("
+      PORT@199..210
+        INPUT_KW@199..204 "input"
+        WHITESPACE@204..205 " "
+        DATA_TYPE@205..208
+          INT_KW@205..208 "int"
+        WHITESPACE@208..209 " "
+        NAME@209..210
+          IDENT@209..210 "a"
+      COMMA@210..211 ","
+      WHITESPACE@211..212 " "
+      PORT@212..223
+        INPUT_KW@212..217 "input"
+        WHITESPACE@217..218 " "
+        DATA_TYPE@218..221
+          INT_KW@218..221 "int"
+        WHITESPACE@221..222 " "
+        NAME@222..223
+          IDENT@222..223 "b"
+      RPAREN@223..224 ")"
+    SEMI@224..225 ";"
+  WHITESPACE@225..226 "\n"
+  DPI_DECL@226..272
+    IMPORT_KW@226..232 "import"
+    WHITESPACE@232..233 " "
+    STRING_LITERAL@233..240 "\"DPI-C\""
+    WHITESPACE@240..241 " "
+    PURE_KW@241..245 "pure"
+    WHITESPACE@245..246 " "
+    FUNCTION_KW@246..254 "function"
+    WHITESPACE@254..255 " "
+    DATA_TYPE@255..259
+      REAL_KW@255..259 "real"
+    WHITESPACE@259..260 " "
+    NAME@260..265
+      IDENT@260..265 "c_sin"
+    PORT_LIST@265..271
+      LPAREN@265..266 "("
+      PORT@266..270
+        DATA_TYPE@266..270
+          REAL_KW@266..270 "real"
+      RPAREN@270..271 ")"
+    SEMI@271..272 ";"
+  WHITESPACE@272..273 "\n"
+  DPI_DECL@273..344
+    IMPORT_KW@273..279 "import"
+    WHITESPACE@279..280 " "
+    STRING_LITERAL@280..287 "\"DPI-C\""
+    WHITESPACE@287..288 " "
+    CONTEXT_KW@288..295 "context"
+    WHITESPACE@295..296 " "
+    IDENT@296..302 "c_name"
+    WHITESPACE@302..303 " "
+    EQ@303..304 "="
+    WHITESPACE@304..305 " "
+    TASK_KW@305..309 "task"
+    WHITESPACE@309..310 " "
+    NAME@310..316
+      IDENT@310..316 "c_task"
+    PORT_LIST@316..343
+      LPAREN@316..317 "("
+      PORT@317..328
+        INPUT_KW@317..322 "input"
+        WHITESPACE@322..323 " "
+        DATA_TYPE@323..326
+          INT_KW@323..326 "int"
+        WHITESPACE@326..327 " "
+        NAME@327..328
+          IDENT@327..328 "a"
+      COMMA@328..329 ","
+      WHITESPACE@329..330 " "
+      PORT@330..342
+        OUTPUT_KW@330..336 "output"
+        WHITESPACE@336..337 " "
+        DATA_TYPE@337..340
+          INT_KW@337..340 "int"
+        WHITESPACE@340..341 " "
+        NAME@341..342
+          IDENT@341..342 "b"
+      RPAREN@342..343 ")"
+    SEMI@343..344 ";"
+  WHITESPACE@344..345 "\n"
+  DPI_DECL@345..374
+    EXPORT_KW@345..351 "export"
+    WHITESPACE@351..352 " "
+    STRING_LITERAL@352..359 "\"DPI-C\""
+    WHITESPACE@359..360 " "
+    FUNCTION_KW@360..368 "function"
+    WHITESPACE@368..369 " "
+    NAME@369..373
+      IDENT@369..373 "sv_f"
+    SEMI@373..374 ";"
+  WHITESPACE@374..375 "\n"
+  DPI_DECL@375..413
+    EXPORT_KW@375..381 "export"
+    WHITESPACE@381..382 " "
+    STRING_LITERAL@382..389 "\"DPI-C\""
+    WHITESPACE@389..390 " "
+    IDENT@390..400 "c_exported"
+    WHITESPACE@400..401 " "
+    EQ@401..402 "="
+    WHITESPACE@402..403 " "
+    TASK_KW@403..407 "task"
+    WHITESPACE@407..408 " "
+    NAME@408..412
+      IDENT@408..412 "sv_t"
+    SEMI@412..413 ";"
+  WHITESPACE@413..415 "\n\n"
+  EXTERN_DECL@415..494
+    EXTERN_KW@415..421 "extern"
+    WHITESPACE@421..422 " "
+    MODULE_KW@422..428 "module"
+    WHITESPACE@428..429 " "
+    NAME@429..434
+      IDENT@429..434 "ext_m"
+    WHITESPACE@434..435 " "
+    PARAM_PORT_LIST@435..453
+      HASH@435..436 "#"
+      LPAREN@436..437 "("
+      PARAM_DECL@437..452
+        PARAMETER_KW@437..446 "parameter"
+        WHITESPACE@446..447 " "
+        DECLARATOR@447..452
+          NAME@447..448
+            IDENT@447..448 "W"
+          WHITESPACE@448..449 " "
+          EQ@449..450 "="
+          WHITESPACE@450..451 " "
+          LITERAL@451..452
+            INT_NUMBER@451..452 "8"
+      RPAREN@452..453 ")"
+    WHITESPACE@453..454 " "
+    PORT_LIST@454..493
+      LPAREN@454..455 "("
+      PORT@455..476
+        INPUT_KW@455..460 "input"
+        WHITESPACE@460..461 " "
+        DATA_TYPE@461..474
+          LOGIC_KW@461..466 "logic"
+          WHITESPACE@466..467 " "
+          DIMENSION@467..474
+            LBRACKET@467..468 "["
+            BINARY_EXPR@468..471
+              NAME_REF@468..469
+                IDENT@468..469 "W"
+              MINUS@469..470 "-"
+              LITERAL@470..471
+                INT_NUMBER@470..471 "1"
+            COLON@471..472 ":"
+            LITERAL@472..473
+              INT_NUMBER@472..473 "0"
+            RBRACKET@473..474 "]"
+        WHITESPACE@474..475 " "
+        NAME@475..476
+          IDENT@475..476 "a"
+      COMMA@476..477 ","
+      WHITESPACE@477..478 " "
+      PORT@478..492
+        OUTPUT_KW@478..484 "output"
+        WHITESPACE@484..485 " "
+        DATA_TYPE@485..490
+          LOGIC_KW@485..490 "logic"
+        WHITESPACE@490..491 " "
+        NAME@491..492
+          IDENT@491..492 "b"
+      RPAREN@492..493 ")"
+    SEMI@493..494 ";"
+  WHITESPACE@494..495 "\n"
+  EXTERN_DECL@495..528
+    EXTERN_KW@495..501 "extern"
+    WHITESPACE@501..502 " "
+    FUNCTION_KW@502..510 "function"
+    WHITESPACE@510..511 " "
+    DATA_TYPE@511..514
+      INT_KW@511..514 "int"
+    WHITESPACE@514..515 " "
+    NAME@515..520
+      IDENT@515..520 "ext_f"
+    PORT_LIST@520..527
+      LPAREN@520..521 "("
+      PORT@521..526
+        DATA_TYPE@521..524
+          INT_KW@521..524 "int"
+        WHITESPACE@524..525 " "
+        NAME@525..526
+          IDENT@525..526 "a"
+      RPAREN@526..527 ")"
+    SEMI@527..528 ";"
+  WHITESPACE@528..530 "\n\n"
+  PRIMITIVE_DECL@530..669
+    PRIMITIVE_KW@530..539 "primitive"
+    WHITESPACE@539..540 " "
+    NAME@540..547
+      IDENT@540..547 "udp_and"
+    WHITESPACE@547..548 " "
+    PORT_LIST@548..559
+      LPAREN@548..549 "("
+      PORT@549..552
+        NAME@549..552
+          IDENT@549..552 "out"
+      COMMA@552..553 ","
+      WHITESPACE@553..554 " "
+      PORT@554..555
+        NAME@554..555
+          IDENT@554..555 "a"
+      COMMA@555..556 ","
+      WHITESPACE@556..557 " "
+      PORT@557..558
+        NAME@557..558
+          IDENT@557..558 "b"
+      RPAREN@558..559 ")"
+    SEMI@559..560 ";"
+    WHITESPACE@560..563 "\n  "
+    OUTPUT_KW@563..569 "output"
+    WHITESPACE@569..570 " "
+    IDENT@570..573 "out"
+    SEMI@573..574 ";"
+    WHITESPACE@574..577 "\n  "
+    INPUT_KW@577..582 "input"
+    WHITESPACE@582..583 " "
+    IDENT@583..584 "a"
+    COMMA@584..585 ","
+    WHITESPACE@585..586 " "
+    IDENT@586..587 "b"
+    SEMI@587..588 ";"
+    WHITESPACE@588..591 "\n  "
+    TABLE_KW@591..596 "table"
+    WHITESPACE@596..601 "\n    "
+    INT_NUMBER@601..602 "1"
+    WHITESPACE@602..603 " "
+    INT_NUMBER@603..604 "1"
+    WHITESPACE@604..605 " "
+    COLON@605..606 ":"
+    WHITESPACE@606..607 " "
+    INT_NUMBER@607..608 "1"
+    SEMI@608..609 ";"
+    WHITESPACE@609..614 "\n    "
+    INT_NUMBER@614..615 "0"
+    WHITESPACE@615..616 " "
+    QUESTION@616..617 "?"
+    WHITESPACE@617..618 " "
+    COLON@618..619 ":"
+    WHITESPACE@619..620 " "
+    INT_NUMBER@620..621 "0"
+    SEMI@621..622 ";"
+    WHITESPACE@622..627 "\n    "
+    QUESTION@627..628 "?"
+    WHITESPACE@628..629 " "
+    INT_NUMBER@629..630 "0"
+    WHITESPACE@630..631 " "
+    COLON@631..632 ":"
+    WHITESPACE@632..633 " "
+    INT_NUMBER@633..634 "0"
+    SEMI@634..635 ";"
+    WHITESPACE@635..638 "\n  "
+    ENDTABLE_KW@638..646 "endtable"
+    WHITESPACE@646..647 "\n"
+    ENDPRIMITIVE_KW@647..659 "endprimitive"
+    WHITESPACE@659..660 " "
+    END_LABEL@660..669
+      COLON@660..661 ":"
+      WHITESPACE@661..662 " "
+      IDENT@662..669 "udp_and"
+  WHITESPACE@669..671 "\n\n"
+  MODULE_DECL@671..715
+    MODULE_KW@671..677 "module"
+    WHITESPACE@677..678 " "
+    NAME@678..689
+      IDENT@678..689 "checker_mod"
+    PORT_LIST@689..704
+      LPAREN@689..690 "("
+      PORT@690..703
+        INPUT_KW@690..695 "input"
+        WHITESPACE@695..696 " "
+        DATA_TYPE@696..701
+          LOGIC_KW@696..701 "logic"
+        WHITESPACE@701..702 " "
+        NAME@702..703
+          IDENT@702..703 "x"
+      RPAREN@703..704 ")"
+    SEMI@704..705 ";"
+    WHITESPACE@705..706 "\n"
+    ENDMODULE_KW@706..715 "endmodule"
+  WHITESPACE@715..717 "\n\n"
+  MODULE_DECL@717..1174
+    MODULE_KW@717..723 "module"
+    WHITESPACE@723..724 " "
+    NAME@724..730
+      IDENT@724..730 "target"
+    PORT_LIST@730..779
+      LPAREN@730..731 "("
+      PORT@731..743
+        INOUT_KW@731..736 "inout"
+        WHITESPACE@736..737 " "
+        DATA_TYPE@737..741
+          WIRE_KW@737..741 "wire"
+        WHITESPACE@741..742 " "
+        NAME@742..743
+          IDENT@742..743 "a"
+      COMMA@743..744 ","
+      WHITESPACE@744..745 " "
+      PORT@745..757
+        INOUT_KW@745..750 "inout"
+        WHITESPACE@750..751 " "
+        DATA_TYPE@751..755
+          WIRE_KW@751..755 "wire"
+        WHITESPACE@755..756 " "
+        NAME@756..757
+          IDENT@756..757 "b"
+      COMMA@757..758 ","
+      WHITESPACE@758..759 " "
+      PORT@759..778
+        INPUT_KW@759..764 "input"
+        WHITESPACE@764..765 " "
+        DATA_TYPE@765..776
+          LOGIC_KW@765..770 "logic"
+          WHITESPACE@770..771 " "
+          DIMENSION@771..776
+            LBRACKET@771..772 "["
+            LITERAL@772..773
+              INT_NUMBER@772..773 "3"
+            COLON@773..774 ":"
+            LITERAL@774..775
+              INT_NUMBER@774..775 "0"
+            RBRACKET@775..776 "]"
+        WHITESPACE@776..777 " "
+        NAME@777..778
+          IDENT@777..778 "v"
+      RPAREN@778..779 ")"
+    SEMI@779..780 ";"
+    WHITESPACE@780..783 "\n  "
+    TIMEUNIT_DECL@783..796
+      TIMEUNIT_KW@783..791 "timeunit"
+      WHITESPACE@791..792 " "
+      TIME_LITERAL@792..795 "1ns"
+      SEMI@795..796 ";"
+    WHITESPACE@796..799 "\n  "
+    OPAQUE_DECL@799..811
+      ALIAS_KW@799..804 "alias"
+      WHITESPACE@804..805 " "
+      NAME_REF@805..806
+        IDENT@805..806 "a"
+      WHITESPACE@806..807 " "
+      EQ@807..808 "="
+      WHITESPACE@808..809 " "
+      NAME_REF@809..810
+        IDENT@809..810 "b"
+      SEMI@810..811 ";"
+    WHITESPACE@811..814 "\n  "
+    OPAQUE_DECL@814..835
+      LET_KW@814..817 "let"
+      WHITESPACE@817..818 " "
+      NAME@818..823
+        IDENT@818..823 "twice"
+      LPAREN@823..824 "("
+      IDENT@824..825 "n"
+      RPAREN@825..826 ")"
+      WHITESPACE@826..827 " "
+      EQ@827..828 "="
+      WHITESPACE@828..829 " "
+      BINARY_EXPR@829..834
+        NAME_REF@829..830
+          IDENT@829..830 "n"
+        WHITESPACE@830..831 " "
+        STAR@831..832 "*"
+        WHITESPACE@832..833 " "
+        LITERAL@833..834
+          INT_NUMBER@833..834 "2"
+      SEMI@834..835 ";"
+    WHITESPACE@835..838 "\n  "
+    DATA_DECL@838..849
+      DATA_TYPE@838..843
+        LOGIC_KW@838..843 "logic"
+      WHITESPACE@843..844 " "
+      DECLARATOR@844..845
+        NAME@844..845
+          IDENT@844..845 "c"
+      COMMA@845..846 ","
+      WHITESPACE@846..847 " "
+      DECLARATOR@847..848
+        NAME@847..848
+          IDENT@847..848 "t"
+      SEMI@848..849 ";"
+    WHITESPACE@849..852 "\n  "
+    PROCEDURE@852..984
+      ALWAYS_COMB_KW@852..863 "always_comb"
+      WHITESPACE@863..864 " "
+      BLOCK_STMT@864..984
+        BEGIN_KW@864..869 "begin"
+        WHITESPACE@869..870 " "
+        END_LABEL@870..877
+          COLON@870..871 ":"
+          WHITESPACE@871..872 " "
+          IDENT@872..877 "named"
+        WHITESPACE@877..882 "\n    "
+        IF_STMT@882..970
+          IF_KW@882..884 "if"
+          WHITESPACE@884..885 " "
+          LPAREN@885..886 "("
+          BINARY_EXPR@886..909
+            MATCHES_EXPR@886..903
+              NAME_REF@886..887
+                IDENT@886..887 "v"
+              WHITESPACE@887..888 " "
+              MATCHES_KW@888..895 "matches"
+              WHITESPACE@895..896 " "
+              PATTERN@896..903
+                BASED_NUMBER@896..903 "4'b1???"
+            WHITESPACE@903..904 " "
+            AMP3@904..907 "&&&"
+            WHITESPACE@907..908 " "
+            NAME_REF@908..909
+              IDENT@908..909 "t"
+          RPAREN@909..910 ")"
+          WHITESPACE@910..911 " "
+          BLOCKING_ASSIGN@911..917
+            NAME_REF@911..912
+              IDENT@911..912 "c"
+            WHITESPACE@912..913 " "
+            EQ@913..914 "="
+            WHITESPACE@914..915 " "
+            LITERAL@915..916
+              INT_NUMBER@915..916 "1"
+            SEMI@916..917 ";"
+          WHITESPACE@917..922 "\n    "
+          ELSE_CLAUSE@922..970
+            ELSE_KW@922..926 "else"
+            WHITESPACE@926..927 " "
+            BLOCKING_ASSIGN@927..970
+              NAME_REF@927..928
+                IDENT@927..928 "c"
+              WHITESPACE@928..929 " "
+              EQ@929..930 "="
+              WHITESPACE@930..931 " "
+              CONDITIONAL_EXPR@931..969
+                PAREN_EXPR@931..961
+                  LPAREN@931..932 "("
+                  BINARY_EXPR@932..960
+                    MATCHES_EXPR@932..949
+                      NAME_REF@932..933
+                        IDENT@932..933 "v"
+                      WHITESPACE@933..934 " "
+                      MATCHES_KW@934..941 "matches"
+                      WHITESPACE@941..942 " "
+                      PATTERN@942..949
+                        BASED_NUMBER@942..949 "4'b01??"
+                    WHITESPACE@949..950 " "
+                    AMP3@950..953 "&&&"
+                    WHITESPACE@953..954 " "
+                    BINARY_EXPR@954..960
+                      NAME_REF@954..955
+                        IDENT@954..955 "t"
+                      WHITESPACE@955..956 " "
+                      AMP2@956..958 "&&"
+                      WHITESPACE@958..959 " "
+                      NAME_REF@959..960
+                        IDENT@959..960 "c"
+                  RPAREN@960..961 ")"
+                WHITESPACE@961..962 " "
+                QUESTION@962..963 "?"
+                WHITESPACE@963..964 " "
+                LITERAL@964..965
+                  INT_NUMBER@964..965 "1"
+                WHITESPACE@965..966 " "
+                COLON@966..967 ":"
+                WHITESPACE@967..968 " "
+                LITERAL@968..969
+                  INT_NUMBER@968..969 "0"
+              SEMI@969..970 ";"
+        WHITESPACE@970..973 "\n  "
+        END_KW@973..976 "end"
+        WHITESPACE@976..977 " "
+        END_LABEL@977..984
+          COLON@977..978 ":"
+          WHITESPACE@978..979 " "
+          IDENT@979..984 "named"
+    WHITESPACE@984..987 "\n  "
+    FUNCTION_DECL@987..1053
+      FUNCTION_KW@987..995 "function"
+      WHITESPACE@995..996 " "
+      AUTOMATIC_KW@996..1005 "automatic"
+      WHITESPACE@1005..1006 " "
+      DATA_TYPE@1006..1009
+        INT_KW@1006..1009 "int"
+      WHITESPACE@1009..1010 " "
+      NAME@1010..1011
+        IDENT@1010..1011 "f"
+      PORT_LIST@1011..1013
+        LPAREN@1011..1012 "("
+        RPAREN@1012..1013 ")"
+      SEMI@1013..1014 ";"
+      WHITESPACE@1014..1019 "\n    "
+      RETURN_STMT@1019..1035
+        RETURN_KW@1019..1025 "return"
+        WHITESPACE@1025..1026 " "
+        CALL_EXPR@1026..1034
+          NAME_REF@1026..1031
+            IDENT@1026..1031 "twice"
+          ARG_LIST@1031..1034
+            LPAREN@1031..1032 "("
+            LITERAL@1032..1033
+              INT_NUMBER@1032..1033 "2"
+            RPAREN@1033..1034 ")"
+        SEMI@1034..1035 ";"
+      WHITESPACE@1035..1038 "\n  "
+      ENDFUNCTION_KW@1038..1049 "endfunction"
+      WHITESPACE@1049..1050 " "
+      END_LABEL@1050..1053
+        COLON@1050..1051 ":"
+        WHITESPACE@1051..1052 " "
+        IDENT@1052..1053 "f"
+    WHITESPACE@1053..1056 "\n  "
+    OPAQUE_DECL@1056..1094
+      BIND_KW@1056..1060 "bind"
+      WHITESPACE@1060..1061 " "
+      NAME_REF@1061..1067
+        IDENT@1061..1067 "target"
+      WHITESPACE@1067..1068 " "
+      INSTANTIATION@1068..1094
+        NAME_REF@1068..1079
+          IDENT@1068..1079 "checker_mod"
+        WHITESPACE@1079..1080 " "
+        INSTANCE@1080..1093
+          NAME@1080..1085
+            IDENT@1080..1085 "u_chk"
+          WHITESPACE@1085..1086 " "
+          LPAREN@1086..1087 "("
+          CONNECTION@1087..1092
+            DOT@1087..1088 "."
+            NAME@1088..1089
+              IDENT@1088..1089 "x"
+            LPAREN@1089..1090 "("
+            NAME_REF@1090..1091
+              IDENT@1090..1091 "c"
+            RPAREN@1091..1092 ")"
+          RPAREN@1092..1093 ")"
+        SEMI@1093..1094 ";"
+    WHITESPACE@1094..1097 "\n  "
+    OPAQUE_DECL@1097..1155
+      BIND_KW@1097..1101 "bind"
+      WHITESPACE@1101..1102 " "
+      FIELD_EXPR@1102..1114
+        NAME_REF@1102..1108
+          IDENT@1102..1108 "target"
+        DOT@1108..1109 "."
+        IDENT@1109..1114 "u_sub"
+      COLON@1114..1115 ":"
+      WHITESPACE@1115..1116 " "
+      NAME_REF@1116..1118
+        IDENT@1116..1118 "u1"
+      COMMA@1118..1119 ","
+      WHITESPACE@1119..1120 " "
+      NAME_REF@1120..1122
+        IDENT@1120..1122 "u2"
+      WHITESPACE@1122..1123 " "
+      INSTANTIATION@1123..1155
+        NAME_REF@1123..1134
+          IDENT@1123..1134 "checker_mod"
+        WHITESPACE@1134..1135 " "
+        PARAM_VALUES@1135..1139
+          HASH@1135..1136 "#"
+          LPAREN@1136..1137 "("
+          CONNECTION@1137..1138
+            LITERAL@1137..1138
+              INT_NUMBER@1137..1138 "1"
+          RPAREN@1138..1139 ")"
+        WHITESPACE@1139..1140 " "
+        INSTANCE@1140..1154
+          NAME@1140..1146
+            IDENT@1140..1146 "u_chk2"
+          WHITESPACE@1146..1147 " "
+          LPAREN@1147..1148 "("
+          CONNECTION@1148..1153
+            DOT@1148..1149 "."
+            NAME@1149..1150
+              IDENT@1149..1150 "x"
+            LPAREN@1150..1151 "("
+            NAME_REF@1151..1152
+              IDENT@1151..1152 "c"
+            RPAREN@1152..1153 ")"
+          RPAREN@1153..1154 ")"
+        SEMI@1154..1155 ";"
+    WHITESPACE@1155..1156 "\n"
+    ENDMODULE_KW@1156..1165 "endmodule"
+    WHITESPACE@1165..1166 " "
+    END_LABEL@1166..1174
+      COLON@1166..1167 ":"
+      WHITESPACE@1167..1168 " "
+      IDENT@1168..1174 "target"
+  WHITESPACE@1174..1176 "\n\n"
+  OPAQUE_DECL@1176..1215
+    BIND_KW@1176..1180 "bind"
+    WHITESPACE@1180..1181 " "
+    NAME_REF@1181..1187
+      IDENT@1181..1187 "target"
+    WHITESPACE@1187..1188 " "
+    INSTANTIATION@1188..1215
+      NAME_REF@1188..1199
+        IDENT@1188..1199 "checker_mod"
+      WHITESPACE@1199..1200 " "
+      INSTANCE@1200..1214
+        NAME@1200..1206
+          IDENT@1200..1206 "u_file"
+        WHITESPACE@1206..1207 " "
+        LPAREN@1207..1208 "("
+        CONNECTION@1208..1213
+          DOT@1208..1209 "."
+          NAME@1209..1210
+            IDENT@1209..1210 "x"
+          LPAREN@1210..1211 "("
+          NAME_REF@1211..1212
+            IDENT@1211..1212 "c"
+          RPAREN@1212..1213 ")"
+        RPAREN@1213..1214 ")"
+      SEMI@1214..1215 ";"
+  WHITESPACE@1215..1217 "\n\n"
+  DIRECTIVE@1217..1253 "`begin_keywords \"1364-2001-noconfig\""
+  WHITESPACE@1253..1254 "\n"
+  MODULE_DECL@1254..1358
+    MODULE_KW@1254..1260 "module"
+    WHITESPACE@1260..1261 " "
+    NAME@1261..1269
+      IDENT@1261..1269 "noconfig"
+    SEMI@1269..1270 ";"
+    WHITESPACE@1270..1273 "\n  "
+    DATA_DECL@1273..1348
+      DATA_TYPE@1273..1276
+        REG_KW@1273..1276 "reg"
+      WHITESPACE@1276..1277 " "
+      DECLARATOR@1277..1283
+        NAME@1277..1283
+          IDENT@1277..1283 "config"
+      COMMA@1283..1284 ","
+      WHITESPACE@1284..1285 " "
+      DECLARATOR@1285..1291
+        NAME@1285..1291
+          IDENT@1285..1291 "design"
+      COMMA@1291..1292 ","
+      WHITESPACE@1292..1293 " "
+      DECLARATOR@1293..1297
+        NAME@1293..1297
+          IDENT@1293..1297 "cell"
+      COMMA@1297..1298 ","
+      WHITESPACE@1298..1299 " "
+      DECLARATOR@1299..1306
+        NAME@1299..1306
+          IDENT@1299..1306 "liblist"
+      COMMA@1306..1307 ","
+      WHITESPACE@1307..1308 " "
+      DECLARATOR@1308..1316
+        NAME@1308..1316
+          IDENT@1308..1316 "instance"
+      COMMA@1316..1317 ","
+      WHITESPACE@1317..1318 " "
+      DECLARATOR@1318..1321
+        NAME@1318..1321
+          IDENT@1318..1321 "use"
+      COMMA@1321..1322 ","
+      WHITESPACE@1322..1323 " "
+      DECLARATOR@1323..1330
+        NAME@1323..1330
+          IDENT@1323..1330 "library"
+      COMMA@1330..1331 ","
+      WHITESPACE@1331..1332 " "
+      DECLARATOR@1332..1338
+        NAME@1332..1338
+          IDENT@1332..1338 "incdir"
+      COMMA@1338..1339 ","
+      WHITESPACE@1339..1340 " "
+      DECLARATOR@1340..1347
+        NAME@1340..1347
+          IDENT@1340..1347 "include"
+      SEMI@1347..1348 ";"
+    WHITESPACE@1348..1349 "\n"
+    ENDMODULE_KW@1349..1358 "endmodule"
+  WHITESPACE@1358..1359 "\n"
+  DIRECTIVE@1359..1372 "`end_keywords"
+  WHITESPACE@1372..1373 "\n"

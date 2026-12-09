@@ -188,7 +188,7 @@ pub fn lint_cached(
                     Some((green, exports)) if std::ptr::eq(&**green, &**parse.green()) => {
                         exports.clone()
                     }
-                    _ => Arc::new(verilog::Exports::new(&parse.syntax(), parse.includes())),
+                    _ => Arc::new(verilog::Exports::new(parse)),
                 };
                 Some((path.clone(), exports))
             })
@@ -211,7 +211,7 @@ pub fn lint_cached(
             .iter()
             .filter(|s| s.verilog.is_some())
             .zip(&exports)
-            .map(|(s, (_, e))| (s.file, project.dependencies(e)))
+            .map(|(s, (path, e))| (s.file, project.dependencies(path, e)))
             .collect(),
         None => FxHashMap::default(),
     };
@@ -358,7 +358,10 @@ fn lint_file(
             message,
         ));
     }
-    for error in settings.syntax_errors {
+    // A file that another includes and that does not parse alone is a
+    // piece of the code of that file.
+    let fragment = project.is_some_and(|p| p.included(&file.path));
+    for error in settings.syntax_errors.iter().filter(|_| !fragment) {
         findings.push(Finding::new(
             "syntax/error",
             error.range,
@@ -447,6 +450,7 @@ fn lint_file(
                 &verilog::Context {
                     text: &file.text,
                     root: &root,
+                    parse,
                     path: &file.path,
                     includes: parse.includes(),
                     project,
