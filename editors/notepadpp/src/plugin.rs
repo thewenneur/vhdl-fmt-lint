@@ -1200,7 +1200,14 @@ pub(crate) fn buffer_path(id: usize) -> Option<PathBuf> {
 pub(crate) fn is_hdl(id: usize) -> bool {
     is_vhdl(id)
         || send(npp(), NPPM_GETBUFFERLANGTYPE, id, 0) == L_VERILOG
-        || buffer_path(id).is_some_and(|p| is_verilog_path(&p))
+        || buffer_path(id).is_some_and(|p| {
+            // By the extensions of the file's project, which the
+            // formatter has the configuration of.
+            with(|s| match s.formatter.try_borrow_mut() {
+                Ok(mut engine) => engine.is_verilog(&p),
+                Err(_) => is_verilog_path(&p),
+            })
+        })
 }
 
 /// Whether a buffer is an FPGA vendor file vfl lints: Quartus settings,

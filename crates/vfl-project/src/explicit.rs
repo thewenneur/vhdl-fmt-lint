@@ -275,7 +275,7 @@ pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// `path` with its `.` and `..` resolved, without touching the disk.
-fn clean(path: &Path) -> PathBuf {
+pub(crate) fn clean(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
@@ -303,8 +303,9 @@ fn lists(root: &Path, config: &vfl_config::Config, tool_files: &[PathBuf]) -> Ve
     {
         lists.push((path.parent().unwrap_or(root).to_owned(), libraries, false));
     }
-    for (path, libraries) in crate::import::import_all(tool_files) {
-        lists.push((path.parent().unwrap_or(root).to_owned(), libraries, true));
+    for (path, imported) in crate::import::import_all(tool_files) {
+        let base = path.parent().unwrap_or(root).to_owned();
+        lists.push((base, imported.libraries, true));
     }
     lists
 }

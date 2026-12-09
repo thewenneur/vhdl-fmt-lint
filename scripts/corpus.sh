@@ -240,4 +240,20 @@ for project in ibex cva6; do
   fi
 done
 
+# Compile order of SystemVerilog: real designs have no cycle, and a top keeps
+# its packages, each before the files that import it.
+for project in ibex cva6 common_cells; do
+  if ! "$vfl" order "$cache/$project" >/dev/null 2>&1; then
+    echo "$project: vfl order failed or found a cycle" >&2
+    status=1
+  fi
+done
+order=$("$vfl" order --top ibex_top "$cache/ibex" 2>/dev/null || true)
+package=$(grep -n 'rtl/ibex_pkg.sv$' <<<"$order" | cut -d: -f1 || true)
+user=$(grep -n 'rtl/ibex_alu.sv$' <<<"$order" | cut -d: -f1 || true)
+if [ -z "$package" ] || [ -z "$user" ] || [ "$package" -gt "$user" ]; then
+  echo "ibex: vfl order --top ibex_top does not put ibex_pkg.sv before ibex_alu.sv" >&2
+  status=1
+fi
+
 exit $status

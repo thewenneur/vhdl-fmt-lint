@@ -4,6 +4,22 @@
 
 ### Added
 
+- **`vfl order` orders SystemVerilog files**: a package comes before the files that import
+  it or name what it declares (`pkg::name`), an interface before the modules with a port of
+  it, and `--top` keeps the packages and interfaces a module needs. A file that another one
+  includes and that declares no module, package or interface is no longer listed as a file to
+  compile. The Questa and Vivado scripts pass the include directories and macros
+  (`+incdir+`, `+define+`, `set_property include_dirs` and `verilog_define`), and the JSON
+  output has them as `include_dirs` and `defines`.
+- **Tool files place Verilog files and give them include directories and macros**: `.f`
+  lists (`+incdir+`, `+define+`, `-incdir`, `-define`, `-I`, `-D`), FuseSoC `.core` and EDAM
+  files (`is_include_file`, `vlogdefine` parameters), Vivado projects and Tcl scripts
+  (`read_verilog -library`, `include_dirs`, `verilog_define`), Quartus settings
+  (`VERILOG_FILE`, `SYSTEMVERILOG_FILE`, `SEARCH_PATH`, `VERILOG_MACRO`), VUnit `run.py`
+  (`include_dirs`, `defines`), hdlmake `Manifest.py` and Questa projects (`vlog_options`).
+  They are added to `[verilog]` `include_dirs` and `defines`, whose macros win, and
+  `vfl project` and `vfl config show` list them.
+
 ### Changed
 
 - **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
@@ -45,6 +61,13 @@
 
 ### Fixed
 
+- **`vfl check`, `vfl fmt` and `vfl config show` with a relative path find the `vfl.toml`
+  above the current directory**: run inside a repository nested in the project (a clone, an
+  IP with its own `.git`), they used the defaults, and so skipped every Verilog file.
+- **`vfl fmt -` given Verilog without `--stdin-filename` says to pass it**, instead of the
+  syntax errors of reading it as VHDL.
+- Notepad++ and `scripts/pre-commit` take a file for Verilog by the `[verilog]`
+  `extensions` and `sv_extensions` of its project, not only by `.v`, `.vh`, `.sv` and `.svh`.
 - Notepad++: **My lint preset** and **My format style** open the settings window (on
   their row) instead of a list at the caret, which could show nowhere.
 - **An expression of thousands of terms no longer crashes vfl**: a long chain of binary

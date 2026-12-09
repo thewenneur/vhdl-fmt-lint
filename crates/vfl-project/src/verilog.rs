@@ -49,7 +49,7 @@ impl VerilogFile {
         // What the file declares is read with its macros expanded.
         let (modules, binds) = summary::summary_of(&parse);
         let modules: Arc<[Module]> = modules.into();
-        let summary = file_summary(&modules, &binds);
+        let summary = file_summary(&modules, &binds, &parse, standard);
         let foreign = modules.iter().map(foreign_module).collect();
         VerilogFile {
             path,
@@ -124,10 +124,124 @@ pub fn included_files(files: &[(&Path, &[String])]) -> Vec<bool> {
     included
 }
 
+/// The include directories and macros that the tool files of a project
+/// give its Verilog files (`+incdir+` and `+define+` in a `.f` list, and
+/// what other tools have for them), each with the tool file it comes from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolSettings {
+    pub include_dirs: Vec<(PathBuf, PathBuf)>,
+    /// As `NAME` or `NAME=value`.
+    pub defines: Vec<(String, PathBuf)>,
+}
+
+impl ToolSettings {
+    fn new(root: &Path, imported: &[(PathBuf, crate::import::Imported)]) -> ToolSettings {
+        let mut settings = ToolSettings::default();
+        for (file, imported) in imported {
+            let base = file.parent().unwrap_or(root);
+            for dir in &imported.include_dirs {
+                let dir = crate::explicit::clean(&base.join(dir));
+                if !settings.include_dirs.iter().any(|(d, _)| *d == dir) {
+                    settings.include_dirs.push((dir, file.clone()));
+                }
+            }
+            for define in &imported.defines {
+                // The first tool file to define a macro says what it is.
+                if !(settings.defines.iter()).any(|(d, _)| macro_name(d) == macro_name(define)) {
+                    settings.defines.push((define.clone(), file.clone()));
+                }
+            }
+        }
+        settings
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.include_dirs.is_empty() && self.defines.is_empty()
+    }
+}
+
+/// `NAME` of `NAME=value`.
+fn macro_name(define: &str) -> &str {
+    define.split('=').next().unwrap_or(define).trim()
+}
+
+/// What the tool files of the projects loaded give Verilog files, by
+/// root; only for the projects whose tool files give something.
+static TOOL_SETTINGS: Mutex<Vec<(PathBuf, Arc<ToolSettings>)>> = Mutex::new(Vec::new());
+
+/// Keeps what the tool files of the project at `root` give its Verilog
+/// files, for [`with_verilog_options`].
+pub(crate) fn set_tool_settings(root: &Path, imported: &[(PathBuf, crate::import::Imported)]) {
+    let settings = ToolSettings::new(root, imported);
+    let mut all = TOOL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(r, _)| r != root);
+    if !settings.is_empty() {
+        all.push((root.to_owned(), Arc::new(settings)));
+    }
+}
+
+/// What the tool files of the project at `root` give its Verilog files,
+/// as last read by loading the project or by [`read_tool_settings`].
+pub fn tool_settings(root: &Path) -> Option<Arc<ToolSettings>> {
+    let all = TOOL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().find(|(r, _)| r == root).map(|(_, s)| s.clone())
+}
+
+/// Reads the tool files of the project at `root` for what they give its
+/// Verilog files: for parsing them without loading the project, which
+/// reads them too. The project is walked once.
+pub fn read_tool_settings(root: &Path, config: &Config) -> Option<Arc<ToolSettings>> {
+    let (_, tool_files) = crate::collect_project(root, config).ok()?;
+    set_tool_settings(root, &crate::import::import_all(&tool_files));
+    tool_settings(root)
+}
+
+/// The include directories and macros a file under `root` is parsed with:
+/// those of `config`, then those of the tool files, whose macros give way
+/// to the config's of the same name.
+fn effective_settings(config: &Config, root: &Path) -> (Vec<PathBuf>, Option<Vec<String>>) {
+    let mut dirs: Vec<PathBuf> = (config.verilog.include_dirs.iter())
+        .map(|d| root.join(d))
+        .collect();
+    let Some(tools) = tool_settings(root) else {
+        return (dirs, None);
+    };
+    dirs.extend(tools.include_dirs.iter().map(|(d, _)| d.clone()));
+    let configured = |name: &str| (config.verilog.defines.iter()).any(|d| macro_name(d) == name);
+    let defines = (tools.defines.iter())
+        .map(|(d, _)| d)
+        .filter(|d| !configured(macro_name(d)))
+        .chain(&config.verilog.defines)
+        .cloned()
+        .collect();
+    (dirs, Some(defines))
+}
+
+/// The include directories and macros the Verilog files of the project at
+/// `root` are parsed with: those of `config`, then those of its tool
+/// files.
+pub fn verilog_settings(config: &Config, root: &Path) -> (Vec<PathBuf>, Vec<String>) {
+    let (dirs, defines) = effective_settings(config, root);
+    (
+        dirs,
+        defines.unwrap_or_else(|| config.verilog.defines.clone()),
+    )
+}
+
 /// The macros of the `[verilog]` `define_files`, read when first asked
-/// for and again when one of the files changes.
-fn predefined(config: &Config, root: &Path) -> Option<Arc<vfl_verilog_syntax::Predefined>> {
-    type Key = (Vec<(PathBuf, Option<SystemTime>)>, Vec<String>, Vec<String>);
+/// for and again when one of the files changes. `defines` and
+/// `include_dirs` are those in effect.
+fn predefined(
+    config: &Config,
+    root: &Path,
+    defines: &[String],
+    include_dirs: &[PathBuf],
+) -> Option<Arc<vfl_verilog_syntax::Predefined>> {
+    type Key = (
+        Vec<(PathBuf, Option<SystemTime>)>,
+        Vec<String>,
+        Vec<PathBuf>,
+    );
     type Cache = Vec<(Key, Arc<vfl_verilog_syntax::Predefined>)>;
     static CACHE: Mutex<Cache> = Mutex::new(Vec::new());
     if config.verilog.define_files.is_empty() {
@@ -140,11 +254,7 @@ fn predefined(config: &Config, root: &Path) -> Option<Arc<vfl_verilog_syntax::Pr
             (path, modified)
         })
         .collect();
-    let key: Key = (
-        files,
-        config.verilog.defines.clone(),
-        config.verilog.include_dirs.clone(),
-    );
+    let key: Key = (files, defines.to_vec(), include_dirs.to_vec());
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, predefined)) = cache.iter().find(|(k, _)| *k == key) {
         return Some(predefined.clone());
@@ -159,11 +269,11 @@ fn predefined(config: &Config, root: &Path) -> Option<Arc<vfl_verilog_syntax::Pr
     let dirs = key.0.iter().filter_map(|(path, _)| path.parent());
     let search: Vec<PathBuf> = dirs
         .map(Path::to_owned)
-        .chain(config.verilog.include_dirs.iter().map(|d| root.join(d)))
+        .chain(include_dirs.iter().cloned())
         .collect();
     let read = |name: &str| read_include(&search, name);
     let options = vfl_verilog_syntax::Options {
-        defines: &config.verilog.defines,
+        defines,
         include: Some(&read),
         ..Default::default()
     };
@@ -179,7 +289,8 @@ fn predefined(config: &Config, root: &Path) -> Option<Arc<vfl_verilog_syntax::Pr
 /// Calls `f` with the options a Verilog or SystemVerilog file is parsed
 /// with: the configured standard and defines, and included files read from
 /// the file's directory and the configured include directories, relative
-/// to `root`.
+/// to `root`. The include directories and defines of the project's tool
+/// files come after the configured ones.
 pub fn with_verilog_options<R>(
     path: &Path,
     config: &Config,
@@ -192,19 +303,19 @@ pub fn with_verilog_options<R>(
         .parse()
         .expect("config standards are parser standards");
     let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
-    let search: Vec<PathBuf> = std::iter::once(dir)
-        .chain(config.verilog.include_dirs.iter().map(|d| root.join(d)))
-        .collect();
+    let (mut search, tool_defines) = effective_settings(config, root);
+    let defines = tool_defines.as_deref().unwrap_or(&config.verilog.defines);
+    let predefined = predefined(config, root, defines, &search);
+    search.insert(0, dir);
     let read = |name: &str| {
         read_include(&search, name).or_else(|| read_project_file(path, config, root, name))
     };
-    let predefined = predefined(config, root);
     f(&vfl_verilog_syntax::Options {
         standard,
         // The predefined macros hold those of `defines`.
         defines: match predefined {
             Some(_) => &[],
-            None => &config.verilog.defines,
+            None => defines,
         },
         include: Some(&read),
         predefined: predefined.as_deref(),
@@ -276,9 +387,17 @@ fn read_project_file(includer: &Path, config: &Config, root: &Path, name: &str) 
 /// The modules as entities, and the modules they instantiate as implied
 /// `work` references: a module goes in the libraries of the units that
 /// instantiate it, like a VHDL entity. So does a module the file binds
-/// to a module of another file.
-fn file_summary(modules: &[Module], binds: &[Bind]) -> FileSummary {
-    let units = modules
+/// to a module of another file. The packages, interfaces and programs of a
+/// SystemVerilog file are units too, and the names it uses that may be
+/// theirs are references: the compile order puts a package before the
+/// files that import it.
+fn file_summary(
+    modules: &[Module],
+    binds: &[Bind],
+    parse: &vfl_verilog_syntax::Parse,
+    standard: VerilogStandard,
+) -> FileSummary {
+    let mut units: Vec<UnitSummary> = modules
         .iter()
         .map(|m| UnitSummary {
             kind: UnitKind::Entity,
@@ -287,18 +406,36 @@ fn file_summary(modules: &[Module], binds: &[Bind]) -> FileSummary {
             name_range: m.name_range,
         })
         .collect();
-    let mut refs: Vec<UnitRef> = modules
+    let mut refs: Vec<String> = modules
         .iter()
         .flat_map(|m| &m.instances)
         .chain(binds.iter().map(|b| &b.instance))
-        .map(|i| UnitRef {
+        .map(|i| module_key(&i.module))
+        .collect();
+    // Verilog has none of them.
+    if standard.as_str().starts_with("1800") {
+        let (declared, used) = summary::units_of(parse);
+        units.extend(declared.into_iter().map(|u| UnitSummary {
+            kind: match u.kind {
+                summary::UnitKind::Package => UnitKind::Package,
+                summary::UnitKind::Interface | summary::UnitKind::Program => UnitKind::Entity,
+            },
+            name: module_key(&u.name),
+            primary: None,
+            name_range: u.name_range,
+        }));
+        refs.extend(used.iter().map(|name| module_key(name)));
+    }
+    refs.sort();
+    refs.dedup();
+    let refs = refs
+        .into_iter()
+        .map(|unit| UnitRef {
             library: "work".into(),
-            unit: module_key(&i.module),
+            unit,
             implicit: true,
         })
         .collect();
-    refs.sort_by(|a, b| a.unit.cmp(&b.unit));
-    refs.dedup();
     FileSummary { units, refs }
 }
 

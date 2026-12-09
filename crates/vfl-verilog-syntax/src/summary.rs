@@ -7,7 +7,7 @@
 //! module body (`module m(a); input [7:0] a;`).
 
 use crate::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
-use vfl_syntax::green_walk::ChildTokens;
+use vfl_syntax::green_walk::{ChildTokens, descendants_where_green};
 
 use rustc_hash::FxHashMap;
 
@@ -222,6 +222,75 @@ pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
         }
     }
     (modules, binds)
+}
+
+/// What a package, interface or program is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKind {
+    Package,
+    Interface,
+    Program,
+}
+
+/// A package, interface or program declared at the top level of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Unit {
+    pub kind: UnitKind,
+    pub name: String,
+    pub name_range: TextRange,
+}
+
+/// The packages, interfaces and programs a file parsed with its macros
+/// expanded ([`crate::parse_expanded`]) declares, with ranges in the file
+/// as it is written, and the names it uses that may be those of other
+/// files, sorted: the packages it imports or names (`pkg::name`) and the
+/// types of its ports, which may be interfaces. A class before `::` and a
+/// type that is not an interface are among them: only the names that some
+/// file declares count.
+pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
+    let root = parse.expanded_syntax();
+    let units = root
+        .children()
+        .filter_map(|n| {
+            let kind = match n.kind() {
+                SyntaxKind::PACKAGE_DECL => UnitKind::Package,
+                SyntaxKind::INTERFACE_DECL => UnitKind::Interface,
+                SyntaxKind::PROGRAM_DECL => UnitKind::Program,
+                _ => return None,
+            };
+            let name = child(&n, SyntaxKind::NAME).and_then(|n| name_token(&n))?;
+            let range = name.text_range();
+            Some(Unit {
+                kind,
+                name: name.text().to_owned(),
+                name_range: parse.expanded().map_or(range, |e| e.range(range)),
+            })
+        })
+        .collect();
+    // Names with `::` are picked by their tokens, so that no syntax node
+    // is built for the other names of the file.
+    let found = descendants_where_green(&root, |green| match green.kind() {
+        SyntaxKind::IMPORT_ITEM | SyntaxKind::PORT => true,
+        SyntaxKind::NAME_REF => green.tokens().any(|(k, _)| k == SyntaxKind::COLON2),
+        _ => false,
+    });
+    let mut used: Vec<String> = found
+        .iter()
+        .filter_map(|node| match node.kind() {
+            // `bus_if.slave bus`, `bus_if bus`.
+            SyntaxKind::PORT => type_of(node)
+                .and_then(|ty| child(&ty, SyntaxKind::NAME_REF))
+                .filter(|name| !name.has_child(|k| k == SyntaxKind::COLON2)),
+            _ => Some(node.clone()),
+        })
+        // `$unit::name` starts with no identifier.
+        .filter_map(|node| node.first_token())
+        .filter(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::ESC_IDENT))
+        .map(|t| t.text().to_owned())
+        .collect();
+    used.sort();
+    used.dedup();
+    (units, used)
 }
 
 /// `bind target checker u (...);`: the instance is one of the target
@@ -1026,5 +1095,36 @@ mod tests {
         assert_eq!(binds[0].target, "other");
         assert_eq!(binds[0].instance.module, "chk");
         assert_eq!(binds[0].instance.name, "u_other");
+    }
+
+    #[test]
+    fn packages_and_interfaces_are_listed_with_what_the_file_uses() {
+        let text = "import z_pkg::*;\n\
+                    module a import q_pkg::w_t; #(parameter int W = z_pkg::WIDTH)\n\
+                      (bus_if.slave bus, other_if plain, input x_pkg::t y, input logic c);\n\
+                      leaf u (.a(c));\n\
+                      initial c = e_pkg::f(1) + $unit::g;\n\
+                    endmodule\n\
+                    package p; endpackage\n\
+                    interface i; endinterface\n\
+                    program pr; endprogram\n";
+        let parse = parse(text, Standard::Sv2017);
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let (units, used) = units_of(&parse);
+        let units: Vec<(UnitKind, &str)> =
+            units.iter().map(|u| (u.kind, u.name.as_str())).collect();
+        assert_eq!(
+            units,
+            [
+                (UnitKind::Package, "p"),
+                (UnitKind::Interface, "i"),
+                (UnitKind::Program, "pr")
+            ]
+        );
+        // Not the module it instantiates: see `Module::instances`.
+        assert_eq!(
+            used,
+            ["bus_if", "e_pkg", "other_if", "q_pkg", "x_pkg", "z_pkg"]
+        );
     }
 }

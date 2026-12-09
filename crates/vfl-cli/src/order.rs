@@ -93,6 +93,15 @@ fn render(
             libraries.push(&step.library);
         }
     }
+    // What the Verilog files are compiled with: `[verilog]` `include_dirs`
+    // and `defines`, and those of the tool files.
+    let verilog = steps.iter().any(|s| s.language == Language::Verilog);
+    let (include_dirs, defines) = if verilog {
+        vfl_project::verilog_settings(&project.config, &project.root.dir)
+    } else {
+        Default::default()
+    };
+    let include_dirs: Vec<String> = include_dirs.iter().map(|d| shown(d)).collect();
     let header = |out: &mut String, comment: &str, tool: &str| {
         let _ = writeln!(
             out,
@@ -129,6 +138,8 @@ fn render(
                 "root": project.root.dir.to_string_lossy(),
                 "standard": standard.as_str(),
                 "libraries": libraries,
+                "include_dirs": include_dirs,
+                "defines": defines,
                 "files": steps.iter().map(step_json).collect::<Vec<_>>(),
                 "cycles": cycles
                     .iter()
@@ -177,6 +188,13 @@ fn render(
                 Standard::Vhdl2008 => "-2008",
                 Standard::Vhdl2019 => "-2019",
             };
+            let mut options = String::new();
+            for dir in &include_dirs {
+                let _ = write!(options, " {}", tcl_quote(&format!("+incdir+{dir}")));
+            }
+            for define in &defines {
+                let _ = write!(options, " {}", tcl_quote(&format!("+define+{define}")));
+            }
             for step in steps {
                 let path = tcl_quote(&shown(&step.path));
                 match step.language {
@@ -185,7 +203,7 @@ fn render(
                     }
                     Language::Verilog => {
                         let sv = if sv(step) { " -sv" } else { "" };
-                        let _ = writeln!(out, "vlog{sv} -work {} {path}", step.library);
+                        let _ = writeln!(out, "vlog{sv} -work {}{options} {path}", step.library);
                     }
                 }
             }
@@ -197,6 +215,24 @@ fn render(
                 Standard::Vhdl2008 => " -vhdl2008",
                 Standard::Vhdl2019 => " -vhdl2019",
             };
+            let list = |items: &[String]| {
+                let items: Vec<String> = items.iter().map(|i| tcl_quote(i)).collect();
+                items.join(" ")
+            };
+            if !include_dirs.is_empty() {
+                let dirs = list(&include_dirs);
+                let _ = writeln!(
+                    out,
+                    "set_property include_dirs [list {dirs}] [current_fileset]"
+                );
+            }
+            if !defines.is_empty() {
+                let defines = list(&defines);
+                let _ = writeln!(
+                    out,
+                    "set_property verilog_define [list {defines}] [current_fileset]"
+                );
+            }
             for step in steps {
                 let path = tcl_quote(&shown(&step.path));
                 match step.language {
@@ -245,7 +281,7 @@ fn shell_quote(text: &str) -> String {
 fn tcl_quote(text: &str) -> String {
     if text
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c))
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%=".contains(c))
     {
         text.to_owned()
     } else {

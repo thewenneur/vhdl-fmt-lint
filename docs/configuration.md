@@ -90,7 +90,8 @@ they work, from their editor's settings, without touching the shared file:
    [`scripts/pre-commit`](../scripts/pre-commit): copy it to `.githooks/pre-commit` in the
    repository, make it executable, and have everyone turn it on once with
    `git config core.hooksPath .githooks` (or copy it to `.git/hooks/pre-commit` for one
-   clone). It formats the staged VHDL and Verilog files and stages the result, then runs
+   clone). It formats the staged VHDL and Verilog files (those with the usual extensions and
+   with the ones `vfl.toml` sets) and stages the result, then runs
    `vfl lint` on the whole repository and refuses the commit on syntax errors or on lint
    findings at the failing level: errors by default, `git config vfl.failOn warn` for
    warnings too, `info` for any finding. A partly staged file is not rewritten;
@@ -178,10 +179,12 @@ Normally not needed: vfl puts each file in a library by itself, from these sourc
 1. `[project.libraries]` in `vfl.toml`, which always wins.
 2. Library lists of other tools found in the tree, read without running them: VUnit
    `run.py`, FuseSoC `.core`, Edalize EDAM (`*.eda.yml`, `edam.json`), Vivado `.xpr` and Tcl
-   `read_vhdl -library` scripts, Quartus `.qsf` / `.qip`, `.f` file lists (`-makelib` and
-   `-work` libraries, nested `-f`/`-F`), hdlmake `Manifest.py` (`library` and `files`) and
-   Questa/ModelSim `.mpf` projects (`compile_to`). See
-   [design.md](design.md#project-autodiscovery) for what each one is read for.
+   `read_vhdl -library` and `read_verilog -library` scripts, Quartus `.qsf` / `.qip`, `.f`
+   file lists (`-makelib` and `-work` libraries, nested `-f`/`-F`), hdlmake `Manifest.py`
+   (`library` and `files`) and Questa/ModelSim `.mpf` projects (`compile_to`). They place
+   Verilog and SystemVerilog files too, and give them include directories and macros (see
+   [`[verilog]`](#verilog)). See [design.md](design.md#project-autodiscovery) for what each
+   one is read for.
 3. rust_hdl's `vhdl_ls.toml` (or `.vhdl_ls.toml`) in the project root, with `$VAR`
    expansion.
 4. Inference from the code: a unit referenced as `lib.unit` puts the file that declares it
@@ -1080,6 +1083,17 @@ a file as it is. An `` `include `` that is not found and a macro nothing defines
 reported by [`verilog/missing-include`](lints.md#verilogmissing-include) and
 [`verilog/undefined-macro`](lints.md#verilogundefined-macro).
 
+The tool files found in the tree add their include directories and macros to
+`include_dirs` and `defines`, so that a project that has them needs neither key:
+`+incdir+` and `+define+` (or `-incdir`, `-I`, `-define`, `-D`) in a `.f` list,
+`is_include_file` files and `vlogdefine` parameters with a default in a FuseSoC `.core` or an
+EDAM file, `include_dirs` and `verilog_define` in a Vivado project or Tcl script,
+`SEARCH_PATH` and `VERILOG_MACRO` in Quartus settings, `include_dirs` and `defines` of
+VUnit's `add_source_files`, `include_dirs` in an hdlmake `Manifest.py`, and the
+`+incdir+` and `+define+` of `vlog_options` in a Questa project. The directories of
+`include_dirs` are searched first, and a macro of `defines` wins over a tool file's of the
+same name. `vfl project` lists what the tool files give.
+
 `` `define ``s do not carry from one file to the next, as each file is read on its own. A
 project that relies on the compilation order for its macros (a `defines.vh` compiled first)
 names those files in `define_files`; [`verilog/undefined-macro`](lints.md#verilogundefined-macro)
@@ -1093,8 +1107,8 @@ a file is reported.
 | `standard` | string | `"1364-2005"` | The Verilog standard of those files: `"1364-1995"`, `"1364-2001"`, `"1364-2005"` (or `"1995"`, `"2001"`, `"2005"`), or a SystemVerilog one to parse `.v` files as SystemVerilog. |
 | `sv_extensions` | array of strings | `["sv", "svh"]` | File extensions, without the dot, of SystemVerilog sources. |
 | `sv_standard` | string | `"1800-2017"` | The SystemVerilog standard of those files: `"1800-2005"`, `"1800-2009"`, `"1800-2012"`, `"1800-2017"`, `"1800-2023"` (or `"sv2005"` ... `"sv2023"`). |
-| `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files. |
-| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"`. |
+| `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files, before those of the tool files. |
+| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"`, besides those of the tool files. |
 | `define_files` | array of strings | `[]` | Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first. |
 
 ## `[lsp]`

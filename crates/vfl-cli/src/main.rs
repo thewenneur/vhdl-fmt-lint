@@ -560,11 +560,38 @@ impl ConfigCache {
     fn for_file(&mut self, file: &Path) -> Result<&Config> {
         let dir = file.parent().unwrap_or(Path::new(".")).to_owned();
         if !self.0.contains_key(&dir) {
-            let config = vfl_config::load_for_dir(&dir)?;
+            // The config files above the current directory count too.
+            let config = vfl_config::load_for_dir(&absolute(&dir)?)?;
             self.0.insert(dir.clone(), config);
         }
         Ok(&self.0[&dir])
     }
+}
+
+/// `path` as an absolute path; the current directory for an empty one,
+/// which is what the directory of a bare file name is.
+fn absolute(path: &Path) -> std::io::Result<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return std::env::current_dir();
+    }
+    std::path::absolute(path)
+}
+
+/// The Verilog file at `path` as an absolute path, with the root of its
+/// project. The tool files of the project are read the first time, for
+/// the include directories and macros they give its Verilog files.
+fn verilog_root(path: &Path, config: &Config) -> (PathBuf, PathBuf) {
+    static READ: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let path = absolute(path).unwrap_or_else(|_| path.to_owned());
+    let root = find_root(path.parent().unwrap_or(Path::new("."))).dir;
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if !read.contains(&root) {
+        // The walk follows the root's own config.
+        let root_config = vfl_config::load_for_dir(&root);
+        vfl_project::read_tool_settings(&root, root_config.as_ref().unwrap_or(config));
+        read.push(root.clone());
+    }
+    (path, root)
 }
 
 /// Parses every file under `paths` and prints its syntax errors. Fails if any.
@@ -583,8 +610,8 @@ fn check(paths: &[PathBuf], tree: bool) -> Result<()> {
         let (text, _) = decode(bytes);
         let (dump, errors) = match language {
             Language::Verilog(standard) => {
-                let root = find_root(file.parent().unwrap_or(Path::new("."))).dir;
-                let parsed = parse_verilog(&file, &text, config, &root, standard);
+                let (path, root) = verilog_root(&file, config);
+                let parsed = parse_verilog(&path, &text, config, &root, standard);
                 (tree.then(|| parsed.debug_tree()), parsed.errors().to_vec())
             }
             _ => {
@@ -627,7 +654,9 @@ fn all_source_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for path in paths {
         if path.is_dir() {
-            let root = find_root(path);
+            // From the absolute path: the root may be above the current
+            // directory.
+            let root = find_root(&absolute(path)?);
             let config = vfl_config::load_for_dir(&root.dir)?;
             let (vhdl, verilog) = collect_all_sources(path, &config.project, &config.verilog)
                 .with_context(|| format!("scanning {}", path.display()))?;
@@ -667,8 +696,8 @@ fn format_text(
         return Ok(text.to_owned());
     }
     if let Language::Verilog(standard) = language {
-        let root = find_root(path.parent().unwrap_or(Path::new("."))).dir;
-        return with_verilog_options(path, config, &root, standard, |options| {
+        let (path, root) = verilog_root(path, config);
+        return with_verilog_options(&path, config, &root, standard, |options| {
             if lines.is_empty() {
                 return vfl_fmt::format_verilog(text, &config.format, options);
             }
@@ -793,8 +822,16 @@ fn fmt_stdin(filename: Option<&Path>, diff: bool, lines: &[(usize, usize)]) -> R
     let (text, encoding) = decode(bytes);
     let path = filename.unwrap_or(Path::new("stdin.vhd"));
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
-    let config = vfl_config::load_for_dir(dir.unwrap_or(Path::new(".")))?;
-    let out = format_text(path, &text, &config, lines)?;
+    let config = vfl_config::load_for_dir(&absolute(dir.unwrap_or(Path::new(".")))?)?;
+    let out = match format_text(path, &text, &config, lines) {
+        // Without a file name, standard input is read as VHDL.
+        Err(FormatError::Syntax(_)) if filename.is_none() && looks_like_verilog(&text) => bail!(
+            "standard input is read as VHDL, and this looks like Verilog or SystemVerilog: \
+             pass --stdin-filename with the name of the file (`--stdin-filename top.sv`), \
+             which decides the language and the settings"
+        ),
+        out => out?,
+    };
     if diff {
         if out != text {
             print!("{}", unified_diff(path, &text, &out));
@@ -804,6 +841,38 @@ fn fmt_stdin(filename: Option<&Path>, diff: bool, lines: &[(usize, usize)]) -> R
     }
     std::io::stdout().write_all(&encode(&out, encoding))?;
     Ok(())
+}
+
+/// Whether `text`, which does not parse as VHDL, is Verilog or
+/// SystemVerilog by the keywords that end its design units.
+fn looks_like_verilog(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| {
+            matches!(
+                word,
+                "endmodule" | "endpackage" | "endinterface" | "endprogram" | "endclass"
+            )
+        })
+}
+
+/// Prints the include directories and macros the tool files of the
+/// project at `root` give its Verilog files, each line after `prefix`.
+fn show_tool_settings(root: &Path, prefix: &str, relative: &dyn Fn(String) -> String) {
+    let Some(settings) = vfl_project::tool_settings(root) else {
+        return;
+    };
+    for (dir, file) in &settings.include_dirs {
+        let (dir, file) = (dir.display().to_string(), file.display().to_string());
+        println!(
+            "{prefix}verilog include directory: {} ({})",
+            relative(dir),
+            relative(file)
+        );
+    }
+    for (define, file) in &settings.defines {
+        let file = relative(file.display().to_string());
+        println!("{prefix}verilog define: {define} ({file})");
+    }
 }
 
 fn show_project(path: &Path, vhdl_ls: bool) -> Result<()> {
@@ -871,6 +940,7 @@ fn show_project(path: &Path, vhdl_ls: bool) -> Result<()> {
             }
         }
     }
+    show_tool_settings(&project.root.dir, "", &relative);
     for (path, error) in &project.unreadable {
         println!("unreadable: {}: {error}", path.display());
     }
@@ -988,6 +1058,7 @@ fn strip_links(markdown: &str) -> String {
 }
 
 fn show_config(path: &Path) -> Result<()> {
+    let path = &absolute(path)?;
     let dir = config_dir(path);
     let chain = vfl_config::config_chain(dir)?;
     if chain.is_empty() {
@@ -998,5 +1069,12 @@ fn show_config(path: &Path) -> Result<()> {
     }
     let config = vfl_config::load_layered(&chain)?;
     print!("{}", toml::to_string_pretty(&config)?);
+    // What the tool files add is not in any config file.
+    if config.verilog.loaded() {
+        let root = find_root(dir).dir;
+        let root_config = vfl_config::load_for_dir(&root);
+        vfl_project::read_tool_settings(&root, root_config.as_ref().unwrap_or(&config));
+        show_tool_settings(&root, "# from tool files: ", &|text| text);
+    }
     Ok(())
 }
