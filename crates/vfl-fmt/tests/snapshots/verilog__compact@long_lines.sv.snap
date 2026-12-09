@@ -40,6 +40,9 @@ module long_lines;
   assign few = {a, {4{b}}, c};
   assign hand = {a, b,
     c, d};
+  assign moved = {a, b,
+    c +
+      d};
   always_comb begin
     request = '{address: address_of_the_request, data: data_of_the_request, strobe: strobe_of_the_request, valid: 1'b1};
     reply = '{

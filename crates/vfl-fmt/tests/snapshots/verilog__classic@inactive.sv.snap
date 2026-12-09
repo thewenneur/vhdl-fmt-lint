@@ -65,6 +65,44 @@ module inactive #(
     always @(posedge clk_i)
 `endif
         q_o <= d_i;
+    // With the branch that is compiled, whichever comes first, and with the
+    // blocks and parentheses it leaves open.
+`ifndef ASYNC
+    always @(posedge clk_i) begin
+`else
+    always @(posedge clk_i or negedge rst_ni) begin
+`endif
+        if (en) begin
+            x = 1;
+`ifndef ALT
+        end else if (a) begin
+`else
+        end else if (b) begin
+`endif
+            x = 2;
+        end
+    end
+    sub u_alt (
+        .a(a),
+`ifndef ALT
+        .b(b)
+    );
+`else
+        .b(c));
+`endif
+    // Values in a list.
+    typedef enum {
+        RED,
+`ifdef MORE
+        GREEN = 2,
+`endif
+        BLUE
+    } color_t;
+    assign bus = {a,
+`ifdef MORE
+                  b + 1,
+`endif
+                  c};
 `ifdef QUIET
 // vfl: off
 assign   x   =   1;

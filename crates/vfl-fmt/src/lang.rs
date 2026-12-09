@@ -147,6 +147,16 @@ pub(crate) trait Lang:
         false
     }
 
+    /// Lists whose continuation lines start under their first element
+    /// when it is on the line of the bracket: `{a,` then `b}`.
+    fn is_hanging_list(_kind: Self::Kind) -> bool {
+        false
+    }
+
+    /// Whether the initial value of a declaration may hang, which moves
+    /// once more with the name and the `=` of the declaration.
+    const HANGS_INITIAL_VALUES: bool = false;
+
     /// Whether `token` opens a body that moves in with it when it starts a
     /// line (a VHDL `record`).
     fn opens_body(_token: &Token<Self>, _parent: &Node<Self>) -> bool {
@@ -215,7 +225,9 @@ pub(crate) trait Lang:
     }
 
     /// Moves the lines of the elements kept as written with their first
-    /// line, once the lines are laid out.
+    /// line, once the lines are laid out: those on the output lines
+    /// `spans` (first and last), or all of them. Returns whether any
+    /// changed.
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     fn reindent_kept(
@@ -224,9 +236,11 @@ pub(crate) trait Lang:
         _lines: &[Line],
         _line_of: &[usize],
         _pads: &[u32],
+        _spans: Option<&[(usize, usize)]>,
         _config: &FormatConfig,
         _std: Self::Std<'_>,
-    ) {
+    ) -> bool {
+        false
     }
 
     /// Adds the anchors of `node`, which begins `line`, if it is a construct

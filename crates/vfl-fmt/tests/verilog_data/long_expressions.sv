@@ -5,8 +5,11 @@ module arbiter (input logic clk, input logic [7:0] a, b, output logic grant_vali
   assign total_length = header_length_in_bytes + payload_length_in_bytes + trailer_length_in_bytes + padding_length_in_bytes;
   assign next_state = header_was_accepted ? STATE_TRANSMIT_PAYLOAD : timeout_has_expired ? STATE_WAIT_FOR_THE_NEXT_HEADER : STATE_IDLE;
   assign short = a & b;
-  // An index is not broken.
+  // An index is broken last, when nothing else on the line can.
   assign selected_word = memory_array_with_a_long_name[read_pointer_register + read_offset_for_this_access_in_words][7:0];
+  assign other_word = second_memory_array_with_a_long_name[read_pointer_register_of_the_memory + read_offset_for_this_access_in_words][7:0];
+  // The set of `inside` is a list.
+  assign is_a_control_state = current_state inside {STATE_IDLE, STATE_WAIT_FOR_THE_NEXT_HEADER, STATE_TRANSMIT_PAYLOAD, STATE_ERROR};
   logic first_stage_valid, second_stage_valid, third_stage_valid, fourth_stage_valid, fifth_stage_valid, sixth_stage_valid;
 
   // Written broken: kept, and the values of a `?:` start under the first one.

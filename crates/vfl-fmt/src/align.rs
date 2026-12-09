@@ -184,7 +184,7 @@ pub(crate) fn align<L: Lang>(
     let mut pads = vec![0u32; elems.len()];
     let mut spans = Vec::new();
     for rank in 0..=4 {
-        if rank == 1 {
+        if rank == 1 || (rank == 3 && L::HANGS_INITIAL_VALUES) {
             // Continuation lines of conditional values start under the first
             // value, which may have moved with the `<=` just aligned.
             hang(elems, an, lines, line_of, &pads);
@@ -213,6 +213,10 @@ pub(crate) fn align<L: Lang>(
                     .map(|&(l, e)| column(&lines[l], e, elems, an, &pads))
                     .max()
                     .unwrap_or(0);
+                if !L::ALIGNS_LONG_LINES && *kind != Kind::Comment {
+                    align_within(run, target, elems, an, lines, &mut pads, max_width);
+                    continue;
+                }
                 for &(l, e) in run {
                     let col = column(&lines[l], e, elems, an, &pads);
                     pads[e] += (target - col) as u32;
@@ -221,6 +225,42 @@ pub(crate) fn align<L: Lang>(
         }
     }
     (pads, spans)
+}
+
+/// Pads the anchors of `run` to its rightmost column `target`, but those
+/// of the lines that would then be wider than `max_width`: like the lines
+/// already wider, these stay as they are, and the others line up among
+/// themselves.
+fn align_within<L: Lang>(
+    run: &[(usize, usize)],
+    target: usize,
+    elems: &[Elem<L>],
+    an: &Analysis<L>,
+    lines: &[Line],
+    pads: &mut [u32],
+    max_width: usize,
+) {
+    let cols: Vec<usize> = run
+        .iter()
+        .map(|&(l, e)| column(&lines[l], e, elems, an, pads))
+        .collect();
+    let fits = |n: usize| {
+        let line = &lines[run[n].0];
+        let padded: u32 = pads[line.start + 1..line.end].iter().sum();
+        code_width(line, elems, an) + padded as usize + target - cols[n] <= max_width
+    };
+    let fitting: Vec<bool> = (0..run.len()).map(fits).collect();
+    // The lines left fit all the more as the column moves left.
+    let target = (0..run.len())
+        .filter(|&n| fitting[n])
+        .map(|n| cols[n])
+        .max()
+        .unwrap_or(0);
+    for (n, &(_, e)) in run.iter().enumerate() {
+        if fitting[n] {
+            pads[e] += (target - cols[n]) as u32;
+        }
+    }
 }
 
 /// Re-indents the lines that hang under a conditional assignment's first
@@ -239,7 +279,9 @@ fn hang<L: Lang>(
         }
         let d = match (lines[li].hang, lines[li].follows) {
             (Some(f), _) => {
-                column(&lines[line_of[f]], f, elems, an, pads) as i64 - i64::from(lines[li].indent)
+                column(&lines[line_of[f]], f, elems, an, pads) as i64
+                    + i64::from(lines[li].hang_extra)
+                    - i64::from(lines[li].indent)
             }
             (None, Some(p)) => delta[p],
             (None, None) => 0,

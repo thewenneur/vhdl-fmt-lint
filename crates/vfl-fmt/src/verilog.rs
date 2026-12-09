@@ -10,9 +10,10 @@
 //! without `begin` keeps its line, or is indented as a continuation.
 //!
 //! Port, parameter and connection lists are laid out like VHDL's interface
-//! and association lists; connections by position, concatenations and
-//! assignment patterns keep their line breaks. Long lines break at
-//! operators as VHDL's do. Directives (`` `ifdef ``, `` `define ``) are
+//! and association lists; connections by position, concatenations,
+//! assignment patterns and the sets of `inside` keep their line breaks,
+//! and the lines after a first value written after the `{` start under
+//! it. Long lines break at operators as VHDL's do, those of an index last. Directives (`` `ifdef ``, `` `define ``) are
 //! laid out like comments, and code in a branch that is not compiled is
 //! formatted on its own or moved with the code around it (`kept.rs`).
 
@@ -28,7 +29,7 @@ use vfl_verilog_syntax::{Options, SyntaxNode, SyntaxToken, Verilog};
 use crate::align::{Context, Kind, child_token, context_in};
 use crate::elems::Elem;
 use crate::lang::Lang;
-use crate::layout::{Analysis, Line, Operator};
+use crate::layout::{Analysis, LAST_RESORT, Line, Operator};
 
 impl Lang for Verilog {
     type Std<'a> = Options<'a>;
@@ -278,6 +279,12 @@ impl Lang for Verilog {
         node.kind() == CONDITIONAL_EXPR && !is_else_value(node)
     }
 
+    fn is_hanging_list(kind: SyntaxKind) -> bool {
+        matches!(kind, CONCAT_EXPR | ASSIGNMENT_PATTERN | RANGE_LIST)
+    }
+
+    const HANGS_INITIAL_VALUES: bool = true;
+
     fn is_alternative(kind: SyntaxKind) -> bool {
         kind == CASE_ITEM
     }
@@ -320,7 +327,10 @@ impl Lang for Verilog {
             // Connections by position (those of a gate, `(clk, d, q)`, a
             // lone `.*`) read as the arguments of a call.
             INSTANCE | PARAM_VALUES if has_named_connection(parent) => config.association_list,
-            INSTANCE | PARAM_VALUES | ARG_LIST | ASSIGNMENT_PATTERN => ListLayout::Preserve,
+            // `x inside {a, [1:3]}`
+            INSTANCE | PARAM_VALUES | ARG_LIST | ASSIGNMENT_PATTERN | RANGE_LIST => {
+                ListLayout::Preserve
+            }
             // `{2{a, b}}` and `{<<8{a, b}}` are one value.
             CONCAT_EXPR
                 if !parent
@@ -399,10 +409,11 @@ impl Lang for Verilog {
         lines: &[Line],
         line_of: &[usize],
         pads: &[u32],
+        spans: Option<&[(usize, usize)]>,
         config: &FormatConfig,
         options: Options<'_>,
-    ) {
-        crate::kept::reindent(elems, an, lines, line_of, pads, config, &options);
+    ) -> bool {
+        crate::kept::reindent(elems, an, lines, line_of, pads, spans, config, &options)
     }
 
     fn is_separator(kind: SyntaxKind) -> bool {
@@ -420,6 +431,7 @@ impl Lang for Verilog {
                 | ENUM_TYPE
                 | CONCAT_EXPR
                 | ASSIGNMENT_PATTERN
+                | RANGE_LIST
         )
     }
 
@@ -921,7 +933,7 @@ fn node_in_brackets(parent: &SyntaxNode) -> bool {
     let mut child: Option<SyntaxNode> = None;
     for n in parent.ancestors() {
         match n.kind() {
-            ARG_LIST | PAREN_EXPR | CONCAT_EXPR => return false,
+            ARG_LIST | PAREN_EXPR | CONCAT_EXPR | RANGE_LIST => return false,
             DIMENSION | VALUE_RANGE => return true,
             // `x.y[i]`: the indexed name is not between the brackets.
             INDEX_EXPR if child.is_some() && child != n.first_child() => return true,
@@ -1119,9 +1131,9 @@ fn binary_class(node: &SyntaxNode) -> Option<u8> {
         .find_map(|t| operator_class(t.kind()))
 }
 
-/// Where a long line may break: binary operators outside brackets, the
-/// `:` of conditional values (`c ? a : b`), the `or` and `,` of a list of
-/// events and the `,` between the names of a declaration.
+/// Where a long line may break: binary operators (those between brackets
+/// last), the `:` of conditional values (`c ? a : b`), the `or` and `,`
+/// of a list of events and the `,` between the names of a declaration.
 fn breakable_operator(token: &SyntaxToken, parent: &SyntaxNode) -> Option<Operator<Verilog>> {
     let kind = token.kind();
     match parent.kind() {
@@ -1152,9 +1164,6 @@ fn breakable_operator(token: &SyntaxToken, parent: &SyntaxNode) -> Option<Operat
         }),
         BINARY_EXPR => {
             let class = operator_class(kind)?;
-            if node_in_brackets(parent) {
-                return None;
-            }
             // `a + b - c` nests as `(a + b) - c`: one chain.
             let mut chain = parent.clone();
             while let Some(up) = chain
@@ -1163,8 +1172,14 @@ fn breakable_operator(token: &SyntaxToken, parent: &SyntaxNode) -> Option<Operat
             {
                 chain = up;
             }
+            // An index or a range reads better whole.
+            let last = if node_in_brackets(parent) {
+                LAST_RESORT
+            } else {
+                0
+            };
             Some(Operator {
-                class,
+                class: class | last,
                 after_only: false,
                 chain,
             })

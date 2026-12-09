@@ -34,9 +34,12 @@ module alignment #(
     // A line too long to break does not push the others out.
     assign m = `A_MACRO_WITH_A_LONG_NAME(first_argument_of_the_macro, second_argument_of_the_macro, third_argument_of_the_macro, fourth);
     always_ff @(posedge clk) begin
-        r     <= din;
-        cnt   <= cnt + 1;
-        state <= next;
+        r                                                                          <= din;
+        // A line the others would push past max_width (120) stays as it is.
+        a_register_with_a_long_name_that_takes_most_of_the_line_and_then_some_more <= din;
+        another_register <= a_register_with_a_long_name_that_takes_most_of_the_line_and_then_some_more;
+        cnt                                                                        <= cnt + 1;
+        state                                                                      <= next;
         case (state)
             S_IDLE:
                 next = S_RUNNING;

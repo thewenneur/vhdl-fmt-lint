@@ -269,8 +269,9 @@ Guarantees, enforced in tests, in the corpus job and at runtime:
   and is laid out again (format on type: only blocks up to 16 KB, else the line aligns with
   the lines near it); the lines of an edit that stay as they are are left out of it.
   Files with `-- vfl:` directives, `max_blank_lines = 0`, or `block_boundary = "never"` with
-  `scope = "contiguous"`, are laid out whole. The corpus job checks that both give the same
-  edits.
+  `scope = "contiguous"`, are laid out whole. With `[format.blank_lines]` rules the part
+  starts one group of lines earlier, since the blank lines before an item depend on the
+  item before it. The corpus job checks that both give the same edits.
 
 ### Linter
 
@@ -614,7 +615,19 @@ and far fewer false errors, with zero configuration.
        alignment, checks) is generic over a `Lang` trait that each language implements
        with its tables: which nodes are items and containers, which keywords start or
        end lines, how tokens are spaced, what lines up. It is monomorphized, so VHDL
-       formatting runs the same code as before. The language server answers syntax
+       formatting runs the same code as before; what only Verilog does (brace lists
+       whose values hang under the first, lines kept out of alignment when it would
+       take them past `max_width`, `begin` and `else` placed by `[format.verilog]`)
+       sits behind constants and hooks of the trait that VHDL leaves at their defaults.
+       Code in an `` `ifdef `` branch that is not compiled is one token of the tree: it
+       is laid out on its own, wrapped in the construct it stands in (a module for
+       items, a task for statements, a port list for ports, ...) so that it parses,
+       in one more pass over its text, and only its tokens are checked afterwards.
+       Text that does not parse that way (half a statement) is re-indented from the
+       code after it and the blocks and parentheses it leaves open. Range formatting
+       lays such a branch out only when a selected line is in it; a branch that is
+       merely between replaced lines is left out of the edits, so a keystroke next to
+       a long branch costs nothing more. The language server answers syntax
        errors, symbols, folding and semantic tokens of Verilog files from their trees,
        without the VHDL analysis (done).
     4. Lint rules and semantic checks for the synthesizable subset.

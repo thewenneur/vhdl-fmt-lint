@@ -35,16 +35,19 @@ package long_pkg;
 endpackage
 
 module long_lines;
-    assign bus  = {
+    assign bus   = {
         first_field_of_the_bus
       , second_field_of_the_bus
       , third_field_of_the_bus
       , fourth_field_of_the_bus
       , fifth_field
     };
-    assign few  = {a, {4{b}}, c};
-    assign hand = {a, b
-        , c, d};
+    assign few   = {a, {4{b}}, c};
+    assign hand  = {a, b
+                   , c, d};
+    assign moved = {a, b
+                   , c +
+                        d};
     always_comb begin
         request = '{
             address: address_of_the_request

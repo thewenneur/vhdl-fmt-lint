@@ -25,11 +25,15 @@ pub(crate) struct List {
     pub leading: bool,
     /// How many parentheses its `(` is in.
     pub depth: i32,
+    /// Whether the lines continuing it start under its first element,
+    /// when that one is on the line of the `(`.
+    pub hangs: bool,
 }
 
 /// What [`Lang::breakable_operator`] tells of an operator.
 pub(crate) struct Operator<L: Lang> {
     /// How loosely it binds: the chains of the lowest class break first.
+    /// From [`LAST_RESORT`] up, only when nothing else on the line can.
     pub class: u8,
     /// Whether the line always breaks after it, whatever
     /// `operator_position` says (`else` of a conditional assignment).
@@ -38,6 +42,10 @@ pub(crate) struct Operator<L: Lang> {
     /// (`a and b and c`), which break together.
     pub chain: Node<L>,
 }
+
+/// The classes of the operators a line breaks at last, as at an
+/// expression alone in its parentheses: those between brackets.
+pub(crate) const LAST_RESORT: u8 = 0x80;
 
 /// The operators of an expression that break together when its line is
 /// too long.
@@ -252,6 +260,8 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
                 an.opens[i] = Some(an.lists.len());
                 let leading = !an.leading_sep.is_empty()
                     && L::separator(&parent, config) == Separator::Leading;
+                let hangs =
+                    config.align.conditional_continuation && L::is_hanging_list(parent.kind());
                 list_of_node.insert(parent, an.lists.len());
                 an.lists.push(List {
                     open: i,
@@ -261,6 +271,7 @@ pub(crate) fn analyze<L: Lang>(elems: &[Elem<L>], config: &FormatConfig) -> Anal
                     src_multiline: false,
                     leading,
                     depth: depth[i],
+                    hangs,
                 });
             }
             continue;
@@ -548,6 +559,8 @@ pub(crate) struct Line {
     /// For a continuation line of conditional or selected values: the
     /// first value, which the line should start under.
     pub hang: Option<usize>,
+    /// How far right of that value it starts.
+    pub hang_extra: u32,
     /// The line whose indentation this one follows: the one that opened
     /// the parentheses it is in, or for a comment line, the next code line.
     pub follows: Option<usize>,
@@ -586,6 +599,7 @@ pub(crate) fn lines<L: Lang>(
                 comment_only: true,
                 verbatim: false,
                 hang: None,
+                hang_extra: 0,
                 follows: None,
             });
             indented.push(false);
@@ -655,6 +669,21 @@ pub(crate) fn lines<L: Lang>(
             lines[li].follows = open.last().copied();
             if open.is_empty() && !an.item_start[i] {
                 lines[li].hang = an.waveform_start[i].filter(|&f| line_of[f] < li);
+            } else if let Some(&Some(id)) = open_list.last()
+                && an.lists[id].hangs
+                && !closes
+            {
+                // `{a,` then `b}`: under `a`, and a line continuing an
+                // element further in. A leading `,` goes under the `{`.
+                let brace = an.lists[id].open;
+                let first = brace + 1;
+                if first < i && !elems[first].is_comment() && line_of[first] == line_of[brace] {
+                    let leads = an.leading_list(i).is_some();
+                    lines[li].hang = Some(if leads { brace } else { first });
+                    if !leads && !an.list_item_start[i] {
+                        lines[li].hang_extra = continuation;
+                    }
+                }
             }
             indented[li] = true;
         }
@@ -871,7 +900,8 @@ pub(crate) fn expand_long_lines<L: Lang>(
             .filter(|&id| past_width(id))
             .map(|id| {
                 let chain = &an.chains[id];
-                let alone = chain.list.is_some_and(|l| an.lists[l].seps.is_empty());
+                let alone = chain.class >= LAST_RESORT
+                    || chain.list.is_some_and(|l| an.lists[l].seps.is_empty());
                 (
                     (alone, chain.depth, 1 + u32::from(chain.class)),
                     Pick::Chain(id),

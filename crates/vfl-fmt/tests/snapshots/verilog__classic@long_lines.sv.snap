@@ -44,7 +44,10 @@ module long_lines;
     };
     assign few  = {a, {4{b}}, c};
     assign hand = {a, b,
-        c, d};
+                   c, d};
+    assign moved = {a, b,
+                    c +
+                        d};
     always_comb begin
         request = '{
             address: address_of_the_request,

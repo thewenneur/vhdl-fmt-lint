@@ -5,16 +5,19 @@
 //! A construct kept as written moves as one piece: its other lines move
 //! as far as its first one did.
 //!
-//! Code that is not compiled is indented as the code after it, keeping
+//! Code that is not compiled is indented as the code after it (the
+//! branch that is compiled instead, or what follows `` `endif ``, counting
+//! the blocks and parentheses the branch leaves open or closes), keeping
 //! the indentation of its lines relative to one another. When it reads as
-//! whole items, statements, ports or connections (most `` `ifdef ``
-//! branches do), it is formatted as such on its own. Only the white space
-//! at the start of lines and between tokens changes; lines of directives
-//! keep their column, as they do in code that is compiled.
+//! whole items, statements or elements of a list (most `` `ifdef ``
+//! branches do), it is formatted as such on its own, in one more layout
+//! of its text. Only the white space at the start of lines and between
+//! tokens changes; lines of directives keep their column, as they do in
+//! code that is compiled.
 
 use std::cell::Cell;
 
-use vfl_config::{FormatConfig, LineEnding, Separator};
+use vfl_config::{FormatConfig, Separator};
 use vfl_verilog_syntax::SyntaxKind::*;
 use vfl_verilog_syntax::{Options, Verilog};
 
@@ -23,59 +26,155 @@ use crate::lang::Lang;
 use crate::layout::{Analysis, Line, column};
 use crate::verify::lexical;
 
-/// Branches larger than this are only indented, not formatted.
-const MAX_FORMATTED: usize = 256 * 1024;
-
 /// How deep branches that are not compiled are formatted inside one
-/// another; deeper ones are only indented.
-const MAX_DEPTH: u8 = 2;
+/// another; deeper ones are only indented. Each level lays out the text
+/// of the ones inside it once more.
+const MAX_DEPTH: u8 = 8;
 
 thread_local! {
     /// How many branches being formatted this one is in.
     static DEPTH: Cell<u8> = const { Cell::new(0) };
 }
 
+/// Moves or formats the elements kept as written, on the output lines
+/// `spans` (first and last) or everywhere. Returns whether any changed.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn reindent(
     elems: &mut [Elem<Verilog>],
     an: &Analysis<Verilog>,
     lines: &[Line],
     line_of: &[usize],
     pads: &[u32],
+    spans: Option<&[(usize, usize)]>,
     config: &FormatConfig,
     options: &Options,
-) {
+) -> bool {
+    let all = [(0, lines.len().saturating_sub(1))];
     let mut changes: Vec<(usize, String)> = Vec::new();
-    for (i, elem) in elems.iter().enumerate() {
-        let inactive = elem.kind == INACTIVE;
-        if !(inactive || elem.kind.is_node()) || !elem.text.contains('\n') {
+    for &(l0, l1) in spans.unwrap_or(&all) {
+        let Some(range) = lines.get(l0..=l1).filter(|l| !l.is_empty()) else {
             continue;
-        }
-        let line = &lines[line_of[i]];
-        if line.verbatim {
-            continue;
-        }
-        let text = if inactive {
-            // As the code after it, or inside what that code closes.
-            let next = (i + 1..elems.len()).find(|&k| !elems[k].is_comment());
-            let target = next.map_or(0, |k| {
-                let closes = an.section[k] || Verilog::closes_bracket(&elems[k]);
-                let line = &lines[line_of[k]];
-                line.indent + line.hanging + if closes { config.indent } else { 0 }
-            });
-            not_compiled(elem, target, config, options)
-        } else {
-            let delta = column(line, i, elems, an, pads) as i64 - i64::from(elem.src_col);
-            (delta != 0).then(|| {
-                let slots = slots(&elem.text, false, config, options);
-                shift(&elem.text, &slots, delta, config)
-            })
         };
-        if let Some(text) = text.filter(|t| *t != elem.text) {
-            changes.push((i, text));
+        for i in range[0].start..range[range.len() - 1].end {
+            let elem = &elems[i];
+            let inactive = elem.kind == INACTIVE;
+            if !(inactive || elem.kind.is_node()) || !elem.text.contains('\n') {
+                continue;
+            }
+            let line = &lines[line_of[i]];
+            if line.verbatim {
+                continue;
+            }
+            let text = if inactive {
+                not_compiled(elem, &after(elems, an, lines, line_of, i), config, options)
+            } else {
+                let delta = column(line, i, elems, an, pads) as i64 - i64::from(elem.src_col);
+                (delta != 0).then(|| {
+                    let slots = slots(&elem.text, false, config, options);
+                    shift(&elem.text, &slots, delta, config)
+                })
+            };
+            if let Some(text) = text.filter(|t| *t != elem.text) {
+                changes.push((i, text));
+            }
         }
     }
+    let changed = !changes.is_empty();
     for (i, text) in changes {
         elems[i].text = text;
+    }
+    changed
+}
+
+/// The code after code that is not compiled, which tells where that goes.
+struct After {
+    /// The indentation of its line.
+    indent: u32,
+    /// Whether it ends a block or closes parentheses.
+    closes: bool,
+    /// Whether it comes after the `` `endif ``, rather than being the
+    /// branch compiled instead.
+    past_endif: bool,
+}
+
+fn after(
+    elems: &[Elem<Verilog>],
+    an: &Analysis<Verilog>,
+    lines: &[Line],
+    line_of: &[usize],
+    i: usize,
+) -> After {
+    let Some(k) = (i + 1..elems.len()).find(|&k| !elems[k].is_comment()) else {
+        return After {
+            indent: 0,
+            closes: false,
+            past_endif: true,
+        };
+    };
+    let line = &lines[line_of[k]];
+    After {
+        indent: line.indent + line.hanging,
+        closes: an.section[k] || Verilog::closes_bracket(&elems[k]),
+        past_endif: elems[i + 1..k]
+            .iter()
+            .any(|e| e.kind == DIRECTIVE && e.text.starts_with("`endif")),
+    }
+}
+
+/// How deep in blocks and parentheses the lines of code are, from where
+/// the code starts: its first line, its outermost line, and the line that
+/// would follow it. A line starting with `end` or `)` is as deep as the
+/// line that opened what it closes.
+struct Levels {
+    first: i64,
+    min: i64,
+    end: i64,
+}
+
+fn levels(body: &str, options: &Options) -> Levels {
+    let options = Options {
+        include: None,
+        ..*options
+    };
+    let (mut depth, mut first, mut min) = (0i64, None, i64::MAX);
+    let mut line_start = true;
+    let mut prev = WHITESPACE;
+    let mut pos = 0;
+    for token in vfl_verilog_syntax::lex(body, &options).tokens {
+        let len = usize::from(token.len);
+        let piece = &body[pos..pos + len];
+        pos += len;
+        if token.kind == WHITESPACE {
+            line_start |= piece.contains('\n');
+            continue;
+        }
+        if Verilog::is_comment(token.kind) {
+            // A directive ends its line.
+            line_start |= piece.contains('\n') || token.kind != BLOCK_COMMENT;
+            continue;
+        }
+        let (opens, closes) = match token.kind {
+            // `wait fork;` and `disable fork;` open nothing.
+            FORK_KW => (!matches!(prev, WAIT_KW | DISABLE_KW), false),
+            BEGIN_KW | CASE_KW | CASEX_KW | CASEZ_KW | MODULE_KW | GENERATE_KW | LPAREN
+            | LBRACE => (true, false),
+            END_KW | JOIN_KW | JOIN_ANY_KW | JOIN_NONE_KW | ENDCASE_KW | ENDMODULE_KW
+            | ENDGENERATE_KW | RPAREN | RBRACE => (false, true),
+            _ => (false, false),
+        };
+        depth -= i64::from(closes);
+        if line_start {
+            first.get_or_insert(depth);
+            min = min.min(depth);
+            line_start = false;
+        }
+        depth += i64::from(opens);
+        prev = token.kind;
+    }
+    Levels {
+        first: first.unwrap_or(0),
+        min: if first.is_some() { min } else { 0 },
+        end: depth,
     }
 }
 
@@ -175,10 +274,10 @@ fn shift(text: &str, slots: &[Slot], delta: i64, config: &FormatConfig) -> Strin
 }
 
 /// The text of `elem`, code that is not compiled, with its lines indented
-/// by `target` columns. `None` when it stays as it is.
+/// as the code `after` it tells. `None` when it stays as it is.
 fn not_compiled(
     elem: &Elem<Verilog>,
-    target: u32,
+    after: &After,
     config: &FormatConfig,
     options: &Options,
 ) -> Option<String> {
@@ -199,17 +298,34 @@ fn not_compiled(
     let context = context(elem);
     // A leading separator hangs left of the elements of its list.
     let leading = match context {
-        Some(Context::Ports | Context::Parameters) => config.interface_separator,
-        Some(Context::Connections | Context::ParameterValues) => config.association_separator,
+        Some(Context::Ports | Context::RoutinePorts | Context::Parameters) => {
+            config.interface_separator
+        }
+        Some(
+            Context::Connections
+            | Context::ParameterValues
+            | Context::EnumMembers
+            | Context::Arguments
+            | Context::Concatenation
+            | Context::Pattern,
+        ) => config.association_separator,
         _ => Separator::Trailing,
     };
+    // The code after is as deep as the line that would follow this code,
+    // or as its first line when it is compiled instead of it.
+    let levels = levels(body, options);
+    let level = match after.past_endif {
+        true => levels.end - i64::from(after.closes),
+        false => levels.first,
+    };
+    let indent = i64::from(after.indent) + (levels.min - level) * i64::from(config.indent);
     let target = Target {
-        indent: target,
+        indent: indent.max(0) as u32,
         hanging: if leading == Separator::Leading { 2 } else { 0 },
     };
     let indented = indent_to(body, target, config, options);
     let body = indented.as_deref().unwrap_or(body);
-    let formatted = context.and_then(|c| format_stable(body, c, target, config, options));
+    let formatted = context.and_then(|c| format_alone(body, c, target, config, options));
     let body = formatted.or(indented)?;
     Some(format!("{}{body}{}", &text[..first], &text[last..]))
 }
@@ -252,11 +368,17 @@ enum Context {
     Items(&'static str, &'static str),
     Statements,
     CaseItems,
+    GenerateCaseItems,
     Members,
+    EnumMembers,
     Ports,
+    RoutinePorts,
     Parameters,
     Connections,
     ParameterValues,
+    Arguments,
+    Concatenation,
+    Pattern,
 }
 
 /// The context of `elem`, when code like it there is whole items,
@@ -272,12 +394,17 @@ fn context(elem: &Elem<Verilog>) -> Option<Context> {
         PACKAGE_DECL => Context::Items("package", "endpackage"),
         BLOCK_STMT | FORK_STMT | FUNCTION_DECL | TASK_DECL => Context::Statements,
         CASE_STMT => Context::CaseItems,
+        GENERATE_CASE => Context::GenerateCaseItems,
         STRUCT_TYPE => Context::Members,
-        // Not the ports of a function.
+        ENUM_TYPE => Context::EnumMembers,
         PORT_LIST if crate::verilog::is_header_ports(parent) => Context::Ports,
+        PORT_LIST => Context::RoutinePorts,
         PARAM_PORT_LIST => Context::Parameters,
         INSTANCE => Context::Connections,
         PARAM_VALUES => Context::ParameterValues,
+        ARG_LIST => Context::Arguments,
+        CONCAT_EXPR => Context::Concatenation,
+        ASSIGNMENT_PATTERN => Context::Pattern,
         _ => return None,
     })
 }
@@ -324,7 +451,31 @@ fn wrap(body: &str, context: Context, options: &Options) -> String {
             "module vfl_kept_;\ninitial\ncase (vfl_kept_)".to_owned(),
             "endcase\nendmodule".to_owned(),
         ),
+        Context::GenerateCaseItems => (
+            "module vfl_kept_;\ncase (vfl_kept_)".to_owned(),
+            "endcase\nendmodule".to_owned(),
+        ),
         Context::Members => ("typedef struct {".to_owned(), "} vfl_kept_;".to_owned()),
+        Context::EnumMembers => (
+            format!("typedef enum {{\n{before}"),
+            format!("{after}\n}} vfl_kept_;"),
+        ),
+        Context::RoutinePorts => (
+            format!("module vfl_kept_;\ntask vfl_kept_ (\n{before}"),
+            format!("{after}\n);\nendtask\nendmodule"),
+        ),
+        Context::Arguments => (
+            format!("module vfl_kept_;\ninitial vfl_kept_ (\n{before}"),
+            format!("{after}\n);\nendmodule"),
+        ),
+        Context::Concatenation => (
+            format!("module vfl_kept_;\ninitial vfl_kept_ = {{\n{before}"),
+            format!("{after}\n}};\nendmodule"),
+        ),
+        Context::Pattern => (
+            format!("module vfl_kept_;\ninitial vfl_kept_ = '{{\n{before}"),
+            format!("{after}\n}};\nendmodule"),
+        ),
         Context::Ports => (
             format!("module vfl_kept_ (\n{before}"),
             format!("{after}\n);\nendmodule"),
@@ -348,26 +499,6 @@ fn wrap(body: &str, context: Context, options: &Options) -> String {
 /// `body` formatted as what `context` holds, at `target` columns. `None`
 /// when it does not read as that, or when formatting it would not give
 /// the same text the next time.
-fn format_stable(
-    body: &str,
-    context: Context,
-    target: Target,
-    config: &FormatConfig,
-    options: &Options,
-) -> Option<String> {
-    let depth = DEPTH.get();
-    if body.len() > MAX_FORMATTED || depth >= MAX_DEPTH {
-        return None;
-    }
-    DEPTH.set(depth + 1);
-    let once = format_alone(body, context, target, config, options);
-    let twice = once
-        .as_deref()
-        .and_then(|once| format_alone(once, context, target, config, options));
-    DEPTH.set(depth);
-    once.filter(|once| twice.as_ref() == Some(once))
-}
-
 fn format_alone(
     body: &str,
     context: Context,
@@ -375,17 +506,44 @@ fn format_alone(
     config: &FormatConfig,
     options: &Options,
 ) -> Option<String> {
-    let config = FormatConfig {
-        line_ending: LineEnding::Lf,
-        ..config.clone()
+    let depth = DEPTH.get();
+    if depth >= MAX_DEPTH {
+        return None;
+    }
+    DEPTH.set(depth + 1);
+    let once = laid_out(body, context, config, options);
+    // Moved, its lines may no longer break where they would there.
+    let moved = once
+        .as_deref()
+        .and_then(|once| indent_to(once, target, config, options));
+    let stable = match &moved {
+        Some(moved) => laid_out(moved, context, config, options).is_some_and(|twice| {
+            indent_to(&twice, target, config, options).unwrap_or(twice) == *moved
+        }),
+        None => true,
     };
-    let out =
-        crate::format_with::<Verilog>(&wrap(body, context, options), &config, *options).ok()?;
+    DEPTH.set(depth);
+    let formatted = moved.or(once).filter(|_| stable)?;
+    (lexical::<Verilog>(&formatted, *options) == lexical::<Verilog>(body, *options))
+        .then_some(formatted)
+}
+
+/// `body` laid out between what makes it a file. The whole file checks
+/// the tokens of the result, so this does not parse it again.
+fn laid_out(
+    body: &str,
+    context: Context,
+    config: &FormatConfig,
+    options: &Options,
+) -> Option<String> {
+    let wrapped = wrap(body, context, options);
+    let root = crate::parse_valid::<Verilog>(&wrapped, *options).ok()?;
+    let all = Some(0..wrapped.len());
+    let out = crate::lay_out(&wrapped, &root, config, *options, all, true)
+        .ok()??
+        .raw;
     // The lines between the two markers.
     let start = out.find(MARKER)? + MARKER.len() + 1;
     let end = out.rfind(MARKER)?;
-    let formatted = out.get(start..end)?;
-    let formatted = indent_to(formatted, target, &config, options).unwrap_or(formatted.to_owned());
-    (lexical::<Verilog>(&formatted, *options) == lexical::<Verilog>(body, *options))
-        .then_some(formatted)
+    out.get(start..end).map(str::to_owned)
 }

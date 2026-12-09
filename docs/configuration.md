@@ -286,8 +286,9 @@ The same settings format Verilog and SystemVerilog files, where they have a mean
 - `break_expressions` and `operator_position` break a line that is still too long at
   its operators, as for VHDL: the `:` of `?:` first, then `||`, `&&`, `|`, `^`, `&`, the
   comparisons, shifts, `+` and `-`, then `*`, `/`, `%`; then the `,` of a declaration of
-  several names and the `or` of an event list. The continuation lines of `?:` start under
-  the first value with `[format.align] conditional_continuation`.
+  several names and the `or` of an event list. The operators of an index or a range
+  (`mem[base + offset]`) break last, when nothing else on the line can. The continuation
+  lines of `?:` start under the first value with `[format.align] conditional_continuation`.
 - `end_label` adds or removes the name after the end of a named construct in
   SystemVerilog files: `endmodule : counter`, `endfunction : parity`, `end : g_stage`.
   Verilog has no such names, so files read as Verilog are left alone, and so is an `end`
@@ -307,19 +308,36 @@ The same settings format Verilog and SystemVerilog files, where they have a mean
 statement that is the body of an `if`, a loop or an `always` without `begin` is indented
 one level when it starts a line.
 
-Connections by position (`sub u (a, b, c);`, gates), concatenations and assignment
-patterns (`{a, b}`, `'{...}`) keep their elements on the lines they are written on, and
-are broken one element per line only when a line is longer than `max_width`; the values of
-an enumeration type go one per line when they do not fit. A line that is still longer than
-`max_width` is left out of column alignment, so that it does not push the lines around it
-out.
+Connections by position (`sub u (a, b, c);`, gates), concatenations, assignment patterns
+and the sets of `inside` (`{a, b}`, `'{...}`, `x inside {A, B}`) keep their elements on
+the lines they are written on, and are broken one element per line only when a line is
+longer than `max_width`; the values of an enumeration type go one per line when they do
+not fit. When the first value in braces is written on the line of the `{`, the lines after
+it start under that value (with `[format.align] conditional_continuation`, else one level
+in):
+
+```systemverilog
+assign bus = {header,
+              payload,
+              crc};
+```
+
+A line that is still longer than `max_width` is left out of column alignment, so that it
+does not push the lines around it out, and so is a line that lining up with the others
+would make longer than `max_width`: the others line up without it.
 
 Compiler directives keep the indentation they have. Code in an `` `ifdef `` branch that is
-not compiled is formatted too when it reads as whole items, statements, ports or
-connections; otherwise it is moved with the code around it, its lines keeping their
-indentation relative to one another. So are constructs the formatter keeps as written,
-such as `specify` blocks. `// vfl: off` and `// vfl: on` leave the lines between them
-alone, in branches that are not compiled too.
+not compiled is formatted too when it reads as whole items, statements, case items,
+ports, parameters, connections, arguments, members or values in braces. Otherwise (half a
+statement, part of an expression, a branch more than eight `` `ifdef `` deep in code that
+is not compiled) it is moved, its lines keeping their indentation relative to one another:
+to where the branch compiled instead of it is, or where the code after `` `endif `` tells,
+counting the `begin`, `end` and parentheses it leaves open or closes. So are constructs
+the formatter keeps as written, such as `specify` blocks. `// vfl: off` and `// vfl: on`
+leave the lines between them alone, in branches that are not compiled too. Formatting
+some lines only (`vfl fmt --lines`, format selection, format on type) formats a branch
+that is not compiled when one of the lines is in it, and on typing only a branch up to
+16 KB.
 
 ### List layouts
 
@@ -568,6 +586,8 @@ parameters; `declaration` those of net, variable, port and parameter declaration
 kind among themselves) and of struct members; `assignment` the `=`, `<=` and compound
 operators of consecutive assignments; `association` the `(` of named connections
 (`.clk  (clk)`); and `case_choice` the statements after the `:` of case items.
+`conditional_continuation` is for the values of `?:` and for the values in braces after
+the first (`{a,` then `b}`).
 
 `scope` takes:
 
