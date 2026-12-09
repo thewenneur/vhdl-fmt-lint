@@ -1278,15 +1278,22 @@ fn requests_on_a_verilog_document() {
     // The other requests of an editor, at the `a` and the `y` of the
     // assignment.
     use vfl_lsp::editor;
-    let ranges = |found: Vec<editor::Location>| -> Vec<std::ops::Range<usize>> {
-        found.into_iter().map(|l| l.range).collect()
+    let ranges = |found: Vec<editor::Location>| -> Vec<(usize, usize)> {
+        let range = |l: editor::Location| (l.range.start, l.range.end);
+        found.into_iter().map(range).collect()
     };
-    assert_eq!(ranges(editor::definition(&mut world, &path, 42)), [15..16]);
+    assert_eq!(
+        ranges(editor::definition(&mut world, &path, 42)),
+        [(15, 16)]
+    );
     assert_eq!(
         ranges(editor::references(&mut world, &path, 42)),
-        [15..16, 42..43]
+        [(15, 16), (42, 43)]
     );
-    assert_eq!(ranges(editor::implementation(&mut world, &path, 7)), [7..8]);
+    assert_eq!(
+        ranges(editor::implementation(&mut world, &path, 7)),
+        [(7, 8)]
+    );
     assert!(editor::type_definition(&mut world, &path, 42).is_empty());
     assert_eq!(
         editor::highlights(&mut world, &path, 38),
