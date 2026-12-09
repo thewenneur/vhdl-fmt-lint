@@ -35,6 +35,7 @@ fuzz_target!(|data: &[u8]| {
             standard,
             defines: &defines,
             include: Some(&include),
+            predefined: None,
         };
         let parsed = parse_with(text, &options);
         let root = parsed.syntax();

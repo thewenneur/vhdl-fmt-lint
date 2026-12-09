@@ -18,6 +18,7 @@ fuzz_target!(|data: &[u8]| {
         standard: Standard::ALL[pick as usize / 4 % Standard::ALL.len()],
         defines: if pick & 1 == 1 { &defines } else { &[] },
         include: None,
+        predefined: None,
     };
     let whole = match format_verilog(&text, &config, &options) {
         Ok(out) => out,
