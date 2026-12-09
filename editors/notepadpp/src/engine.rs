@@ -676,6 +676,16 @@ impl Engine {
         self.stamps.clear();
     }
 
+    /// Whether the file at `path` is Verilog or SystemVerilog by the
+    /// `[verilog]` extensions of its project (the usual ones for a file
+    /// that is not saved anywhere).
+    pub fn is_verilog(&mut self, path: &Path) -> bool {
+        if !path.is_absolute() {
+            return is_verilog_path(path);
+        }
+        vfl_project::verilog_standard(self.config(Some(path)), path).is_some()
+    }
+
     /// `lint_delay_ms` under `[lsp]` for this file, if set.
     pub fn lint_delay_ms(&mut self, path: Option<&Path>) -> Option<u32> {
         self.config(path).lsp.lint_delay_ms
@@ -1744,5 +1754,31 @@ end architecture;
         assert!(!is_verilog_path(Path::new("top.vhd")));
         assert!(is_project_file(Path::new("x/vfl.toml")));
         assert!(is_project_file(Path::new("x/sim/run.py")));
+    }
+
+    #[test]
+    fn verilog_files_are_those_of_the_configured_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let mut engine = Engine::default();
+        assert!(engine.is_verilog(&file("top.sv")));
+        assert!(!engine.is_verilog(&file("top.vp")));
+        std::fs::write(
+            file("vfl.toml"),
+            "[verilog]\nextensions = [\"v\", \"vp\"]\n",
+        )
+        .unwrap();
+        engine.reload();
+        assert!(engine.is_verilog(&file("top.vp")));
+        assert!(engine.is_verilog(&file("top.sv")));
+        assert!(!engine.is_verilog(&file("defs.vh")));
+        // The plugin's settings are over the config file's.
+        let settings: toml::Table =
+            toml::from_str("[verilog]\nsv_extensions = [\"svp\"]\n").unwrap();
+        engine.set_defaults(settings);
+        assert!(engine.is_verilog(&file("top.svp")));
+        assert!(!engine.is_verilog(&file("top.sv")));
+        // A buffer that is not saved anywhere: the usual extensions.
+        assert!(engine.is_verilog(Path::new("new.sv")));
     }
 }

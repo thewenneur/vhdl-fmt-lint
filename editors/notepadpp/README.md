@@ -158,8 +158,9 @@ The documentation is made from the files on disk, so save the file first; it is 
 written by the two commands above, never as you type.
 
 A file is VHDL when Notepad++ shows it as VHDL, or its extension is `.vhd`, `.vhdl`, `.vho`
-or `.vht`. It is Verilog when Notepad++ shows it as Verilog, or its extension is `.v`, `.vh`,
-`.sv` or `.svh`; hover, parameter hints, completion, references and rename are for VHDL only.
+or `.vht`. It is Verilog when Notepad++ shows it as Verilog, or its extension is one of the
+`[verilog]` `extensions` and `sv_extensions` of its project (`.v`, `.vh`, `.sv` and `.svh`
+unless `vfl.toml` or the plugin's settings say otherwise); hover, parameter hints, completion, references and rename are for VHDL only.
 
 ## Install
 

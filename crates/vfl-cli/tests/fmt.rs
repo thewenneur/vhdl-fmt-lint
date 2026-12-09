@@ -130,3 +130,116 @@ fn fmt_formats_verilog_by_extension() {
         "module m;\n    wire a;\nendmodule\n"
     );
 }
+
+/// Standard input without a file name is VHDL: Verilog is told how to say so.
+#[test]
+fn fmt_stdin_says_how_to_format_verilog() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    let run = |input: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vfl"))
+            .args(["fmt", "-"])
+            .current_dir(dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let out = run("module m(input a,output b);assign b=a;endmodule\n");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--stdin-filename top.sv"), "{stderr}");
+    // Broken VHDL is still a syntax error.
+    let out = run("entity e is\n");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("syntax error"), "{stderr}");
+    assert!(!stderr.contains("--stdin-filename"), "{stderr}");
+}
+
+/// A relative path in a repository nested in the project (a clone, a
+/// vendored IP with its `.git`) still gets the project's vfl.toml.
+#[test]
+fn a_relative_path_in_a_nested_repository_uses_the_config_above() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sub = root.join("ip");
+    std::fs::create_dir_all(sub.join(".git")).unwrap();
+    std::fs::create_dir_all(sub.join("rtl")).unwrap();
+    std::fs::write(
+        root.join("vfl.toml"),
+        "[format]\nindent = 3\n[verilog]\nmode = \"full\"\n",
+    )
+    .unwrap();
+    let sv = sub.join("rtl/m.sv");
+    std::fs::write(&sv, "module m;assign a=b;endmodule\n").unwrap();
+    std::fs::write(sub.join("rtl/bad.sv"), "module bad\n").unwrap();
+
+    let out = vfl(&sub, &["check", "rtl"]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("in 2 files"), "{stderr}");
+    std::fs::remove_file(sub.join("rtl/bad.sv")).unwrap();
+    for args in [&["check", "rtl"][..], &["check", "rtl/m.sv"], &["check"]] {
+        let out = vfl(&sub, args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("1 files checked"), "{args:?}: {stderr}");
+    }
+
+    let out = vfl(&sub, &["fmt", "--check", "rtl"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("would reformat"));
+    assert!(vfl(&sub, &["fmt", "rtl/m.sv"]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(&sv).unwrap(),
+        "module m;\n   assign a = b;\nendmodule\n"
+    );
+    let out = vfl(&sub, &["config", "show", "rtl"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("indent = 3"));
+}
+
+/// `vfl check` and `vfl fmt` read the include directories and macros of
+/// the tool files, as loading the project does.
+#[test]
+fn check_reads_the_include_directories_of_tool_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("rtl")).unwrap();
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    std::fs::write(root.join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    // The header is not a source of the project: only the tool file says
+    // where it is.
+    std::fs::write(root.join("outside/defs.inc"), "`define WITH_BUG\n").unwrap();
+    std::fs::write(
+        root.join("rtl/m.v"),
+        "`include \"defs.inc\"\nmodule m;\n`ifdef WITH_BUG\n  oops\n`endif\nendmodule\n",
+    )
+    .unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(out.status.success(), "{out:?}");
+    std::fs::write(root.join("files.f"), "+incdir+outside\nrtl/m.v\n").unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(!out.status.success(), "{out:?}");
+    let out = vfl(root, &["fmt", "--check", "rtl/m.v"]);
+    assert!(!out.status.success(), "{out:?}");
+    // A macro of the tool file.
+    std::fs::write(root.join("files.f"), "+define+OTHER\nrtl/m.v\n").unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(out.status.success(), "{out:?}");
+    // Not for a file it does not list.
+    std::fs::write(root.join("files.f"), "+define+OTHER+WITH_BUG\nrtl/n.v\n").unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(out.status.success(), "{out:?}");
+    std::fs::write(root.join("files.f"), "+define+OTHER+WITH_BUG\nrtl/m.v\n").unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(!out.status.success(), "{out:?}");
+}

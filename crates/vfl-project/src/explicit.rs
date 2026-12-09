@@ -187,7 +187,7 @@ fn entries(n: usize) -> String {
     }
 }
 
-fn glob_set<'a>(
+pub(crate) fn glob_set<'a>(
     patterns: impl IntoIterator<Item = &'a String>,
     literal_separator: bool,
 ) -> Result<GlobSet, globset::Error> {
@@ -222,7 +222,7 @@ fn rerooted(pattern: &str, matches: impl Fn(&str) -> bool) -> Option<String> {
 }
 
 /// Turns a pattern written relative to `base` into one relative to `root`.
-fn relative_pattern(base: &Path, root: &Path, pattern: &str) -> String {
+pub(crate) fn relative_pattern(base: &Path, root: &Path, pattern: &str) -> String {
     let pattern = pattern.replace('\\', "/");
     let pattern = pattern.strip_prefix("./").unwrap_or(&pattern);
     if Path::new(pattern).is_absolute() {
@@ -275,7 +275,7 @@ pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// `path` with its `.` and `..` resolved, without touching the disk.
-fn clean(path: &Path) -> PathBuf {
+pub(crate) fn clean(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {
@@ -303,8 +303,10 @@ fn lists(root: &Path, config: &vfl_config::Config, tool_files: &[PathBuf]) -> Ve
     {
         lists.push((path.parent().unwrap_or(root).to_owned(), libraries, false));
     }
-    for (path, libraries) in crate::import::import_all(tool_files) {
-        lists.push((path.parent().unwrap_or(root).to_owned(), libraries, true));
+    let verilog = crate::import::verilog_of(config);
+    for (path, imported) in crate::import::import_all(tool_files, verilog) {
+        let base = path.parent().unwrap_or(root).to_owned();
+        lists.push((base, imported.libraries, true));
     }
     lists
 }

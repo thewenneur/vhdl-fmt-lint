@@ -408,21 +408,38 @@ use them. Implemented, all read without running the tool:
   with string variables, `Path(__file__).parent` joins and f-strings. With VUnit's
   builtins added, files added to `osvvm` are ignored, so that a few local files do not
   pass for the whole library.
-- FuseSoC `.core`: `filesets` entries of a `vhdlSource*` type, in `logical_name` or `work`.
+- FuseSoC `.core`: `filesets` entries of a `vhdlSource*`, `verilogSource*` or
+  `systemVerilogSource*` type, in `logical_name` or `work`. Here and in the other files, an
+  entry without a type is a source by its extension: those of VHDL, and the `[verilog]`
+  `extensions` and `sv_extensions` unless `mode` is off.
 - Vivado `.xpr` (`Library` attribute, default `xil_defaultlib`) and Tcl `read_vhdl
-  -library` scripts.
-- Quartus `.qsf`/`.qip`: `set_global_assignment -name VHDL_FILE ... -library`.
-- Edalize EDAM (`*.eda.yml`, `*.eda.json`, `edam.json`): `files` entries of a `vhdlSource*`
-  type with a `logical_name`.
+  -library` and `read_verilog -library` scripts.
+- Quartus `.qsf`/`.qip`: `set_global_assignment -name VHDL_FILE ... -library`, and the same
+  for `VERILOG_FILE` and `SYSTEMVERILOG_FILE`.
+- Edalize EDAM (`*.eda.yml`, `*.eda.json`, `edam.json`): `files` entries of a `vhdlSource*`,
+  `verilogSource*` or `systemVerilogSource*` type with a `logical_name`.
 - `.f` file lists: files after `-makelib lib` (up to `-endlib`, as Vivado's
   `export_simulation` writes them) or `-work lib`. `-f` lists nest with paths relative to
   the top list's directory, `-F` ones relative to themselves; `$VAR`, `${VAR}` and
-  `$(VAR)` come from the environment; `//`, `/* */` and `#` comments, `+incdir+`,
-  `+define+`, `-v`, `-y` and other options are skipped.
-- hdlmake `Manifest.py`: `files` (a directory stands for its VHDL files) in `library`.
-  Each module's own manifest is found by the walk, so `modules` is not followed.
+  `$(VAR)` come from the environment; `//`, `/* */` and `#` comments, `-v`, `-y` and
+  other options are skipped. Options are read in either case (`-INCDIR`).
+- hdlmake `Manifest.py`: `files` (a directory stands for its VHDL files, and for the
+  Verilog files it has) in `library`. Each module's own manifest is found by the walk, so
+  `modules` is not followed.
 - Questa/ModelSim projects (`.mpf`): `Project_File_N` with the `compile_to` library of
   `Project_File_P_N`.
+
+The same files give the Verilog sources they list their include directories and macros,
+added to `[verilog]` `include_dirs` and `defines` (whose macros win) when one of those
+files is parsed; a file that no tool file lists has those of `vfl.toml` alone: `+incdir+a+b`, `-incdir`,
+`-I`, `+define+A=1+B`, `-define` and `-D` in a `.f` list; Verilog `is_include_file` files
+(their directory, or `include_path`; not C headers) in a `.core` or EDAM file, and the `vlogdefine` map and
+parameters with a default of an EDAM file (not those of a `.core`: they are for every core a
+target builds, which is only known when FuseSoC runs); `IncludeDirs` and `VerilogDefine` options in an
+`.xpr`, `set_property include_dirs` / `verilog_define` and the same options of
+`synth_design` in a Tcl script; `SEARCH_PATH` and `VERILOG_MACRO` in Quartus settings;
+`include_dirs=` and `defines=` of VUnit's `add_source_files`; `include_dirs` in a
+`Manifest.py`; `vlog_options {+incdir+.. +define+..}` in an `.mpf`.
 
   Bender's `Bender.yml` is not read: it has no VHDL libraries to import.
 

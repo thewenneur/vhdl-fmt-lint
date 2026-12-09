@@ -21,9 +21,18 @@ esac
 
 cd "$(git rev-parse --show-toplevel)"
 
+# The extensions the repository's vfl.toml sets ([project] extensions, [verilog] extensions
+# and sv_extensions) count besides the usual ones.
+configured=$("$vfl" config show 2>/dev/null | awk '
+    /^(sv_)?extensions = \[$/ { on = 1; next }
+    /^\]/ { on = 0 }
+    on { gsub(/[", \t]/, ""); if ($0 != "") print "*." $0 }')
+
 # shortcut: file names with spaces or newlines are not supported; use `git diff -z` and xargs -0 if needed.
+set -f # the patterns are for git, not for the shell
 files=$(git diff --cached --name-only --diff-filter=ACMR -- \
-    '*.vhd' '*.vhdl' '*.vho' '*.vht' '*.v' '*.vh' '*.sv' '*.svh')
+    '*.vhd' '*.vhdl' '*.vho' '*.vht' '*.v' '*.vh' '*.sv' '*.svh' $configured)
+set +f
 
 if [ -n "$files" ]; then
     # A file with unstaged changes cannot be formatted and re-staged without also

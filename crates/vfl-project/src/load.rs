@@ -215,6 +215,12 @@ impl Project {
         progress: &(dyn Fn(usize, usize) + Sync),
     ) -> Result<Project, LoadError> {
         let standard = config.standard();
+        // The tool files are read before the Verilog files, which are
+        // parsed with the include directories and macros they give.
+        let imported = crate::import::import_all(&tool_files, crate::import::verilog_of(&config));
+        if config.verilog.loaded() {
+            crate::verilog::set_tool_settings(&root.dir, &imported);
+        }
         let total = paths.len();
         let done = std::sync::atomic::AtomicUsize::new(0);
         // With `[verilog]` `mode` off, Verilog files are left out, not
@@ -258,7 +264,8 @@ impl Project {
             tool_files,
             paths: PathIndex::default(),
         };
-        project.infer()?;
+        let sources = project.library_sources_of(imported)?;
+        project.infer_with(&sources);
         Ok(project)
     }
 
@@ -272,6 +279,16 @@ impl Project {
     /// Reads the library lists that assign files to libraries: the
     /// config's, those of tool files and `vhdl_ls.toml`.
     pub fn library_sources(&self) -> Result<LibrarySources, LoadError> {
+        let verilog = crate::import::verilog_of(&self.config);
+        self.library_sources_of(crate::import::import_all(&self.tool_files, verilog))
+    }
+
+    /// [`Project::library_sources`], with what the tool files say already
+    /// read.
+    fn library_sources_of(
+        &self,
+        imported: Vec<(PathBuf, crate::import::Imported)>,
+    ) -> Result<LibrarySources, LoadError> {
         let root = self.root.dir.clone();
         let mut config = if self.config.project.libraries.is_empty() {
             None
@@ -298,7 +315,11 @@ impl Project {
             LibraryGlobs::new(source, &base, &root, &libraries).ok()
         });
         let mut tools = Vec::new();
-        for (path, libraries) in crate::import::import_all(&self.tool_files) {
+        for (path, imported) in imported {
+            let libraries = imported.libraries;
+            if libraries.is_empty() {
+                continue;
+            }
             let source = path.display().to_string();
             let base = path.parent().unwrap_or(&root).to_owned();
             if let Ok(g) = LibraryGlobs::new_strict(source, &base, &root, &libraries) {
@@ -925,6 +946,76 @@ mod tests {
         assert_eq!(library("a.vhd"), "mylib");
         // `*` stays within `rtl/`, as in Vivado.
         assert_eq!(library("b.vhd"), "work");
+    }
+
+    #[test]
+    fn tool_files_give_verilog_files_libraries_include_directories_and_macros() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            root,
+            &[
+                (".git/HEAD", ""),
+                (
+                    "files.f",
+                    "+incdir+include\n+define+USE_REG=1+WIDTH=4\n-work mylib\nrtl/p.vhd\nrtl/m.v\n",
+                ),
+                // A list of macros alone, and one for other files.
+                ("dv/defines.f", "+define+DV_ONLY\n"),
+                ("dv/tb.f", "+define+SIM+WIDTH=16\n../tb/tb.v\n"),
+                ("tb/tb.v", "module tb;\nendmodule\n"),
+                ("include/cfg.vh", "`define DW 8\n"),
+                ("rtl/free.v", "module free;\nendmodule\n"),
+                ("rtl/p.vhd", "package p is end package;\n"),
+                (
+                    "rtl/m.v",
+                    "`include \"cfg.vh\"\nmodule m (input [`DW-1:0] a, input [`WIDTH-1:0] b);\n\
+                     `ifdef USE_REG\n  reg r;\n`endif\nendmodule\n",
+                ),
+            ],
+        );
+        let load = || Project::load(crate::find_root(root)).unwrap();
+        let project = load();
+        let m = project.verilog_index(&root.join("rtl/m.v")).unwrap();
+        assert_eq!(project.verilog_libraries[m][0].0, "mylib");
+        let file = &project.verilog[m];
+        assert!(file.parse.missing_includes().is_empty());
+        assert!(file.parse.undefined_macros().is_empty());
+        let widths: Vec<Option<u32>> = file.modules[0].ports.iter().map(|p| p.width).collect();
+        assert_eq!(widths, [Some(8), Some(4)]);
+        let settings = crate::tool_settings(root).unwrap();
+        let tools: Vec<&Path> = settings.files.iter().map(|f| f.path.as_path()).collect();
+        assert_eq!(tools, [root.join("dv/tb.f"), root.join("files.f")]);
+        assert_eq!(settings.files[1].include_dirs, [root.join("include")]);
+        // What a tool file gives is for the files it lists.
+        let settings =
+            |name: &str| crate::verilog_settings(&project.config, root, &root.join(name));
+        assert_eq!(settings("rtl/m.v").1, ["USE_REG=1", "WIDTH=4"]);
+        assert_eq!(
+            settings("tb/tb.v"),
+            (vec![], vec!["SIM".to_owned(), "WIDTH=16".to_owned()])
+        );
+        assert_eq!(settings("rtl/free.v"), (vec![], vec![]));
+        // A macro of vfl.toml wins over the tool file's.
+        fs::write(
+            root.join("vfl.toml"),
+            "[verilog]\ndefines = [\"WIDTH=2\"]\n",
+        )
+        .unwrap();
+        let project = load();
+        let widths: Vec<Option<u32>> = (project.verilog[m].modules[0].ports.iter())
+            .map(|p| p.width)
+            .collect();
+        assert_eq!(widths, [Some(8), Some(2)]);
+        assert_eq!(
+            crate::verilog_settings(&project.config, root, &root.join("rtl/m.v")).1,
+            ["USE_REG=1", "WIDTH=2"]
+        );
+        // Without the tool files, nothing is kept of them.
+        fs::remove_file(root.join("files.f")).unwrap();
+        fs::remove_file(root.join("dv/tb.f")).unwrap();
+        load();
+        assert!(crate::tool_settings(root).is_none());
     }
 
     fn write(root: &Path, files: &[(&str, &str)]) {

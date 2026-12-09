@@ -4,7 +4,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::load::Project;
 use crate::summary::{FileSummary, UnitKind};
@@ -53,9 +53,10 @@ type FileEntry<'a> = (
 );
 
 /// A dependency between steps: `hard` ones must be respected (a use
-/// clause, `entity lib.e`, an architecture's entity), soft ones only when
-/// they can be (a component's default binding, a Verilog instance), since
-/// the tools bind those at elaboration.
+/// clause, `entity lib.e`, an architecture's entity, a SystemVerilog
+/// package), soft ones only when they can be (a component's default
+/// binding, a Verilog instance or interface), since the tools bind those
+/// at elaboration.
 struct Edge {
     to: usize,
     hard: bool,
@@ -121,6 +122,18 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
         }
     }
 
+    // unit -> steps declaring it in any library: Verilog names no library,
+    // and its tools search those they are given (`-L`).
+    let mut anywhere: HashMap<&str, Vec<usize>> = HashMap::new();
+    if !project.verilog.is_empty() {
+        for ((_, name), declaring) in &declared {
+            anywhere.entry(name).or_default().extend(declaring);
+        }
+        for declaring in anywhere.values_mut() {
+            declaring.sort_unstable();
+        }
+    }
+
     let mut edges: Vec<Vec<Edge>> = (0..steps.len()).map(|_| Vec::new()).collect();
     for (step, &file) in file_of.iter().enumerate() {
         let (_, summary, _, language) = files[file];
@@ -130,15 +143,29 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
             } else {
                 r.library.as_str()
             };
-            let Some(targets) = declared.get(&(library, r.unit.as_str())) else {
+            // The file's own library first.
+            let own = declared.get(&(library, r.unit.as_str()));
+            let other = || anywhere.get(r.unit.as_str());
+            let targets = match language {
+                Language::Vhdl => own,
+                Language::Verilog => own.or_else(other),
+            };
+            let Some(targets) = targets else {
                 continue;
             };
             // A unit of the same file: the file's own order.
             if targets.iter().any(|&t| file_of[t] == file) {
                 continue;
             }
-            let hard = !r.implicit && language == Language::Vhdl;
             for &to in targets {
+                // A SystemVerilog package must be compiled before what
+                // imports it; modules and interfaces are bound at
+                // elaboration.
+                let hard = match language {
+                    Language::Vhdl => !r.implicit,
+                    Language::Verilog => (files[file_of[to]].1.units.iter())
+                        .any(|u| u.kind == UnitKind::Package && u.name == r.unit),
+                };
                 match edges[step].iter_mut().find(|e| e.to == to) {
                     Some(edge) => edge.hard |= hard,
                     None => edges[step].push(Edge { to, hard }),
@@ -147,7 +174,7 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
         }
     }
 
-    let keep: Vec<bool> = match top {
+    let mut keep: Vec<bool> = match top {
         None => vec![true; steps.len()],
         Some(top) => {
             let roots = top_steps(top, &steps, &file_of, &files)?;
@@ -173,6 +200,21 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
             keep
         }
     };
+
+    // A Verilog file that another includes and that declares no unit is a
+    // header: compiled as part of the files that include it.
+    if !project.verilog.is_empty() {
+        let includes: Vec<(&Path, &[String])> = (project.verilog.iter())
+            .map(|f| (f.path.as_path(), f.parse.includes()))
+            .collect();
+        let included = crate::included_files(&includes);
+        let first = project.files.len();
+        for (step, &file) in file_of.iter().enumerate() {
+            if file >= first && included[file - first] && files[file].1.units.is_empty() {
+                keep[step] = false;
+            }
+        }
+    }
 
     let cycles = cycles(&edges, &keep, &rank)
         .into_iter()
@@ -363,7 +405,6 @@ mod tests {
     use super::*;
     use crate::{ProjectRoot, RootKind};
     use std::fs;
-    use std::path::Path;
 
     fn project(files: &[(&str, &str)]) -> (tempfile::TempDir, Project) {
         let dir = tempfile::tempdir().unwrap();
@@ -502,6 +543,107 @@ mod tests {
         assert_eq!(
             names(dir.path(), &order.steps),
             ["work:a.vhd", "work:b.vhd"]
+        );
+    }
+
+    const SV_FILES: &[(&str, &str)] = &[
+        (
+            "a_top.sv",
+            "`include \"z_defs.svh\"\nmodule a_top import z_pkg::*; (bus_if.slave bus);\n  \
+             m_leaf u ();\n  logic [y_pkg::W-1:0] x;\nendmodule\n",
+        ),
+        (
+            "bus_if.sv",
+            "interface bus_if;\n  modport slave (input a);\n  logic a;\nendinterface\n",
+        ),
+        ("m_leaf.sv", "module m_leaf;\nendmodule\n"),
+        ("unused.v", "module unused;\nendmodule\n"),
+        (
+            "y_pkg.sv",
+            "package y_pkg;\n  localparam W = z_pkg::W;\nendpackage\n",
+        ),
+        ("z_defs.svh", "`define Z 1\n"),
+        (
+            "z_pkg.sv",
+            "package z_pkg;\n  localparam W = 2;\nendpackage\n",
+        ),
+    ];
+
+    #[test]
+    fn systemverilog_packages_and_interfaces_come_first_and_headers_are_left_out() {
+        let (dir, project) = project(SV_FILES);
+        let order = compile_order(&project, None).unwrap();
+        assert!(order.cycles.is_empty());
+        assert_eq!(
+            names(dir.path(), &order.steps),
+            [
+                "work:bus_if.sv",
+                "work:m_leaf.sv",
+                "work:unused.v",
+                "work:z_pkg.sv",
+                "work:y_pkg.sv",
+                "work:a_top.sv",
+            ]
+        );
+        // The top keeps its packages and its interface.
+        let order = compile_order(&project, Some("a_top")).unwrap();
+        assert_eq!(
+            names(dir.path(), &order.steps),
+            [
+                "work:bus_if.sv",
+                "work:m_leaf.sv",
+                "work:z_pkg.sv",
+                "work:y_pkg.sv",
+                "work:a_top.sv",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_systemverilog_package_of_another_library_comes_first() {
+        let (dir, project) = project(&[
+            ("vfl.toml", "[project.libraries]\ncommon = [\"z_*.sv\"]\n"),
+            (
+                "a_top.sv",
+                "module a_top import z_pkg::*; (input x);\n  z_leaf u ();\nendmodule\n",
+            ),
+            ("z_leaf.sv", "module z_leaf;\nendmodule\n"),
+            ("z_pkg.sv", "package z_pkg;\nendpackage\n"),
+            ("z_unused.sv", "module z_unused;\nendmodule\n"),
+        ]);
+        let all = [
+            "common:z_leaf.sv",
+            "common:z_pkg.sv",
+            "work:a_top.sv",
+            "common:z_unused.sv",
+        ];
+        let order = compile_order(&project, None).unwrap();
+        assert!(order.cycles.is_empty());
+        assert_eq!(names(dir.path(), &order.steps), all);
+        let order = compile_order(&project, Some("a_top")).unwrap();
+        assert_eq!(names(dir.path(), &order.steps), all[..3]);
+    }
+
+    #[test]
+    fn systemverilog_packages_that_use_each_other_are_a_cycle() {
+        let (dir, project) = project(&[
+            (
+                "a_pkg.sv",
+                "package a_pkg;\n  import b_pkg::*;\nendpackage\n",
+            ),
+            (
+                "b_pkg.sv",
+                "package b_pkg;\n  localparam X = a_pkg::Y;\nendpackage\n",
+            ),
+            // Modules that instantiate each other are not one.
+            ("m.sv", "module m;\n  n u ();\nendmodule\n"),
+            ("n.sv", "module n;\n  m u ();\nendmodule\n"),
+        ]);
+        let order = compile_order(&project, None).unwrap();
+        assert_eq!(order.cycles.len(), 1);
+        assert_eq!(
+            names(dir.path(), &order.cycles[0]),
+            ["work:a_pkg.sv", "work:b_pkg.sv"]
         );
     }
 }

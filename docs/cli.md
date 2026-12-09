@@ -49,7 +49,7 @@ or SystemVerilog by its extension, with `[verilog]` `mode = "full"` only (see
 |--------|---|
 | `--check` | Do not write anything; list the files that would change and exit with `1` if any would. |
 | `--diff` | Do not write anything; print a unified diff of the changes (with `a/` and `b/` prefixes, as `git apply` takes it) and exit with `1` if there are any. Works with `-` too. |
-| `--stdin-filename PATH` | With `-`: the path of the text read, which decides its language and the `vfl.toml` that applies. Standard input is VHDL otherwise. |
+| `--stdin-filename PATH` | With `-`: the path of the text read, which decides its language and the `vfl.toml` that applies. Standard input is VHDL otherwise: Verilog or SystemVerilog text needs a name with one of their extensions (`--stdin-filename top.sv`), and the error says so when it is missing. |
 | `--lines FIRST:LAST` | Format only lines `FIRST` to `LAST` (1-based, inclusive), and the whole statements and aligned lines they are part of. Repeatable. Takes a single file or `-`. |
 
 Formatting is idempotent and keeps every token and comment. Regions between
@@ -179,7 +179,10 @@ its root, the config files that apply, every source file, the library each file 
 why (a `[project.libraries]` entry, a `vhdl_ls.toml`, a tool file such as VUnit's `run.py`,
 a FuseSoC `.core` or Edalize EDAM file, a Vivado, Quartus or Questa project, a `.f` file
 list, an hdlmake `Manifest.py`, or inference from `library.unit` references). Verilog and SystemVerilog files (unless `[verilog]` `mode`
-is off) are listed apart, with the libraries of the units that instantiate their modules.
+is off) are listed apart, with the libraries of the units that instantiate their modules,
+or the library a tool file puts them in. The include directories and macros that tool files
+give the Verilog files they list (`+incdir+` and `+define+` in a `.f` list, and so on) are
+listed after them, each with the tool file it comes from.
 
 | Option | |
 |--------|---|
@@ -198,7 +201,13 @@ architecture's entity, a package body's package). A component instantiation's de
 binding orders files too, unless that makes a cycle, since tools bind components at
 elaboration. Among files free to go in any order, paths sort alphabetically, so the output
 is stable. Verilog and SystemVerilog files are listed with the libraries of the units that
-instantiate their modules.
+instantiate their modules. A SystemVerilog package comes before the files that import it
+(`import pkg::*`) or name what it declares (`pkg::name`); an interface before the modules
+with a port of it, and a module before the modules that instantiate it, unless that makes
+a cycle. Verilog names no library, so a package or module that is not in the library of the
+file is looked for in the others. A Verilog file that another one includes and that declares no module, package or
+interface (a header of macros, a piece of code) is not listed: it is compiled as part of
+the files that include it.
 
 Files that use each other's units (a package using a package that uses it) cannot be
 compiled in any order: each such group is reported on standard error, the order is still
@@ -206,8 +215,8 @@ printed with the group in path order, and the command fails.
 
 | Option | |
 |--------|---|
-| `-f`, `--format FORMAT` | `list` (default): `library path` per line. `json`: an object with `root`, `standard`, `libraries`, `files` (each with `path`, `library` and `language`) and `cycles`. `ghdl`: a shell script of `ghdl -a --std=.. --work=lib` commands (with `-fsynopsys` when a file uses `ieee.std_logic_arith` and its family; Verilog files are left as comments). `questa`: a `.do` script for Questa or ModelSim, `vlib`/`vmap` for each library then `vcom` and `vlog`. `vivado`: a Tcl script of `read_vhdl -library` and `read_verilog -library` commands. The VHDL standard is `[project]` `standard`. |
-| `--top UNIT` | Keep only what this entity or configuration needs, as `name` or `library.name`: the files of the units it uses, transitively, with their architectures and package bodies. A package name works too. |
+| `-f`, `--format FORMAT` | `list` (default): `library path` per line. `json`: an object with `root`, `standard`, `libraries`, `include_dirs`, `defines`, `files` (each with `path`, `library` and `language`, and a Verilog file with its own `include_dirs` and `defines`) and `cycles`. `ghdl`: a shell script of `ghdl -a --std=.. --work=lib` commands (with `-fsynopsys` when a file uses `ieee.std_logic_arith` and its family; Verilog files are left as comments). `questa`: a `.do` script for Questa or ModelSim, `vlib`/`vmap` for each library then `vcom` and `vlog`. `vivado`: a Tcl script of `read_vhdl -library` and `read_verilog -library` commands. The VHDL standard is `[project]` `standard`. A Verilog file is compiled with the `[verilog]` `include_dirs` and `defines`, and those of the tool files that list it: `+incdir+` and `+define+` on its `vlog`, with `-L` for the other libraries that hold Verilog files; in Vivado, `set_property include_dirs` and `verilog_define` on the current file set, with those of every file. |
+| `--top UNIT` | Keep only what this entity, module or configuration needs, as `name` or `library.name`: the files of the units it uses, transitively, with their architectures and package bodies, and the SystemVerilog packages and interfaces a module uses. A package name works too. |
 | `--absolute` | Write absolute paths. By default paths are relative to the project root, and the scripts are run from there. |
 | `-o`, `--output FILE` | Write to `FILE` instead of standard output. |
 
@@ -225,6 +234,9 @@ vfl config show [PATH]
 
 Prints the configuration that applies to `PATH` (a file or directory, default: the current
 directory), as TOML, with every key, including defaults, and the files it was read from.
+With `[verilog]` `mode = "full"`, the include directories and macros that the tool files of
+the project give the Verilog files they list, which are in no config file, follow as
+comments.
 
 ## `vfl doc`
 

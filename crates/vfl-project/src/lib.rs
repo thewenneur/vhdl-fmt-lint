@@ -25,7 +25,8 @@ pub use summary::{
     FileSummary, UnitKind, UnitRef, UnitSummary, name_token, simple_name, summarize,
 };
 pub use verilog::{
-    VerilogFile, forget_project_files, included_files, module_key, parse_verilog, verilog_standard,
+    ToolSettings, VerilogFile, forget_project_files, included_files, module_key, parse_verilog,
+    read_tool_settings, tool_settings, tool_settings_matter, verilog_settings, verilog_standard,
     with_verilog_options,
 };
 
