@@ -4,7 +4,8 @@ use crate::lang::{Lang, Node};
 
 /// What formatting must preserve: the significant tokens (ignoring case
 /// where the language does, and the optional words after `end`, which the
-/// formatter may add or drop) and the comments.
+/// formatter may add or drop) and the comments. Those of code that is not
+/// compiled too, which may be laid out again.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fingerprint<L: Lang> {
     tokens: Vec<(L::Kind, String)>,
@@ -20,10 +21,10 @@ fn comment_text(text: &str) -> String {
     }
 }
 
-pub(crate) fn fingerprint<L: Lang>(root: &Node<L>) -> Fingerprint<L> {
+pub(crate) fn fingerprint<L: Lang>(root: &Node<L>, std: L::Std<'_>) -> Fingerprint<L> {
     let mut tokens = Vec::new();
     let mut comments = Vec::new();
-    let mut in_end_tail = false;
+    let mut end_tail: Option<usize> = None;
     for token in root
         .descendants_with_tokens()
         .filter_map(rowan::NodeOrToken::into_token)
@@ -32,14 +33,24 @@ pub(crate) fn fingerprint<L: Lang>(root: &Node<L>) -> Fingerprint<L> {
         if kind == L::WHITESPACE {
             continue;
         }
+        if L::keeps_blanks(kind) {
+            // Code that is not compiled: its tokens and comments.
+            let inner = lexical::<L>(token.text(), std);
+            tokens.extend(inner.tokens);
+            comments.extend(inner.comments);
+            continue;
+        }
         if L::is_comment(kind) {
             comments.push(comment_text(token.text()));
             continue;
         }
-        if in_end_tail && kind != L::SEMI {
+        if let Some(nth) = end_tail
+            && L::in_end_tail(kind, nth)
+        {
+            end_tail = Some(nth + 1);
             continue;
         }
-        in_end_tail = L::starts_end_tail(&token);
+        end_tail = L::starts_end_tail(&token).then_some(0);
         tokens.push((kind, L::normalize(kind, token.text())));
     }
     Fingerprint { tokens, comments }
@@ -51,7 +62,7 @@ pub(crate) fn fingerprint<L: Lang>(root: &Node<L>) -> Fingerprint<L> {
 pub(crate) fn lexical<L: Lang>(text: &str, std: L::Std<'_>) -> Fingerprint<L> {
     let mut tokens = Vec::new();
     let mut comments = Vec::new();
-    let mut in_end_tail = false;
+    let mut end_tail: Option<usize> = None;
     let mut pos = 0usize;
     for (kind, len) in L::lex(text, std) {
         let text = &text[pos..pos + len];
@@ -63,10 +74,13 @@ pub(crate) fn lexical<L: Lang>(text: &str, std: L::Std<'_>) -> Fingerprint<L> {
             comments.push(comment_text(text));
             continue;
         }
-        if in_end_tail && kind != L::SEMI {
+        if let Some(nth) = end_tail
+            && L::in_end_tail(kind, nth)
+        {
+            end_tail = Some(nth + 1);
             continue;
         }
-        in_end_tail = L::lexical_end_tail(kind);
+        end_tail = L::lexical_end_tail(kind).then_some(0);
         tokens.push((kind, L::normalize(kind, text)));
     }
     Fingerprint { tokens, comments }

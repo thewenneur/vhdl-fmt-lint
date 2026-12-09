@@ -4,26 +4,6 @@
 
 ### Added
 
-- **Verilog macros are expanded** (with `[verilog]` `mode = "full"`): `vfl check`, `vfl lint`
-  and the language server check the code a macro makes, with arguments, default arguments,
-  `` `` `` and `` `" ``, and report what they find at the macro use. Macros that stand for a
-  keyword, a dimension, a type, a parameter list, a case item or the size or digits of a
-  number (`` `W'd1 ``) now parse. `vfl fmt` still formats the text as written.
-- **`define_files` under `[verilog]`**: files whose `` `define ``s are in effect in every
-  file, for projects that compile a `defines.vh` first. The values of `defines`
-  (`"NAME=value"`) are now used, and `` `include `MACRO `` is followed.
-- **Three Verilog rules**: [`verilog/missing-include`](docs/lints.md#verilogmissing-include)
-  (an `` `include `` that is not found), [`verilog/undefined-macro`](docs/lints.md#verilogundefined-macro)
-  (a macro nothing defines) and [`verilog/unchecked-names`](docs/lints.md#verilogunchecked-names)
-  (says when and why the names of a module are not checked; `vfl lint` ends with the number
-  of such modules). An undefined macro used in the body of another macro is reported at the
-  use of that macro, and the message names the file of the project that defines the macro
-  when one does. A `define_files` entry that is not a file is reported.
-- **More SystemVerilog parses**: `bind`, DPI `import`/`export`, `extern` modules and
-  subroutines, `alias`, `let`, `timeunit`/`timeprecision`, `primitive` (UDP) declarations,
-  `matches ... &&&` conditions, and `` `begin_keywords "1364-2001-noconfig" ``. A module
-  bound into another one shows in the hierarchy, also when the `bind` is in another file.
-
 ### Changed
 
 - **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
@@ -37,6 +17,31 @@
   `end : other`), as the standard has it.
 - **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
   how to have the file read as SystemVerilog.
+- **Long Verilog lines are broken at their operators**, as VHDL ones are, when breaking
+  their lists is not enough: `?:` first (the continuation lines start under the first
+  value), then `||`, `&&` and so on, following `break_expressions` and `operator_position`.
+  The operators of an index or a range (`mem[base + offset]`) break last, when nothing
+  else on the line can.
+- **Verilog code in an `` `ifdef `` branch that is not compiled is formatted** when it reads
+  as whole items, statements, ports, connections, arguments or values in braces. Half a
+  statement is moved to where the branch compiled instead of it is, its lines keeping
+  their indentation relative to one another. It was kept as written, at whatever
+  indentation it had. Formatting a selection or the line just typed formats such a branch
+  only when a selected line is in it.
+- **Verilog concatenations, assignment patterns, the sets of `inside` and connections by
+  position are laid out as lists**: they keep the line breaks written in them, and are
+  broken one element per line only when too long. When the first value is written after
+  the `{`, the lines after it start under that value (`{a,` then `b}`), unless
+  `[format.align] conditional_continuation` is off. An instance with connections by
+  position, or a gate, is no longer spread one connection per line.
+- **Verilog module headers are joined**: `(` after `#(...)`, and the name of an instance
+  after its parameter values, go on the line of the `)` before them. With
+  `close_paren = "attached"` the ports are indented one level, not two.
+- **A Verilog line longer than `max_width` no longer pushes the `;` and `=` of the lines
+  around it out to its width**, and a line that lining up with the others would make longer
+  than `max_width` stays as it is: the others line up without it.
+- **Verilog constructs kept as written, such as `specify` blocks, move as one piece** when
+  their first line is indented.
 
 ### Fixed
 
@@ -48,6 +53,9 @@
   beyond that.
 - **`extern` followed by anything but a module, interface, program, primitive, function or
   task is a syntax error.**
+- **Formatting a selection with `[format.blank_lines]` rules** gives the lines the blank
+  lines that formatting the file does: a process, or an `always` block, after a comment
+  set apart by a blank line kept its single blank line.
 
 ## [0.19.0] - 2026-12-09
 

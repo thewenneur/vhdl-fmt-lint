@@ -19,6 +19,9 @@
 //!   the output, since the formatter may join or split lines.
 //!
 //! Lines kept as written (`-- vfl: off`, `-- vfl: skip`) are never touched.
+//! Verilog code in an `` `ifdef `` branch that is not compiled is formatted
+//! when a selected line is in it; between other lines that are replaced, it
+//! stays as it is, and the edits go around it.
 //! Formatting the same range again changes nothing.
 
 use std::ops::Range;
@@ -387,7 +390,8 @@ impl Mode {
     }
 }
 
-/// The largest block, in bytes, laid out whole for format on type.
+/// The largest block, in bytes, laid out whole for format on type, and
+/// the longest code not compiled formatted then.
 const TYPED_BLOCK: usize = 16 * 1024;
 
 fn ranges_with<L: Lang>(
@@ -455,15 +459,18 @@ fn ranges_with<L: Lang>(
                 .reduce(|x, y| x.start.min(y.start)..x.end.max(y.end))
                 .unwrap_or(whole.clone()),
         };
-        let Some(laid) = lay_out(src, &root, config, std, Some(window.clone()))? else {
+        let Some(mut laid) = lay_out(src, &root, config, std, Some(window.clone()), false)? else {
             return Ok(Vec::new());
         };
         let view = View::new(&laid, src);
 
-        let mut spans: Vec<(usize, usize)> = norm
+        let chosen: Vec<(usize, usize)> = norm
             .iter()
             .flat_map(|&(a, b)| view.selected(a, b))
-            .filter_map(|(l0, l1)| view.widen(l0, l1))
+            .collect();
+        let mut spans: Vec<(usize, usize)> = chosen
+            .iter()
+            .filter_map(|&(l0, l1)| view.widen(l0, l1))
             .collect();
         spans.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::new();
@@ -487,9 +494,17 @@ fn ranges_with<L: Lang>(
                 continue;
             }
         }
+        // Code that is not compiled is formatted when it is selected, not
+        // for being between lines that are replaced.
+        let limit = match mode {
+            Mode::Typed => TYPED_BLOCK,
+            _ => usize::MAX,
+        };
+        let merged = view.around_kept(merged, &chosen, limit);
+        laid.reindent_kept(&merged, config, std);
         break merged
             .into_iter()
-            .filter_map(|(l0, l1)| view.edit(l0, l1))
+            .filter_map(|(l0, l1)| edit(&laid, src, l0, l1))
             .collect::<Vec<Edit>>();
     };
     // Only layout, case and the words after `end` may change.
@@ -570,8 +585,11 @@ fn window<L: Lang>(
     let line_end = |i: usize| src[i..].find('\n').map_or(src.len(), |k| i + k);
     let blank = |start: usize| src[start..line_end(start)].trim().is_empty();
 
-    // Start: the first line after a blank line.
+    // Start: the first line after a blank line. With rules for blank
+    // lines, the one before that: the blank lines before an item depend on
+    // the item before it.
     let mut start = line_start(a.min(src.len()));
+    let mut cuts = if config.blank_lines.is_empty() { 1 } else { 2 };
     loop {
         if start == 0 {
             break;
@@ -583,7 +601,10 @@ fn window<L: Lang>(
             && cuts_between_items(root, src, start)
             && last_token_before(root, start).is_none_or(|t| !L::is_comment(t.kind()))
         {
-            break;
+            cuts -= 1;
+            if cuts == 0 {
+                break;
+            }
         }
         start = prev;
     }
@@ -636,7 +657,7 @@ fn cuts_between_items<L: Lang>(root: &Node<L>, src: &str, at: usize) -> bool {
         return true;
     };
     let start = next.text_range().start();
-    if usize::from(start) < at {
+    if usize::from(start) < at || !L::cuts_before(&next) {
         return false;
     }
     next.parent_ancestors()
@@ -772,9 +793,9 @@ impl<'a, L: Lang> View<'a, L> {
         let mut partner = vec![None; laid.elems.len()];
         let mut open = Vec::new();
         for (i, elem) in laid.elems.iter().enumerate() {
-            if elem.is_token(L::LPAREN) {
+            if L::opens_bracket(elem) {
                 open.push(i);
-            } else if elem.is_token(L::RPAREN)
+            } else if L::closes_bracket(elem)
                 && let Some(o) = open.pop()
             {
                 partner[o] = Some(i);
@@ -872,7 +893,13 @@ impl<'a, L: Lang> View<'a, L> {
                 l0 = l0.min(a);
                 l1 = l1.max(b);
             }
-            if let Some((a, b)) = self.item_lines(lines[l1].end - 1) {
+            // The last code of the line: a comment after it is part of
+            // no statement.
+            let last = (lines[l1].start..lines[l1].end)
+                .rev()
+                .find(|&k| !laid.elems[k].is_comment())
+                .unwrap_or(lines[l1].end - 1);
+            if let Some((a, b)) = self.item_lines(last) {
                 l0 = l0.min(a);
                 l1 = l1.max(b);
             }
@@ -921,6 +948,47 @@ impl<'a, L: Lang> View<'a, L> {
         }
     }
 
+    /// `spans` without the lines of code that is not compiled, when no
+    /// line of `chosen` is one of them or when the code is longer than
+    /// `limit` bytes: those lines stay as they are.
+    fn around_kept(
+        &self,
+        spans: Vec<(usize, usize)>,
+        chosen: &[(usize, usize)],
+        limit: usize,
+    ) -> Vec<(usize, usize)> {
+        let laid = self.laid;
+        let stays = |li: usize| {
+            let line = &laid.lines[li];
+            line.comment_only
+                && laid.elems[line.start..line.end].iter().any(|e| {
+                    L::keeps_blanks(e.kind)
+                        && e.text.contains('\n')
+                        && (e.text.len() > limit
+                            || !chosen.iter().any(|&(a, b)| a <= li && li <= b))
+                })
+                && self.starts_src_line(line.start)
+                && self.ends_src_line(line.end - 1)
+                && !self.moved.iter().any(|&(a, b)| a <= li && li <= b)
+        };
+        let mut out = Vec::with_capacity(spans.len());
+        for (l0, l1) in spans {
+            let mut from = l0;
+            for li in l0..=l1 {
+                if stays(li) {
+                    if from < li {
+                        out.push((from, li - 1));
+                    }
+                    from = li + 1;
+                }
+            }
+            if from <= l1 {
+                out.push((from, l1));
+            }
+        }
+        out
+    }
+
     /// The output lines of the statement or declaration around element `e`,
     /// if it is not itself a construct holding others.
     fn item_lines(&self, e: usize) -> Option<(usize, usize)> {
@@ -940,8 +1008,14 @@ impl<'a, L: Lang> View<'a, L> {
             }
             if is_item(&n) {
                 // A type declaration holding a record or protected body is
-                // a construct too.
-                if n.children().any(|c| L::is_container(c.kind())) {
+                // a construct too. So is a statement whose body is a block
+                // (`always @(posedge clk) begin`).
+                let holds_items = if L::NESTS_BODIES {
+                    n.descendants().skip(1).any(|c| L::is_container(c.kind()))
+                } else {
+                    n.children().any(|c| L::is_container(c.kind()))
+                };
+                if holds_items {
                     return None;
                 }
                 let range = n.text_range();
@@ -950,9 +1024,11 @@ impl<'a, L: Lang> View<'a, L> {
                     self.src_range(*k)
                         .is_some_and(|r| r.start >= start && r.end <= end)
                 };
+                // Not the words added after the `end` before the node.
                 let first = (0..=e)
                     .rev()
                     .take_while(|k| in_node(k) || self.src_range(*k).is_none())
+                    .filter(in_node)
                     .last()?;
                 let last = (e..laid.elems.len())
                     .take_while(|k| in_node(k) || self.src_range(*k).is_none())
@@ -992,28 +1068,32 @@ impl<'a, L: Lang> View<'a, L> {
             None => true,
         }
     }
+}
 
-    /// The edit replacing the source lines of output lines `l0..=l1`, in
-    /// normalized offsets. `None` when nothing changes.
-    fn edit(&self, l0: usize, l1: usize) -> Option<Edit> {
-        let laid = self.laid;
-        let (first, last) = (laid.lines[l0].start, laid.lines[l1].end - 1);
-        let src_first = (first..=last).find_map(|k| self.src_range(k))?;
-        let src_last = (first..=last).rev().find_map(|k| self.src_range(k))?;
-        let start = self.src[..src_first.start].rfind('\n').map_or(0, |i| i + 1);
-        let end = src_last.end
-            + self.src[src_last.end..]
-                .find(|c| c != ' ' && c != '\t')
-                .unwrap_or(self.src.len() - src_last.end);
-        let pos = laid.positions[first].0;
-        let out_start = laid.raw[..pos].rfind('\n').map_or(0, |i| i + 1);
-        let out_end = laid.positions[last].1;
-        let text = &laid.raw[out_start..out_end];
-        (text != &self.src[start..end]).then(|| Edit {
-            range: start..end,
-            text: text.to_owned(),
-        })
-    }
+/// The edit replacing the source lines of output lines `l0..=l1` of
+/// `laid`, in normalized offsets. `None` when nothing changes.
+fn edit<L: Lang>(laid: &Laid<L>, src: &str, l0: usize, l1: usize) -> Option<Edit> {
+    let src_range = |e: usize| {
+        laid.elems[e]
+            .src
+            .map(|r| usize::from(r.start())..usize::from(r.end()))
+    };
+    let (first, last) = (laid.lines[l0].start, laid.lines[l1].end - 1);
+    let src_first = (first..=last).find_map(src_range)?;
+    let src_last = (first..=last).rev().find_map(src_range)?;
+    let start = src[..src_first.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = src_last.end
+        + src[src_last.end..]
+            .find(|c| c != ' ' && c != '\t')
+            .unwrap_or(src.len() - src_last.end);
+    let pos = laid.positions[first].0;
+    let out_start = laid.raw[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let out_end = laid.positions[last].1;
+    let text = &laid.raw[out_start..out_end];
+    (text != &src[start..end]).then(|| Edit {
+        range: start..end,
+        text: text.to_owned(),
+    })
 }
 
 #[cfg(test)]

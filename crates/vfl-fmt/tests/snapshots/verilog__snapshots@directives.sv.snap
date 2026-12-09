@@ -6,12 +6,12 @@ input_file: crates/vfl-fmt/tests/verilog_data/directives.sv
 module m (
     input  logic a,
 `ifdef EXTRA
-	input  logic   b,
+    input logic b,
 `endif
     output logic y
 );
     `ifdef FOO
-  assign y = a;
+    assign y = a;
     `else
     assign y = ~a;
     `endif

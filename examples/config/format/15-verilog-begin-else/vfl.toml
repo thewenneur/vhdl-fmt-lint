@@ -1,0 +1,12 @@
+root = true # a project of its own, apart from the other examples
+
+[verilog]
+mode = "full"
+
+# Settings that only Verilog and SystemVerilog files have.
+[format.verilog]
+begin = "same-line" # `if (x) begin`, not `begin` on the next line
+else = "same-line"  # `end else`
+
+[format]
+end_label = "add" # `endmodule : shifter`, in SystemVerilog files

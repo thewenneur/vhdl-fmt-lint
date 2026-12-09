@@ -105,9 +105,9 @@ impl Lang for Vhdl {
     }
 
     #[inline]
-    fn is_hanging(kind: SyntaxKind) -> bool {
+    fn is_hanging(node: &SyntaxNode) -> bool {
         matches!(
-            kind,
+            node.kind(),
             CONDITIONAL_WAVEFORMS | SELECTED_WAVEFORMS | CONDITIONAL_EXPR
         )
     }
@@ -163,7 +163,11 @@ impl Lang for Vhdl {
     }
 
     #[inline]
-    fn edit_end_clauses(elems: Vec<Elem<Vhdl>>, config: &FormatConfig) -> Vec<Elem<Vhdl>> {
+    fn edit_end_clauses(
+        elems: Vec<Elem<Vhdl>>,
+        config: &FormatConfig,
+        _std: Standard,
+    ) -> Vec<Elem<Vhdl>> {
         edit_end_clauses(elems, config)
     }
 

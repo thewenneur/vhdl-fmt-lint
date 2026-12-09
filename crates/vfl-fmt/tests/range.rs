@@ -233,6 +233,24 @@ fn crlf_dropped_with_blank_lines_is_kept() {
     assert_eq!(format(&ranged, &config, Standard::Vhdl2019).unwrap(), whole);
 }
 
+/// The blank lines before a process depend on the statement before it,
+/// which was not laid out with it when a comment after a blank line was
+/// between them: the process then kept its single blank line.
+#[test]
+fn blank_line_rules_see_the_item_before_a_range() {
+    let text = "architecture a of e is\nbegin\n  u : entity work.sub\n    port map (\n      a => s\n    );\n\n  -- comment\n\n  p : process is\n  begin\n    null;\n  end process;\nend architecture;\n";
+    let mut config = legacy();
+    config.blank_lines =
+        vfl_config::Config::from_toml_str("[format.blank_lines]\nbefore_process = 2")
+            .unwrap()
+            .format
+            .blank_lines;
+    let whole = format(text, &config, Standard::Vhdl2019).unwrap();
+    assert!(whole.contains("-- comment\n\n\n  p : process"), "{whole}");
+    let start = line(text, 10).start;
+    assert_eq!(fmt_range_with(text, start..start, &config), whole);
+}
+
 #[test]
 fn formatting_every_line_matches_formatting_the_file() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
