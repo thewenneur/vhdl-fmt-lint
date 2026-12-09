@@ -52,6 +52,19 @@ pub struct Imported {
     pub include_dirs: Vec<String>,
     /// Verilog macros, as `NAME` or `NAME=value`.
     pub defines: Vec<String>,
+    /// The files it lists, in a library or not, as patterns like those of
+    /// `libraries`: the ones its include directories and macros are for.
+    /// Kept only when it gives some.
+    pub sources: Vec<String>,
+}
+
+/// The `[verilog]` settings, which say what the Verilog sources are
+/// called; none when Verilog files are not read.
+pub type Verilog<'a> = Option<&'a vfl_config::VerilogConfig>;
+
+/// The [`Verilog`] of `config`.
+pub fn verilog_of(config: &vfl_config::Config) -> Verilog<'_> {
+    Some(&config.verilog).filter(|v| v.loaded())
 }
 
 impl Imported {
@@ -96,42 +109,48 @@ impl Imported {
 
 /// The library assignments a tool file makes, and the Verilog include
 /// directories and macros it gives, if it is one.
-pub fn import(path: &Path) -> Option<Imported> {
+pub fn import(path: &Path, verilog: Verilog) -> Option<Imported> {
+    let mut imported = read(path, verilog)?;
+    if imported.include_dirs.is_empty() && imported.defines.is_empty() {
+        imported.sources.clear();
+    }
+    (!imported.is_empty()).then_some(imported)
+}
+
+fn read(path: &Path, verilog: Verilog) -> Option<Imported> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
     if extension.as_deref() == Some("f") {
-        let imported = filelist(path);
-        return (!imported.is_empty()).then_some(imported);
+        return Some(filelist(path));
     }
     let text = std::fs::read_to_string(path).ok()?;
     let imported = match extension.as_deref() {
-        _ if is_edam(name) => edam(&text),
-        Some("py") if name == "Manifest.py" => hdlmake(&text, path),
-        Some("mpf") => questa_project(&text),
+        _ if is_edam(name) => edam(&text, verilog),
+        Some("py") if name == "Manifest.py" => hdlmake(&text, path, verilog),
+        Some("mpf") => questa_project(&text, verilog),
         Some("py") => vunit(&text),
-        Some("core") => fusesoc(&text),
-        Some("xpr") => vivado_project(&text, path),
+        Some("core") => fusesoc(&text, verilog),
+        Some("xpr") => vivado_project(&text, path, verilog),
         Some("tcl") => vivado_tcl(&text, path),
         Some("qsf" | "qip") => quartus(&text, path),
         _ => return None,
     };
-    (!imported.is_empty()).then_some(imported)
+    Some(imported)
 }
 
-/// The extensions Verilog and SystemVerilog sources have unless the
-/// config says otherwise.
-// shortcut: the `[verilog]` extensions are not known here, so a tool file
-// that gives no type to a file with another extension leaves it to
-// inference; pass them down if that is ever asked for.
-const VERILOG_EXTENSIONS: [&str; 4] = [".v", ".vh", ".sv", ".svh"];
+/// Whether `path` is a Verilog or SystemVerilog source by its name: one
+/// of the `[verilog]` extensions.
+fn is_verilog_path(path: &str, verilog: Verilog) -> bool {
+    let extension = path.rsplit_once('.').map_or("", |(_, e)| e);
+    verilog.is_some_and(|v| v.standard_for_extension(extension).is_some())
+}
 
 /// Whether `path` is a VHDL, Verilog or SystemVerilog source by its name.
-fn is_hdl_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    is_vhdl_path(path) || VERILOG_EXTENSIONS.iter().any(|e| lower.ends_with(e))
+fn is_hdl_path(path: &str, verilog: Verilog) -> bool {
+    is_vhdl_path(path) || is_verilog_path(path, verilog)
 }
 
 /// The directory of the file at `path`, `.` for a bare name.
@@ -368,6 +387,7 @@ fn vunit(text: &str) -> Imported {
     let mut path_vars: HashMap<String, String> = HashMap::new();
     let mut keyword_dirs: Vec<String> = Vec::new();
     let mut keyword_defines: Vec<(String, String)> = Vec::new();
+    let mut sources: Vec<String> = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         // `NAME = ...`
@@ -407,10 +427,13 @@ fn vunit(text: &str) -> Imported {
                 _ => None,
             };
             let args = call_arguments(&tokens, i + 2);
-            if let (Some(library), Some(first)) = (library, args.first())
+            if let Some(first) = args.first()
                 && let Some(pattern) = python_path(first, &path_vars)
             {
-                add(libraries, &library, pattern);
+                if let Some(library) = library {
+                    add(libraries, &library, pattern.clone());
+                }
+                sources.push(pattern);
             }
             for arg in &args {
                 let arg: Vec<Py> =
@@ -436,6 +459,7 @@ fn vunit(text: &str) -> Imported {
         }
         i += 1;
     }
+    imported.sources = sources;
     for dir in keyword_dirs {
         imported.include_dir(dir);
     }
@@ -478,14 +502,23 @@ fn library_in(tokens: &[Py]) -> Option<String> {
 
 /// Whether a FuseSoC or EDAM file type is one of the sources vfl reads;
 /// by the name of the file when it has no type.
-fn is_hdl_type(file_type: Option<&str>, path: &str) -> bool {
+fn is_hdl_type(file_type: Option<&str>, path: &str, verilog: Verilog) -> bool {
+    match file_type {
+        Some(t) => t.starts_with("vhdlSource") || is_verilog_type(file_type, path, verilog),
+        None => is_hdl_path(path, verilog),
+    }
+}
+
+/// Whether a FuseSoC or EDAM file type is Verilog or SystemVerilog; by
+/// the name of the file when it has no type. An include file is one by
+/// its type or its name: a C header is an include file too.
+fn is_verilog_type(file_type: Option<&str>, path: &str, verilog: Verilog) -> bool {
     match file_type {
         Some(t) => {
-            t.starts_with("vhdlSource")
-                || t.starts_with("verilogSource")
-                || t.starts_with("systemVerilogSource")
+            verilog.is_some()
+                && (t.starts_with("verilogSource") || t.starts_with("systemVerilogSource"))
         }
-        None => is_hdl_path(path),
+        None => is_verilog_path(path, verilog),
     }
 }
 
@@ -512,9 +545,12 @@ fn vlogdefine_parameters(document: &Yaml, imported: &mut Imported) {
 }
 
 /// `filesets: { name: { files: [...], file_type: ..., logical_name: lib } }`.
-/// A file with `is_include_file` gives its directory, or its
-/// `include_path`, as an include directory.
-fn fusesoc(text: &str) -> Imported {
+/// A Verilog file with `is_include_file` gives its directory, or its
+/// `include_path`, as an include directory. The `vlogdefine` parameters
+/// are not read: they are those of a target, for every core it builds,
+/// and given to the files of this core alone they would leave the cores
+/// it depends on without them.
+fn fusesoc(text: &str, verilog: Verilog) -> Imported {
     let mut imported = Imported::default();
     let Ok(documents) = YamlLoader::load_from_str(text) else {
         return imported;
@@ -522,7 +558,6 @@ fn fusesoc(text: &str) -> Imported {
     let Some(document) = documents.first() else {
         return imported;
     };
-    vlogdefine_parameters(document, &mut imported);
     let Yaml::Hash(filesets) = &document["filesets"] else {
         return imported;
     };
@@ -539,22 +574,31 @@ fn fusesoc(text: &str) -> Imported {
                     let Some((Yaml::String(path), options)) = entry.iter().next() else {
                         continue;
                     };
+                    let file_type = options["file_type"].as_str().or(fileset_type);
                     if options["is_include_file"].as_bool() == Some(true) {
-                        let dir = options["include_path"].as_str();
-                        imported.include_dir(dir.map_or_else(|| directory(path), str::to_owned));
+                        if is_verilog_type(file_type, path, verilog)
+                            || is_verilog_path(path, verilog)
+                        {
+                            let dir = options["include_path"].as_str();
+                            imported
+                                .include_dir(dir.map_or_else(|| directory(path), str::to_owned));
+                            imported.sources.push(literal(path));
+                        }
                         continue;
                     }
                     (
                         path.as_str(),
                         options["logical_name"].as_str().or(fileset_library),
-                        options["file_type"].as_str().or(fileset_type),
+                        file_type,
                     )
                 }
                 _ => continue,
             };
-            if is_hdl_type(file_type, path)
-                && let Some(library) = library
-            {
+            if !is_hdl_type(file_type, path, verilog) {
+                continue;
+            }
+            imported.sources.push(literal(path));
+            if let Some(library) = library {
                 add(&mut imported.libraries, library, literal(path));
             }
         }
@@ -584,7 +628,7 @@ fn xml_unescape(text: &str) -> String {
 /// `xil_defaultlib`, as in Vivado. `<Option Name="IncludeDirs" Val="a;b"/>`
 /// and `<Option Name="VerilogDefine" Val="A=1;B"/>` of a file set give
 /// include directories and macros.
-fn vivado_project(text: &str, path: &Path) -> Imported {
+fn vivado_project(text: &str, path: &Path, verilog: Verilog) -> Imported {
     let mut imported = Imported::default();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let in_project = |file: &str| {
@@ -615,7 +659,6 @@ fn vivado_project(text: &str, path: &Path) -> Imported {
             _ => {}
         }
     }
-    let libraries = &mut imported.libraries;
     let mut rest = text;
     while let Some(start) = rest.find("<File ") {
         rest = &rest[start..];
@@ -629,7 +672,7 @@ fn vivado_project(text: &str, path: &Path) -> Imported {
         };
         let body = &rest[tag_end.min(body_end)..body_end];
         if let Some(file) = xml_attribute(tag, "Path").map(xml_unescape)
-            && is_hdl_path(&file)
+            && is_hdl_path(&file, verilog)
         {
             let library = body
                 .split("<Attr ")
@@ -638,7 +681,9 @@ fn vivado_project(text: &str, path: &Path) -> Imported {
                 .and_then(|a| xml_attribute(a, "Val"))
                 .map(xml_unescape)
                 .unwrap_or_else(|| "xil_defaultlib".to_owned());
-            add(libraries, &library, literal(&in_project(&file)));
+            let pattern = literal(&in_project(&file));
+            imported.sources.push(pattern.clone());
+            add(&mut imported.libraries, &library, pattern);
         }
         rest = &rest[body_end.max(1)..];
     }
@@ -730,7 +775,6 @@ fn vivado_tcl(text: &str, script: &Path) -> Imported {
                 continue;
             }
         }
-        let libraries = &mut imported.libraries;
         let mut library = "xil_defaultlib".to_owned();
         let mut files: Vec<Word> = Vec::new();
         let mut i = 1;
@@ -751,7 +795,8 @@ fn vivado_tcl(text: &str, script: &Path) -> Imported {
         }
         for file in files {
             if let Some(pattern) = tcl_path(&tcl, text, &file) {
-                add(libraries, &library, pattern);
+                imported.sources.push(pattern.clone());
+                add(&mut imported.libraries, &library, pattern);
             }
         }
     }
@@ -797,10 +842,11 @@ fn quartus(text: &str, script: &Path) -> Imported {
         };
         match name.to_ascii_uppercase().as_str() {
             "VHDL_FILE" | "VERILOG_FILE" | "SYSTEMVERILOG_FILE" => {
-                if let Some(library) = library
-                    && let Some(pattern) = tcl_path(&tcl, text, value)
-                {
-                    add(&mut imported.libraries, &library, pattern);
+                if let Some(pattern) = tcl_path(&tcl, text, value) {
+                    if let Some(library) = library {
+                        add(&mut imported.libraries, &library, pattern.clone());
+                    }
+                    imported.sources.push(pattern);
                 }
             }
             "SEARCH_PATH" => {
@@ -823,10 +869,10 @@ fn quartus(text: &str, script: &Path) -> Imported {
 
 /// `files: [{name: path, file_type: vhdlSource-2008, logical_name: lib}]`,
 /// paths relative to the EDAM file (its work root). JSON is read as YAML.
-/// A file with `is_include_file` gives its directory, or its
+/// A Verilog file with `is_include_file` gives its directory, or its
 /// `include_path`, as an include directory; `vlogdefine: {NAME: value}`
 /// and the `vlogdefine` parameters with a default give macros.
-fn edam(text: &str) -> Imported {
+fn edam(text: &str, verilog: Verilog) -> Imported {
     let mut imported = Imported::default();
     let Ok(documents) = YamlLoader::load_from_str(text) else {
         return imported;
@@ -854,14 +900,21 @@ fn edam(text: &str) -> Imported {
         let Some(path) = file["name"].as_str() else {
             continue;
         };
+        let file_type = file["file_type"].as_str();
         if file["is_include_file"].as_bool() == Some(true) {
-            let dir = file["include_path"].as_str();
-            imported.include_dir(dir.map_or_else(|| directory(path), str::to_owned));
+            if is_verilog_type(file_type, path, verilog) || is_verilog_path(path, verilog) {
+                let dir = file["include_path"].as_str();
+                imported.include_dir(dir.map_or_else(|| directory(path), str::to_owned));
+                imported.sources.push(literal(path));
+            }
             continue;
         }
+        if !is_hdl_type(file_type, path, verilog) {
+            continue;
+        }
+        imported.sources.push(literal(path));
         if let Some(library) = file["logical_name"].as_str()
             && !library.is_empty()
-            && is_hdl_type(file["file_type"].as_str(), path)
         {
             add(&mut imported.libraries, library, literal(path));
         }
@@ -880,7 +933,8 @@ const FILELIST_DEPTH: usize = 8;
 /// tool runs in) and `-F file` (relative to the list naming it) are read
 /// in turn. `+incdir+a+b` and `-incdir dir` (or `-I dir`) give include
 /// directories, `+define+A=1+B` and `-define A=1` (or `-DA=1`) macros;
-/// `-v`, `-y` and other options are skipped. Files in no library are left
+/// options are read in either case (`-INCDIR`), and `-v`, `-y` and other
+/// options are skipped. Files in no library are left
 /// to inference.
 fn filelist(path: &Path) -> Imported {
     let mut imported = Imported::default();
@@ -924,8 +978,10 @@ impl FileList<'_> {
                 i += 1;
                 continue;
             };
-            match word.as_str() {
-                "-f" | "-F" => {
+            // The simulators take their options in either case; `-f` and
+            // `-F` differ, and `-I` and `-D` are also prefixes.
+            match (word.as_str(), word.to_ascii_lowercase().as_str()) {
+                ("-f" | "-F", _) => {
                     if let Some(file) = arg {
                         let relative_to_file = word == "-F";
                         let relative = join_path(if relative_to_file { dir } else { "" }, &file);
@@ -936,40 +992,46 @@ impl FileList<'_> {
                     }
                     i += 1;
                 }
-                "-makelib" => {
+                (_, "-makelib") => {
                     self.library =
                         arg.map(|l| l.rsplit(['/', '\\']).next().unwrap_or("").to_owned());
                     i += 1;
                 }
-                "-work" => {
+                (_, "-work") => {
                     self.library = arg;
                     i += 1;
                 }
-                "-endlib" => self.library = None,
-                "-incdir" | "-I" => {
+                (_, "-endlib") => self.library = None,
+                ("-I", _) | (_, "-incdir") => {
                     if let Some(dir) = arg {
                         self.imported.include_dir(join_path(base, &dir));
                     }
                     i += 1;
                 }
-                "-define" | "-D" => {
+                ("-D", _) | (_, "-define") => {
                     if let Some(define) = arg {
                         self.imported.define(&define, None);
                     }
                     i += 1;
                 }
-                "-v" | "-y" | "-L" | "-l" | "-top" | "-o" | "-timescale" | "-reflib"
-                | "-libmap" | "-sv_lib" | "-sv_root" | "-cuname" => i += 1,
-                w if self.imported.plus_argument(w, base) => {}
-                w if w.starts_with("-I") => self.imported.include_dir(join_path(base, &w[2..])),
-                w if w.starts_with("-D") => self.imported.define(&w[2..], None),
-                w if w.starts_with('-') || w.starts_with('+') => {}
+                (
+                    _,
+                    "-v" | "-y" | "-l" | "-top" | "-o" | "-timescale" | "-reflib" | "-libmap"
+                    | "-sv_lib" | "-sv_root" | "-cuname",
+                ) => i += 1,
+                (w, _) if self.imported.plus_argument(w, base) => {}
+                (w, _) if w.starts_with("-I") => {
+                    self.imported.include_dir(join_path(base, &w[2..]))
+                }
+                (w, _) if w.starts_with("-D") => self.imported.define(&w[2..], None),
+                (w, _) if w.starts_with('-') || w.starts_with('+') => {}
                 // Every other word is a source, VHDL or Verilog.
-                file => {
+                (file, _) => {
+                    let pattern = literal(&join_path(base, file));
                     if let Some(library) = self.library.as_deref().filter(|l| !l.is_empty()) {
-                        let pattern = literal(&join_path(base, file));
-                        add(&mut self.imported.libraries, library, pattern);
+                        add(&mut self.imported.libraries, library, pattern.clone());
                     }
+                    self.imported.sources.push(pattern);
                 }
             }
             i += 1;
@@ -1064,11 +1126,12 @@ fn expand_env(word: &str) -> Option<String> {
 
 /// `library = "lib"` and `files = ["a.vhd", "dir"]` in the `Manifest.py`
 /// at `path`, read without running it; a directory stands for the VHDL
-/// files in it, and for the Verilog files it has. Without `library`, the
+/// files in it, and for the Verilog files it has (when Verilog files are
+/// read: it takes listing the directory). Without `library`, the
 /// files are left to inference. `include_dirs = ["inc"]` gives include
 /// directories. `modules` need no following: each module's own
 /// `Manifest.py` is found by the walk.
-fn hdlmake(text: &str, path: &Path) -> Imported {
+fn hdlmake(text: &str, path: &Path, verilog: Verilog) -> Imported {
     let tokens = python_tokens(text);
     let mut imported = Imported::default();
     let mut library = None;
@@ -1111,27 +1174,43 @@ fn hdlmake(text: &str, path: &Path) -> Imported {
         }
         i += 1;
     }
+    let is_dir = |file: &str| {
+        let last = file.rsplit('/').next().unwrap_or(file);
+        !last.contains('.') && !file.is_empty()
+    };
+    if !imported.include_dirs.is_empty() {
+        imported.sources = (files.iter())
+            .map(|file| file.trim_end_matches('/'))
+            .map(|file| match is_dir(file) {
+                true => format!("{}/*", literal(file)),
+                false => literal(file),
+            })
+            .collect();
+    }
     let Some(library) = library.filter(|l| !l.is_empty()) else {
         return imported;
     };
     let libraries = &mut imported.libraries;
     for file in files {
         let file = file.trim_end_matches('/');
-        let last = file.rsplit('/').next().unwrap_or(file);
-        if is_hdl_path(file) {
+        if is_hdl_path(file, verilog) {
             add(libraries, &library, literal(file));
-        } else if !last.contains('.') && !file.is_empty() {
+        } else if is_dir(file) {
             // The Verilog files only where there are some: a pattern that
             // matches nothing is reported.
-            let dir = path.parent().unwrap_or(Path::new(".")).join(file);
-            let names: Vec<PathBuf> = std::fs::read_dir(&dir)
-                .map(|entries| entries.flatten().map(|e| e.path()).collect())
-                .unwrap_or_default();
-            let holds = |extension: &str| {
-                (names.iter()).any(|p| p.extension().is_some_and(|x| x == extension))
-            };
-            let verilog = ["v", "sv"].into_iter().filter(|e| holds(e));
-            for extension in ["vhd", "vhdl"].into_iter().chain(verilog) {
+            let mut extensions = vec!["vhd", "vhdl"];
+            if let Some(verilog) = verilog {
+                let dir = path.parent().unwrap_or(Path::new(".")).join(file);
+                let names: Vec<PathBuf> = std::fs::read_dir(&dir)
+                    .map(|entries| entries.flatten().map(|e| e.path()).collect())
+                    .unwrap_or_default();
+                let holds = |extension: &str| {
+                    (names.iter()).any(|p| p.extension().is_some_and(|x| x == extension))
+                };
+                let configured = verilog.extensions.iter().chain(&verilog.sv_extensions);
+                extensions.extend(configured.map(String::as_str).filter(|e| holds(e)));
+            }
+            for extension in extensions {
                 add(
                     libraries,
                     &library,
@@ -1148,7 +1227,7 @@ fn hdlmake(text: &str, path: &Path) -> Imported {
 /// `Project_File_N = path` with `Project_File_P_N = ... compile_to lib ...`
 /// in a Questa or ModelSim project (`.mpf`). The `+incdir+` and `+define+`
 /// of a file's `vlog_options {...}` give include directories and macros.
-fn questa_project(text: &str) -> Imported {
+fn questa_project(text: &str, verilog: Verilog) -> Imported {
     let mut paths: HashMap<&str, &str> = HashMap::new();
     let mut properties: Vec<(&str, &str)> = Vec::new();
     for line in text.lines() {
@@ -1186,13 +1265,18 @@ fn questa_project(text: &str) -> Imported {
             continue;
         };
         let hdl = match property("file_type") {
-            Some(t) => ["vhdl", "verilog", "systemverilog"]
-                .iter()
-                .any(|hdl| t.eq_ignore_ascii_case(hdl)),
-            None => is_hdl_path(&path),
+            Some(t) if t.eq_ignore_ascii_case("vhdl") => true,
+            Some(t) => {
+                verilog.is_some()
+                    && ["verilog", "systemverilog"]
+                        .iter()
+                        .any(|hdl| t.eq_ignore_ascii_case(hdl))
+            }
+            None => is_hdl_path(&path, verilog),
         };
         if hdl {
             let pattern = literal(&join_path("", &path));
+            imported.sources.push(pattern.clone());
             add(&mut imported.libraries, library, pattern);
         }
     }
@@ -1200,10 +1284,10 @@ fn questa_project(text: &str) -> Imported {
 }
 
 /// What every tool file says, in path order.
-pub fn import_all(files: &[PathBuf]) -> Vec<(PathBuf, Imported)> {
+pub fn import_all(files: &[PathBuf], verilog: Verilog) -> Vec<(PathBuf, Imported)> {
     files
         .iter()
-        .filter_map(|f| import(f).map(|imported| (f.clone(), imported)))
+        .filter_map(|f| import(f, verilog).map(|imported| (f.clone(), imported)))
         .collect()
 }
 
@@ -1272,6 +1356,7 @@ filesets:
       - rtl/uart.vhd
       - rtl/fifo.v: {file_type: verilogSource}
       - rtl/uart.xdc: {file_type: xdc}
+      - cpp/dpi.h: {file_type: cppSource, is_include_file: true}
       - include/uart_defs.vh: {is_include_file: true}
       - rtl/shared/cfg.svh: {is_include_file: true, include_path: rtl}
     file_type: vhdlSource-2008
@@ -1290,7 +1375,7 @@ parameters:
   RVFI: {datatype: bool, paramtype: vlogdefine}
   DEPTH: {datatype: int, default: 4, paramtype: vlogparam}
 ";
-        let imported = fusesoc(text);
+        let imported = fusesoc(text, Some(&Default::default()));
         assert_eq!(
             imported.libraries,
             libs(&[
@@ -1302,8 +1387,32 @@ parameters:
             ])
         );
         assert_eq!(imported.include_dirs, ["include", "rtl"]);
-        // Only the macros that have a value by default.
-        assert_eq!(imported.defines, ["WIDTH=8", "SYNTHESIS"]);
+        // The parameters of a target are not macros of these files.
+        assert!(imported.defines.is_empty());
+        assert_eq!(
+            imported.sources,
+            [
+                "rtl/uart_pkg.vhd",
+                "rtl/uart.vhd",
+                "rtl/fifo.v",
+                "include/uart_defs.vh",
+                "rtl/shared/cfg.svh",
+                "tb/tb_uart.vhd",
+                "tb/helpers.vhd"
+            ]
+        );
+        // A file without a type is Verilog by the `[verilog]` extensions;
+        // none is when Verilog files are not read.
+        let text = "filesets:\n  rtl:\n    files: [a.vp, b.v, c.vhd]\n    logical_name: l\n";
+        let verilog = vfl_config::VerilogConfig {
+            extensions: vec!["vp".into()],
+            ..Default::default()
+        };
+        let default = vfl_config::VerilogConfig::default();
+        let patterns = |verilog: Verilog| fusesoc(text, verilog).libraries["l"].clone();
+        assert_eq!(patterns(Some(&verilog)), ["a.vp", "c.vhd"]);
+        assert_eq!(patterns(Some(&default)), ["b.v", "c.vhd"]);
+        assert_eq!(patterns(None), ["c.vhd"]);
     }
 
     #[test]
@@ -1333,7 +1442,11 @@ parameters:
   </FileSets>
 </Project>
 "#;
-        let imported = vivado_project(text, Path::new("/p/proj/design.xpr"));
+        let imported = vivado_project(
+            text,
+            Path::new("/p/proj/design.xpr"),
+            Some(&Default::default()),
+        );
         assert_eq!(
             imported.libraries,
             libs(&[
@@ -1492,7 +1605,7 @@ read_vhdl -library work_lib [glob -directory $src *.vhd]
   "vlogdefine": {"SIM": 1, "MODE": "fast"},
   "toplevel": "uart"
 }"#;
-        let imported = edam(text);
+        let imported = edam(text, Some(&Default::default()));
         assert_eq!(
             imported.libraries,
             libs(&[(
@@ -1503,7 +1616,10 @@ read_vhdl -library work_lib [glob -directory $src *.vhd]
         assert_eq!(imported.include_dirs, ["../src/inc", "../src"]);
         assert_eq!(imported.defines, ["WIDTH=8", "SIM=1", "MODE=fast"]);
         let yaml = "files:\n- {name: a.vhd, file_type: vhdlSource, logical_name: lib}\n";
-        assert_eq!(edam(yaml).libraries, libs(&[("lib", &["a.vhd"])]));
+        assert_eq!(
+            edam(yaml, Some(&Default::default())).libraries,
+            libs(&[("lib", &["a.vhd"])])
+        );
     }
 
     #[test]
@@ -1518,6 +1634,7 @@ read_vhdl -library work_lib [glob -directory $src *.vhd]
              +incdir+include+../shared/inc\n\
              +define+SIM=1+FAST\n\
              -incdir more -Iverilator/inc -define DEPTH=4 -DWIDTH=8\n\
+             -INCDIR upper -DEFINE UP=1 -TOP top\n\
              -v cells.v -y lib_dir\n\
              untouched.vhd\n\
              -work common\n\
@@ -1560,10 +1677,21 @@ read_vhdl -library work_lib [glob -directory $src *.vhd]
                 "../shared/inc",
                 "more",
                 "verilator/inc",
+                "upper",
                 "ip/inc"
             ]
         );
-        assert_eq!(imported.defines, ["SIM=1", "FAST", "DEPTH=4", "WIDTH=8"]);
+        assert_eq!(
+            imported.defines,
+            ["SIM=1", "FAST", "DEPTH=4", "WIDTH=8", "UP=1"]
+        );
+        // Every file it lists, in a library or not.
+        assert_eq!(imported.sources[0], "untouched.vhd");
+        assert_eq!(imported.sources.len(), 8);
+        // They are kept for the include directories and macros alone.
+        std::fs::write(root.join("plain.f"), "-work l\na.vhd\n").unwrap();
+        let imported = import(&root.join("plain.f"), None).unwrap();
+        assert!(imported.sources.is_empty());
     }
 
     #[test]
@@ -1581,7 +1709,7 @@ if action == "simulation":
 modules = {"local": ["../common"]}
 "#;
         assert_eq!(
-            hdlmake(text, Path::new("/p/Manifest.py")).libraries,
+            hdlmake(text, Path::new("/p/Manifest.py"), Some(&Default::default())).libraries,
             libs(&[(
                 "wb_lib",
                 &[
@@ -1594,14 +1722,25 @@ modules = {"local": ["../common"]}
             )])
         );
         // Without a library: left to inference.
-        assert!(hdlmake("files = ['a.vhd']\n", Path::new("Manifest.py")).is_empty());
+        assert!(
+            hdlmake(
+                "files = ['a.vhd']\n",
+                Path::new("Manifest.py"),
+                Some(&Default::default())
+            )
+            .is_empty()
+        );
         // A directory stands for the Verilog files it has, and
         // `include_dirs` are kept.
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("rtl")).unwrap();
         std::fs::write(dir.path().join("rtl/a.sv"), "").unwrap();
         let text = "library = 'l'\nfiles = ['rtl']\ninclude_dirs = ['inc', '../common/inc']\n";
-        let imported = hdlmake(text, &dir.path().join("Manifest.py"));
+        let imported = hdlmake(
+            text,
+            &dir.path().join("Manifest.py"),
+            Some(&Default::default()),
+        );
         assert_eq!(
             imported.libraries,
             libs(&[("l", &["rtl/*.vhd", "rtl/*.vhdl", "rtl/*.sv"])])
@@ -1625,7 +1764,7 @@ Project_File_P_1 = file_type vhdl group_id 0 compile_to work compile_order 1
 Project_File_2 = ../rtl/core.sv
 Project_File_P_2 = file_type systemverilog vlog_options {+incdir+../include +define+SIM=1+FAST} compile_to my_lib compile_order 2
 "#;
-        let imported = questa_project(text);
+        let imported = questa_project(text, Some(&Default::default()));
         assert_eq!(
             imported.libraries,
             libs(&[

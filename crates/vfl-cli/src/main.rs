@@ -577,15 +577,17 @@ fn absolute(path: &Path) -> std::io::Result<PathBuf> {
     std::path::absolute(path)
 }
 
-/// The Verilog file at `path` as an absolute path, with the root of its
-/// project. The tool files of the project are read the first time, for
-/// the include directories and macros they give its Verilog files.
-fn verilog_root(path: &Path, config: &Config) -> (PathBuf, PathBuf) {
+/// The Verilog file at `path`, with this `text`, as an absolute path,
+/// with the root of its project. The tool files of the project are read
+/// for the include directories and macros they give its Verilog files:
+/// once, and only when a file they can matter to comes, as it takes a
+/// walk of the project.
+fn verilog_root(path: &Path, text: &str, config: &Config) -> (PathBuf, PathBuf) {
     static READ: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
     let path = absolute(path).unwrap_or_else(|_| path.to_owned());
     let root = find_root(path.parent().unwrap_or(Path::new("."))).dir;
     let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
-    if !read.contains(&root) {
+    if !read.contains(&root) && vfl_project::tool_settings_matter(text) {
         // The walk follows the root's own config.
         let root_config = vfl_config::load_for_dir(&root);
         vfl_project::read_tool_settings(&root, root_config.as_ref().unwrap_or(config));
@@ -610,7 +612,7 @@ fn check(paths: &[PathBuf], tree: bool) -> Result<()> {
         let (text, _) = decode(bytes);
         let (dump, errors) = match language {
             Language::Verilog(standard) => {
-                let (path, root) = verilog_root(&file, config);
+                let (path, root) = verilog_root(&file, &text, config);
                 let parsed = parse_verilog(&path, &text, config, &root, standard);
                 (tree.then(|| parsed.debug_tree()), parsed.errors().to_vec())
             }
@@ -696,7 +698,7 @@ fn format_text(
         return Ok(text.to_owned());
     }
     if let Language::Verilog(standard) = language {
-        let (path, root) = verilog_root(path, config);
+        let (path, root) = verilog_root(path, text, config);
         return with_verilog_options(&path, config, &root, standard, |options| {
             if lines.is_empty() {
                 return vfl_fmt::format_verilog(text, &config.format, options);
@@ -856,22 +858,21 @@ fn looks_like_verilog(text: &str) -> bool {
 }
 
 /// Prints the include directories and macros the tool files of the
-/// project at `root` give its Verilog files, each line after `prefix`.
+/// project at `root` give the Verilog files they list, each line after
+/// `prefix`.
 fn show_tool_settings(root: &Path, prefix: &str, relative: &dyn Fn(String) -> String) {
     let Some(settings) = vfl_project::tool_settings(root) else {
         return;
     };
-    for (dir, file) in &settings.include_dirs {
-        let (dir, file) = (dir.display().to_string(), file.display().to_string());
-        println!(
-            "{prefix}verilog include directory: {} ({})",
-            relative(dir),
-            relative(file)
-        );
-    }
-    for (define, file) in &settings.defines {
-        let file = relative(file.display().to_string());
-        println!("{prefix}verilog define: {define} ({file})");
+    for tool in &settings.files {
+        let file = relative(tool.path.display().to_string());
+        for dir in &tool.include_dirs {
+            let dir = relative(dir.display().to_string());
+            println!("{prefix}verilog include directory: {dir} ({file})");
+        }
+        for define in &tool.defines {
+            println!("{prefix}verilog define: {define} ({file})");
+        }
     }
 }
 

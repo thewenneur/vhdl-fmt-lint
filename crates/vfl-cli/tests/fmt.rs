@@ -232,10 +232,14 @@ fn check_reads_the_include_directories_of_tool_files() {
     let out = vfl(root, &["fmt", "--check", "rtl/m.v"]);
     assert!(!out.status.success(), "{out:?}");
     // A macro of the tool file.
-    std::fs::write(root.join("files.f"), "+define+OTHER\n").unwrap();
+    std::fs::write(root.join("files.f"), "+define+OTHER\nrtl/m.v\n").unwrap();
     let out = vfl(root, &["check", "rtl/m.v"]);
     assert!(out.status.success(), "{out:?}");
-    std::fs::write(root.join("files.f"), "+define+OTHER+WITH_BUG\n").unwrap();
+    // Not for a file it does not list.
+    std::fs::write(root.join("files.f"), "+define+OTHER+WITH_BUG\nrtl/n.v\n").unwrap();
+    let out = vfl(root, &["check", "rtl/m.v"]);
+    assert!(out.status.success(), "{out:?}");
+    std::fs::write(root.join("files.f"), "+define+OTHER+WITH_BUG\nrtl/m.v\n").unwrap();
     let out = vfl(root, &["check", "rtl/m.v"]);
     assert!(!out.status.success(), "{out:?}");
 }

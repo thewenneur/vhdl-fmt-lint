@@ -122,6 +122,18 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
         }
     }
 
+    // unit -> steps declaring it in any library: Verilog names no library,
+    // and its tools search those they are given (`-L`).
+    let mut anywhere: HashMap<&str, Vec<usize>> = HashMap::new();
+    if !project.verilog.is_empty() {
+        for ((_, name), declaring) in &declared {
+            anywhere.entry(name).or_default().extend(declaring);
+        }
+        for declaring in anywhere.values_mut() {
+            declaring.sort_unstable();
+        }
+    }
+
     let mut edges: Vec<Vec<Edge>> = (0..steps.len()).map(|_| Vec::new()).collect();
     for (step, &file) in file_of.iter().enumerate() {
         let (_, summary, _, language) = files[file];
@@ -131,7 +143,14 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
             } else {
                 r.library.as_str()
             };
-            let Some(targets) = declared.get(&(library, r.unit.as_str())) else {
+            // The file's own library first.
+            let own = declared.get(&(library, r.unit.as_str()));
+            let other = || anywhere.get(r.unit.as_str());
+            let targets = match language {
+                Language::Vhdl => own,
+                Language::Verilog => own.or_else(other),
+            };
+            let Some(targets) = targets else {
                 continue;
             };
             // A unit of the same file: the file's own order.
@@ -578,6 +597,31 @@ mod tests {
                 "work:a_top.sv",
             ]
         );
+    }
+
+    #[test]
+    fn a_systemverilog_package_of_another_library_comes_first() {
+        let (dir, project) = project(&[
+            ("vfl.toml", "[project.libraries]\ncommon = [\"z_*.sv\"]\n"),
+            (
+                "a_top.sv",
+                "module a_top import z_pkg::*; (input x);\n  z_leaf u ();\nendmodule\n",
+            ),
+            ("z_leaf.sv", "module z_leaf;\nendmodule\n"),
+            ("z_pkg.sv", "package z_pkg;\nendpackage\n"),
+            ("z_unused.sv", "module z_unused;\nendmodule\n"),
+        ]);
+        let all = [
+            "common:z_leaf.sv",
+            "common:z_pkg.sv",
+            "work:a_top.sv",
+            "common:z_unused.sv",
+        ];
+        let order = compile_order(&project, None).unwrap();
+        assert!(order.cycles.is_empty());
+        assert_eq!(names(dir.path(), &order.steps), all);
+        let order = compile_order(&project, Some("a_top")).unwrap();
+        assert_eq!(names(dir.path(), &order.steps), all[..3]);
     }
 
     #[test]

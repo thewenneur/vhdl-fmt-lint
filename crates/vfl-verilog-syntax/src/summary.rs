@@ -224,6 +224,13 @@ pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
     (modules, binds)
 }
 
+/// Whether a port is an argument of a function or task, which has no
+/// interface for its type.
+fn is_argument(port: &SyntaxNode) -> bool {
+    let of = port.parent().and_then(|list| list.parent());
+    of.is_some_and(|n| matches!(n.kind(), SyntaxKind::FUNCTION_DECL | SyntaxKind::TASK_DECL))
+}
+
 /// What a package, interface or program is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UnitKind {
@@ -243,12 +250,13 @@ pub struct Unit {
 /// The packages, interfaces and programs a file parsed with its macros
 /// expanded ([`crate::parse_expanded`]) declares, with ranges in the file
 /// as it is written, and the names it uses that may be those of other
-/// files, sorted: the packages it imports or names (`pkg::name`) and the
-/// types of its ports without a direction, which may be interfaces. A
-/// class before `::` and a type that is not an interface are among them:
-/// only the names that some file declares count. A port with a direction
-/// is not an interface, and is left out so that typing its type does not
-/// change what the file uses.
+/// files, sorted: the packages it imports or names (`pkg::name`), the
+/// types of its ports without a direction, which may be interfaces, and
+/// the interfaces of its `virtual` variables. A class before `::` and a
+/// type that is not an interface are among them: only the names that some
+/// file declares count. A port with a direction is not an interface, and
+/// is left out so that typing its type does not change what the file
+/// uses; so is an argument of a function or task.
 pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
     let root = parse.expanded_syntax();
     let units = root
@@ -274,6 +282,8 @@ pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
     let found = descendants_where_green(&root, |green| match green.kind() {
         SyntaxKind::IMPORT_ITEM | SyntaxKind::PORT => true,
         SyntaxKind::NAME_REF => green.tokens().any(|(k, _)| k == SyntaxKind::COLON2),
+        // `virtual bus_if bus;`
+        SyntaxKind::DATA_TYPE => green.tokens().any(|(k, _)| k == SyntaxKind::VIRTUAL_KW),
         _ => false,
     });
     let mut used: Vec<String> = found
@@ -281,9 +291,10 @@ pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
         .filter_map(|node| match node.kind() {
             // `bus_if.slave bus`, `bus_if bus`.
             SyntaxKind::PORT => type_of(node)
-                .filter(|_| direction_of(node).is_none())
+                .filter(|_| direction_of(node).is_none() && !is_argument(node))
                 .and_then(|ty| child(&ty, SyntaxKind::NAME_REF))
                 .filter(|name| !name.has_child(|k| k == SyntaxKind::COLON2)),
+            SyntaxKind::DATA_TYPE => child(node, SyntaxKind::NAME_REF),
             _ => Some(node.clone()),
         })
         // `$unit::name` starts with no identifier.
@@ -1107,6 +1118,10 @@ mod tests {
                       (bus_if.slave bus, other_if plain, input x_pkg::t y, input my_t c);\n\
                       leaf u (.a(c));\n\
                       initial c = e_pkg::f(1) + $unit::g;\n\
+                      function automatic logic f(cfg_t cfg); return 1; endfunction\n\
+                      task t(cfg_t cfg); endtask\n\
+                      virtual v_if vif;\n\
+                      virtual interface w_if.mp wif;\n\
                     endmodule\n\
                     package p; endpackage\n\
                     interface i; endinterface\n\
@@ -1127,7 +1142,9 @@ mod tests {
         // Not the module it instantiates: see `Module::instances`.
         assert_eq!(
             used,
-            ["bus_if", "e_pkg", "other_if", "q_pkg", "x_pkg", "z_pkg"]
+            [
+                "bus_if", "e_pkg", "other_if", "q_pkg", "v_if", "w_if", "x_pkg", "z_pkg"
+            ]
         );
     }
 }

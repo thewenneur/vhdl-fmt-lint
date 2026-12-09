@@ -8,17 +8,20 @@
   it or name what it declares (`pkg::name`), an interface before the modules with a port of
   it, and `--top` keeps the packages and interfaces a module needs. A file that another one
   includes and that declares no module, package or interface is no longer listed as a file to
-  compile. The Questa and Vivado scripts pass the include directories and macros
+  compile. A package or module is found in the other libraries too, and the Questa script
+  has `-L` for them. The Questa and Vivado scripts pass the include directories and macros
   (`+incdir+`, `+define+`, `set_property include_dirs` and `verilog_define`), and the JSON
-  output has them as `include_dirs` and `defines`.
+  output has them as `include_dirs` and `defines`, for the project and for each file.
 - **Tool files place Verilog files and give them include directories and macros**: `.f`
   lists (`+incdir+`, `+define+`, `-incdir`, `-define`, `-I`, `-D`), FuseSoC `.core` and EDAM
-  files (`is_include_file`, `vlogdefine` parameters), Vivado projects and Tcl scripts
+  files (`is_include_file`, and the `vlogdefine` of an EDAM file), Vivado projects and Tcl scripts
   (`read_verilog -library`, `include_dirs`, `verilog_define`), Quartus settings
   (`VERILOG_FILE`, `SYSTEMVERILOG_FILE`, `SEARCH_PATH`, `VERILOG_MACRO`), VUnit `run.py`
   (`include_dirs`, `defines`), hdlmake `Manifest.py` and Questa projects (`vlog_options`).
-  They are added to `[verilog]` `include_dirs` and `defines`, whose macros win, and
-  `vfl project` lists them (`vfl config show` too, with `mode = "full"`).
+  Those of a tool file are for the files it lists: they are added to `[verilog]`
+  `include_dirs` and `defines`, whose macros win, and `vfl project` lists them
+  (`vfl config show` too, with `mode = "full"`). A file without a type is Verilog by the
+  `[verilog]` `extensions` and `sv_extensions`.
 
 ### Changed
 

@@ -1084,15 +1084,19 @@ reported by [`verilog/missing-include`](lints.md#verilogmissing-include) and
 [`verilog/undefined-macro`](lints.md#verilogundefined-macro).
 
 The tool files found in the tree add their include directories and macros to
-`include_dirs` and `defines`, so that a project that has them needs neither key:
+`include_dirs` and `defines` for the files they list (a list for a test bench says nothing
+of the sources it does not name), so that a project that has them needs neither key:
 `+incdir+` and `+define+` (or `-incdir`, `-I`, `-define`, `-D`) in a `.f` list,
-`is_include_file` files and `vlogdefine` parameters with a default in a FuseSoC `.core` or an
-EDAM file, `include_dirs` and `verilog_define` in a Vivado project or Tcl script,
+`is_include_file` files in a FuseSoC `.core` or an EDAM file, and the `vlogdefine` map and
+parameters with a default of an EDAM file, `include_dirs` and `verilog_define` in a Vivado project or Tcl script,
 `SEARCH_PATH` and `VERILOG_MACRO` in Quartus settings, `include_dirs` and `defines` of
 VUnit's `add_source_files`, `include_dirs` in an hdlmake `Manifest.py`, and the
 `+incdir+` and `+define+` of `vlog_options` in a Questa project. The directories of
 `include_dirs` are searched first, and a macro of `defines` wins over a tool file's of the
-same name. `vfl project` lists what the tool files give.
+same name; of two tool files that list a file, the first by path gives a macro both
+define. `vfl project` lists what the tool files give. `vfl check` and `vfl fmt` look for
+the tool files, which takes a walk of the project, only when a file includes another or
+reads a macro.
 
 `` `define ``s do not carry from one file to the next, as each file is read on its own. A
 project that relies on the compilation order for its macros (a `defines.vh` compiled first)

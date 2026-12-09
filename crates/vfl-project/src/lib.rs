@@ -26,7 +26,8 @@ pub use summary::{
 };
 pub use verilog::{
     ToolSettings, VerilogFile, forget_project_files, included_files, module_key, parse_verilog,
-    read_tool_settings, tool_settings, verilog_settings, verilog_standard, with_verilog_options,
+    read_tool_settings, tool_settings, tool_settings_matter, verilog_settings, verilog_standard,
+    with_verilog_options,
 };
 
 use ignore::WalkBuilder;
