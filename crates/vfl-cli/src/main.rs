@@ -1069,8 +1069,10 @@ fn show_config(path: &Path) -> Result<()> {
     }
     let config = vfl_config::load_layered(&chain)?;
     print!("{}", toml::to_string_pretty(&config)?);
-    // What the tool files add is not in any config file.
-    if config.verilog.loaded() {
+    // What the tool files add is not in any config file. They are looked
+    // for only where Verilog files are checked: it takes a walk of the
+    // project.
+    if config.verilog.full() {
         let root = find_root(dir).dir;
         let root_config = vfl_config::load_for_dir(&root);
         vfl_project::read_tool_settings(&root, root_config.as_ref().unwrap_or(&config));

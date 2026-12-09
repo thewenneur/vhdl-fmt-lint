@@ -233,8 +233,8 @@ vfl config show [PATH]
 
 Prints the configuration that applies to `PATH` (a file or directory, default: the current
 directory), as TOML, with every key, including defaults, and the files it was read from.
-The include directories and macros that the tool files of the project give Verilog files,
-which are in no config file, follow as comments.
+With `[verilog]` `mode = "full"`, the include directories and macros that the tool files of
+the project give Verilog files, which are in no config file, follow as comments.
 
 ## `vfl doc`
 

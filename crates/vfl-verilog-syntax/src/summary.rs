@@ -244,9 +244,11 @@ pub struct Unit {
 /// expanded ([`crate::parse_expanded`]) declares, with ranges in the file
 /// as it is written, and the names it uses that may be those of other
 /// files, sorted: the packages it imports or names (`pkg::name`) and the
-/// types of its ports, which may be interfaces. A class before `::` and a
-/// type that is not an interface are among them: only the names that some
-/// file declares count.
+/// types of its ports without a direction, which may be interfaces. A
+/// class before `::` and a type that is not an interface are among them:
+/// only the names that some file declares count. A port with a direction
+/// is not an interface, and is left out so that typing its type does not
+/// change what the file uses.
 pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
     let root = parse.expanded_syntax();
     let units = root
@@ -279,6 +281,7 @@ pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
         .filter_map(|node| match node.kind() {
             // `bus_if.slave bus`, `bus_if bus`.
             SyntaxKind::PORT => type_of(node)
+                .filter(|_| direction_of(node).is_none())
                 .and_then(|ty| child(&ty, SyntaxKind::NAME_REF))
                 .filter(|name| !name.has_child(|k| k == SyntaxKind::COLON2)),
             _ => Some(node.clone()),
@@ -1101,7 +1104,7 @@ mod tests {
     fn packages_and_interfaces_are_listed_with_what_the_file_uses() {
         let text = "import z_pkg::*;\n\
                     module a import q_pkg::w_t; #(parameter int W = z_pkg::WIDTH)\n\
-                      (bus_if.slave bus, other_if plain, input x_pkg::t y, input logic c);\n\
+                      (bus_if.slave bus, other_if plain, input x_pkg::t y, input my_t c);\n\
                       leaf u (.a(c));\n\
                       initial c = e_pkg::f(1) + $unit::g;\n\
                     endmodule\n\

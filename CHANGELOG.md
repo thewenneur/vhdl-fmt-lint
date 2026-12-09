@@ -18,7 +18,7 @@
   (`VERILOG_FILE`, `SYSTEMVERILOG_FILE`, `SEARCH_PATH`, `VERILOG_MACRO`), VUnit `run.py`
   (`include_dirs`, `defines`), hdlmake `Manifest.py` and Questa projects (`vlog_options`).
   They are added to `[verilog]` `include_dirs` and `defines`, whose macros win, and
-  `vfl project` and `vfl config show` list them.
+  `vfl project` lists them (`vfl config show` too, with `mode = "full"`).
 
 ### Changed
 

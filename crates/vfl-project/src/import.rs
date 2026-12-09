@@ -1124,12 +1124,11 @@ fn hdlmake(text: &str, path: &Path) -> Imported {
             // The Verilog files only where there are some: a pattern that
             // matches nothing is reported.
             let dir = path.parent().unwrap_or(Path::new(".")).join(file);
+            let names: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .map(|entries| entries.flatten().map(|e| e.path()).collect())
+                .unwrap_or_default();
             let holds = |extension: &str| {
-                std::fs::read_dir(&dir).is_ok_and(|entries| {
-                    entries
-                        .flatten()
-                        .any(|e| e.path().extension().is_some_and(|x| x == extension))
-                })
+                (names.iter()).any(|p| p.extension().is_some_and(|x| x == extension))
             };
             let verilog = ["v", "sv"].into_iter().filter(|e| holds(e));
             for extension in ["vhd", "vhdl"].into_iter().chain(verilog) {

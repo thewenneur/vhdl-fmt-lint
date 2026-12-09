@@ -125,7 +125,7 @@ fn systemverilog_packages_headers_and_options() {
     };
     write(
         "vfl.toml",
-        "[verilog]\ninclude_dirs = [\"inc\"]\ndefines = [\"SYNTH\", \"W=8\"]\n",
+        "[verilog]\nmode = \"full\"\ninclude_dirs = [\"inc\"]\ndefines = [\"SYNTH\", \"W=8\"]\n",
     );
     // A tool file adds its own.
     write(
