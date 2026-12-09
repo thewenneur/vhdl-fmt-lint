@@ -910,15 +910,15 @@ extern "C" fn cmd_expand_selection() {
 }
 
 extern "C" fn cmd_lint_preset() {
-    guard(tools::choose_preset);
+    guard(|| tools::my_settings(tools::Row::Preset));
 }
 
 extern "C" fn cmd_format_style() {
-    guard(tools::choose_style);
+    guard(|| tools::my_settings(tools::Row::Style));
 }
 
 extern "C" fn cmd_format_settings() {
-    guard(tools::format_settings);
+    guard(|| tools::my_settings(tools::Row::Format));
 }
 
 extern "C" fn cmd_settings_file() {
@@ -2212,16 +2212,6 @@ fn rescan(lint: bool) {
     });
 }
 
-/// Changes the user's lint preset or format style, and shows the current buffer's problems with it.
-pub(crate) fn change_defaults(change: impl FnOnce(&mut Settings)) {
-    let mut settings = with(|s| s.settings.get());
-    change(&mut settings);
-    with(|s| s.settings.set(settings));
-    save_settings();
-    apply_defaults();
-    lint_current(Trigger::Refresh);
-}
-
 /// Hands the lint preset and format style to both engines.
 fn apply_defaults() {
     let settings = with(|s| s.settings.get());
@@ -2438,7 +2428,7 @@ pub(crate) fn set_mine(table: toml::Table) {
     lint_current(Trigger::Refresh);
 }
 
-fn save_settings() {
+pub(crate) fn save_settings() {
     let Some(path) = settings_path() else {
         return;
     };
