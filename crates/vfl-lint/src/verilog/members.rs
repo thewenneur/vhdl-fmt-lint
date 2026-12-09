@@ -251,6 +251,12 @@ impl Members {
             .is_ok()
     }
 
+    /// Whether it may give names it does not declare: those of a package
+    /// it imports, or of a macro.
+    pub fn exports(&self) -> bool {
+        self.open || !self.imports.is_empty()
+    }
+
     fn ty(&self, name: &str) -> Option<&Ty> {
         let index = self.types.binary_search_by(|(n, _)| n.as_str().cmp(name));
         index.ok().map(|i| &self.types[i].1)

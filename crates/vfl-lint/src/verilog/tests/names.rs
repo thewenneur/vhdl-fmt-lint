@@ -320,3 +320,133 @@ endmodule
         ]
     );
 }
+
+const UNUSED: &[&str] = &[
+    "sema/unused-constant",
+    "sema/unused-variable",
+    "sema/unused-subprogram",
+    "sema/unused-use",
+    "verilog/unused-type",
+];
+
+#[test]
+fn declarations_of_a_module_nothing_uses() {
+    check_files(
+        &[
+            (
+                "pkg.sv",
+                "package used_pkg;
+    localparam int WIDTH = 8;
+    typedef logic [WIDTH-1:0] word_t;
+endpackage
+package unused_pkg;
+    localparam int DEPTH = 4;
+endpackage
+package outer_pkg;
+    import used_pkg::*;
+    export used_pkg::*;
+endpackage
+",
+            ),
+            (
+                "m.sv",
+                "module m
+    import used_pkg::*;
+    import unused_pkg::*; // expect: sema/unused-use
+    import outer_pkg::*;
+    import vendor_pkg::*;
+#(parameter int P = 1, localparam int HEADER = P) ( // expect: sema/unused-constant
+    input logic [WIDTH-1:0] a, output logic [7:0] y
+);
+    import used_pkg::word_t;
+    import unused_pkg::DEPTH; // expect: sema/unused-use
+    localparam int LP = 3; // expect: sema/unused-constant
+    localparam int USED_LP = 3;
+    localparam int IN_TYPE = 4;
+    localparam int UNUSED_ON_PURPOSE = 1;
+    typedef logic [3:0] nib_t; // expect: verilog/unused-type
+    typedef logic [IN_TYPE-1:0] used_t;
+    typedef enum logic {IDLE, BUSY} state_e;
+    function automatic logic f_spare(input logic x); // expect: sema/unused-subprogram
+        return ~x;
+    endfunction
+    function automatic logic f_used(input logic x);
+        return ~x;
+    endfunction
+    task automatic t_spare; // expect: sema/unused-subprogram
+    endtask
+    task automatic t_used;
+    endtask
+    genvar gv; // expect: sema/unused-variable
+    genvar gi;
+    used_t u;
+    word_t w;
+    for (gi = 0; gi < 4; gi++) begin : g_bits
+        assign u[gi] = f_used(a[gi]);
+    end
+    assign w = a;
+    assign y = {w[3:0], u} + USED_LP + IDLE;
+    initial t_used;
+endmodule
+",
+            ),
+        ],
+        UNUSED,
+    );
+}
+
+#[test]
+fn unused_declaration_messages_and_fix() {
+    let text = "module m import p::*; ();
+    import p::X;
+    localparam int LP = 3;
+    typedef logic [3:0] nib_t;
+    function automatic logic f(input logic x);
+        return ~x;
+    endfunction
+    task automatic t;
+    endtask
+    genvar gv;
+endmodule
+package p;
+    localparam int X = 1;
+endpackage
+";
+    assert_eq!(
+        messages(text, UNUSED),
+        [
+            "nothing of the package `p` is used",
+            "`p::X` is imported but never used",
+            "`localparam` `LP` is never used",
+            "type `nib_t` is never used",
+            "function `f` is never called",
+            "task `t` is never called",
+            "genvar `gv` is never used",
+        ]
+    );
+    let text = "module m (input logic a, output logic y);
+    localparam int LP = 3;
+    assign y = a;
+endmodule
+";
+    assert_eq!(
+        fixed(text, "sema/unused-constant"),
+        "module m (input logic a, output logic y);
+    assign y = a;
+endmodule
+"
+    );
+}
+
+#[test]
+fn a_macro_that_is_not_expanded_may_use_any_declaration() {
+    check(
+        "module m (input logic a, output logic y);
+    localparam int LP = 3;
+    typedef logic [3:0] nib_t;
+    `UNKNOWN_MACRO(a, y)
+endmodule
+",
+        UNUSED,
+    );
+}

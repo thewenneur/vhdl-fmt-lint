@@ -556,6 +556,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        "verilog/unused-type",
+        "A type declared in a module is never used.",
+        Off,
+        Warn,
+        false,
+    ),
+    rule(
         "verilog/unconnected-input",
         "An instance leaves an input port of a project module without a default unconnected.",
         Off,

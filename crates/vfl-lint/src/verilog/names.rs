@@ -302,6 +302,11 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
         codes::UNDRIVEN_SIGNAL,
         codes::UNUSED_PORT,
         codes::UNUSED_GENERIC,
+        codes::UNUSED_CONSTANT,
+        codes::UNUSED_VARIABLE,
+        codes::UNUSED_SUBPROGRAM,
+        codes::UNUSED_USE,
+        UNUSED_TYPE,
     ];
     if !rules.iter().any(|r| enabled(r))
         || matches!(unit.node.kind(), K::INTERFACE_DECL | K::PACKAGE_DECL)
@@ -368,6 +373,9 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     if all {
         return;
     }
+    if enabled(codes::UNUSED_USE) && !unit.scope.open {
+        unused_imports(unit, &usage, out);
+    }
     let names: FxHashSet<&str> = unit.scope.decls.iter().map(|d| d.name.as_str()).collect();
     let mut reported: FxHashSet<&str> = FxHashSet::default();
     for decl in &unit.scope.decls {
@@ -430,6 +438,45 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
                 format!("parameter `{}` is never used", decl.name),
                 None,
             )),
+            // A macro that is not expanded may use any of these.
+            _ if unit.scope.open => None,
+            (Kind::LocalParam, _) if !used.reads => Some((
+                codes::UNUSED_CONSTANT,
+                format!("`localparam` `{}` is never used", decl.name),
+                removal(unit, decl),
+            )),
+            (Kind::Genvar, _) if !used.reads && !used.writes => Some((
+                codes::UNUSED_VARIABLE,
+                format!("genvar `{}` is never used", decl.name),
+                None,
+            )),
+            (Kind::Function | Kind::Task, _) if !used.reads => {
+                let what = if decl.kind == Kind::Task {
+                    "task"
+                } else {
+                    "function"
+                };
+                Some((
+                    codes::UNUSED_SUBPROGRAM,
+                    format!("{what} `{}` is never called", decl.name),
+                    None,
+                ))
+            }
+            // The names of an enumeration are used without its type.
+            (Kind::Type, _) if !used.reads => {
+                let members = (decl.data_type.iter())
+                    .flat_map(|t| t.descendants())
+                    .filter(|n| n.kind() == K::ENUM_MEMBER)
+                    .filter_map(|m| scope::name_token(&m))
+                    .any(|t| usage.contains_key(scope::ident(&t).as_str()));
+                (!members).then(|| {
+                    (
+                        UNUSED_TYPE,
+                        format!("type `{}` is never used", decl.name),
+                        None,
+                    )
+                })
+            }
             _ => None,
         };
         if let Some((rule, message, fix)) = finding
@@ -443,11 +490,62 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     }
 }
 
-/// Removing the declaration of an unused signal, when it declares nothing
-/// else: the whole line, if nothing else is on it.
+/// A type declared in a module that nothing in it names. VHDL has no such
+/// rule: a type there is declared in a package, for others.
+const UNUSED_TYPE: &str = "verilog/unused-type";
+
+/// The imports of the unit that give it nothing it uses.
+fn unused_imports(unit: &Unit, usage: &FxHashMap<&str, Usage>, out: &mut Vec<Finding>) {
+    let project = unit.ctx.project;
+    for item in unit
+        .node
+        .descendants()
+        .filter(|n| n.kind() == K::IMPORT_ITEM)
+    {
+        let mut idents = scope::tokens(&item).filter(|t| scope::is_ident(t.kind()));
+        let Some(package) = idents.next() else {
+            continue;
+        };
+        let name = scope::ident(&package);
+        let message = match idents.next() {
+            // `import p::x;`
+            Some(item) => {
+                let item = scope::ident(&item);
+                (!usage.contains_key(item.as_str()))
+                    .then(|| format!("`{name}::{item}` is imported but never used"))
+            }
+            // `import p::*;`: a package that imports others may export
+            // their names, and one the project lacks declares anything.
+            None => {
+                let known = project.packages.get(&name);
+                let exports = (project.members(&name)).is_none_or(|m| m.exports());
+                known.filter(|_| !exports).and_then(|names| {
+                    (!names.iter().any(|n| usage.contains_key(n.as_str())))
+                        .then(|| format!("nothing of the package `{name}` is used"))
+                })
+            }
+        };
+        if let Some(message) = message {
+            out.push(Finding::new(
+                codes::UNUSED_USE,
+                package.text_range(),
+                message,
+            ));
+        }
+    }
+}
+
+/// Removing the declaration of an unused signal or constant, when it
+/// declares nothing else: the whole line, if nothing else is on it.
 fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
     let declaration = decl.node.parent()?;
-    if !matches!(declaration.kind(), K::NET_DECL | K::DATA_DECL)
+    let item = declaration
+        .parent()
+        .is_some_and(|p| p.kind() != K::PARAM_PORT_LIST);
+    if !matches!(
+        declaration.kind(),
+        K::NET_DECL | K::DATA_DECL | K::PARAM_DECL
+    ) || !item
         || declaration
             .children()
             .filter(|n| n.kind() == K::DECLARATOR)
