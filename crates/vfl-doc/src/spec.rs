@@ -357,30 +357,52 @@ pub(crate) fn scan<L: Language>(
             let body = (syntax.body)(&token, &config.comment_marker);
             let own_line = starts_line(&token, syntax);
             let block = kind == syntax.block_comment;
+            // A new spec comment that starts at `line` of the file.
+            let start = |kind, rest: &str, line: u32| {
+                let (ids, text) = split_ids(kind, rest);
+                SpecItem {
+                    kind,
+                    ids,
+                    text,
+                    file: path.to_owned(),
+                    line,
+                    unit: UnitRef {
+                        package: false,
+                        library: String::new(),
+                        name: String::new(),
+                    },
+                    architecture: None,
+                    anchor: Anchor {
+                        kind: AnchorKind::Unit,
+                        names: Vec::new(),
+                        line: 0,
+                        verilog: false,
+                    },
+                }
+            };
+            let first_line = line_of(token.text_range().start());
+            if block && body.contains('\n') {
+                // A block comment of several lines is whole: each tag in
+                // it starts a spec comment that runs to the next tag.
+                reader.reset();
+                flush(&mut current, items);
+                let mut open = false;
+                for (line, n) in block_lines(body).zip(first_line..) {
+                    if let Some((kind, rest)) = tags.tagged(line) {
+                        flush(&mut current, items);
+                        current = Some((start(kind, rest, n), token.clone(), own_line));
+                        open = true;
+                    } else if open && let Some((item, ..)) = &mut current {
+                        item.text.push('\n');
+                        item.text.push_str(line.trim_end());
+                    }
+                }
+                continue;
+            }
             match reader.next(body, block, own_line, &tags) {
                 Role::Start(kind, rest) => {
                     flush(&mut current, items);
-                    let (ids, text) = split_ids(kind, rest);
-                    let item = SpecItem {
-                        kind,
-                        ids,
-                        text,
-                        file: path.to_owned(),
-                        line: line_of(token.text_range().start()),
-                        unit: UnitRef {
-                            package: false,
-                            library: String::new(),
-                            name: String::new(),
-                        },
-                        architecture: None,
-                        anchor: Anchor {
-                            kind: AnchorKind::Unit,
-                            names: Vec::new(),
-                            line: 0,
-                            verilog: false,
-                        },
-                    };
-                    current = Some((item, token.clone(), own_line));
+                    current = Some((start(kind, rest, first_line), token.clone(), own_line));
                 }
                 Role::Continue(line) => {
                     if let Some((item, last, _)) = &mut current {
@@ -399,6 +421,19 @@ pub(crate) fn scan<L: Language>(
         }
     }
     flush(&mut current, items);
+}
+
+/// The lines of a block comment's `body` without the `*` that starts
+/// each of them, when each line after the first has one.
+fn block_lines(body: &str) -> impl Iterator<Item = &str> {
+    fn star(line: &str) -> Option<&str> {
+        line.trim_start().strip_prefix('*')
+    }
+    let starred = (body.lines().skip(1)).all(|l| l.trim().is_empty() || star(l).is_some());
+    body.lines().map(move |line| match star(line) {
+        Some(rest) if starred => rest.strip_prefix(' ').unwrap_or(rest),
+        _ => line,
+    })
 }
 
 /// The IDs a tag's text starts with, and the rest of it.

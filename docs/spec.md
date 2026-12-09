@@ -122,7 +122,17 @@ A comment applies to the module, interface or package, a parameter, a port, a
 declaration, an `always` block, an instance or another statement, as in VHDL. The body of
 a module stands for its one architecture, its `always` blocks for the processes
 (`initial` blocks are left out), and the size of a port follows its `typedef`, `enum`
-and packed `struct` types.
+and packed `struct` and `union` types.
+
+A `/* */` comment of several lines may have a tag on any of its lines, also after a `*`
+that starts each line; the text of a tag runs to the next tag or the end of the comment:
+
+```systemverilog
+/*
+ * @req CNT-3: `q` wraps around to zero
+ *   after the largest value.
+ */
+```
 
 **Spec comments are not documentation.** `vfl doc` leaves them out of the doc comments,
 so a `--! @req` line between doc comment lines does not end up in the documentation.

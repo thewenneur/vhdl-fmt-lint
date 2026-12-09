@@ -15,12 +15,16 @@
   parameters, types and functions; an interface with its parameters, ports, signals and
   modports. The modules that import a package or have a port of an interface are in the
   dependencies diagram and the hierarchy, and the size of a port follows `typedef`,
-  `enum` and packed `struct` types, also those of a package.
+  `enum` and packed `struct` and `union` types, also those of a package.
 - **`vfl spec` reads Verilog and SystemVerilog**: `// @spec`, `// @req` and
   `// @verifies` comments apply to the module, parameter, port, declaration, `always`
   block or instance they are written at, and a module or interface gets a specification
   page with its interface, clocks and resets, behavior, state machines, registers and
   requirements. Spec comments are left out of the documentation of a module.
+- **Spec comments are read on every line of a block comment**: a `@spec`, `@req` or
+  `@verifies` tag in a `/* */` comment of several lines is found on any of its lines,
+  also after the `*` that starts each line, in Verilog and in VHDL-2008. Before, only a
+  tag right after the `/*` was read.
 - **An instance in a Verilog `generate` block is shown with the labels of its blocks**
   (`g_stage.u_reg`) in the documentation.
 

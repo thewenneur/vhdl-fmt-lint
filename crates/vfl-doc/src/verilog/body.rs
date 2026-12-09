@@ -100,9 +100,13 @@ pub(super) fn declarations(
             let (Some(name), Some(ty)) = (name_of(item), child(item, K::DATA_TYPE)) else {
                 return;
             };
-            let kind = match ty.first_child().map(|n| n.kind()) {
+            let first = ty.first_child();
+            let kind = match first.as_ref().map(|n| n.kind()) {
                 Some(K::ENUM_TYPE) => "enum",
-                Some(K::STRUCT_TYPE) => "struct",
+                Some(K::STRUCT_TYPE) => match first.and_then(|n| n.first_token()) {
+                    Some(t) if t.kind() == K::UNION_KW => "union",
+                    _ => "struct",
+                },
                 _ => "typedef",
             };
             out.types.push(TypeInfo {

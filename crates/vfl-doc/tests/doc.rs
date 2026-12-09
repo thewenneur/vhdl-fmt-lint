@@ -1609,6 +1609,80 @@ fn systemverilog_packages_and_interfaces_have_pages() {
 }
 
 #[test]
+fn spec_comments_are_read_from_block_comments() {
+    let sv = "\
+module m (input logic clk);
+  /* @req R-1: one line */
+  logic a;
+  /* Describes b.
+   * @req R-2: starred,
+   *   continued
+   * @spec Second tag.
+   */
+  logic b;
+  /*
+    @req R-3: plain
+    * a bullet
+  */
+  logic c;
+  /** @req R-4: doc style
+   */
+  logic d;
+endmodule
+";
+    let vhdl = "\
+/*
+ * @req R-5: of the entity
+ */
+entity e is
+end entity;
+";
+    let (_, items) = loaded(&[("m.sv", sv), ("e.vhd", vhdl)]);
+    let found: Vec<(&str, &str, u32, &[String])> = items
+        .iter()
+        .map(|i| {
+            (
+                i.ids.first().map_or("", String::as_str),
+                i.text.as_str(),
+                i.line,
+                i.anchor.names.as_slice(),
+            )
+        })
+        .collect();
+    let name = |n: &str| vec![n.to_owned()];
+    assert_eq!(
+        found,
+        [
+            ("R-5", "of the entity", 2, &[][..]),
+            ("R-1", "one line", 2, &name("a")[..]),
+            ("R-2", "starred,\n  continued", 5, &name("b")[..]),
+            ("", "Second tag.", 7, &name("b")[..]),
+            // Without a `*` on each line, a `*` is text.
+            ("R-3", "plain\n    * a bullet", 11, &name("c")[..]),
+            ("R-4", "doc style", 15, &name("d")[..]),
+        ]
+    );
+}
+
+#[test]
+fn a_packed_union_is_a_union_of_the_size_of_its_members() {
+    let sv = "\
+package p;
+  typedef union packed { logic [7:0] a; logic [7:0] b; } u_t;
+endpackage
+module leaf (input p::u_t u, input logic x);
+endmodule
+";
+    let (d, _) = loaded(&[("m.sv", sv)]);
+    assert_eq!(d.packages[0].types[0].kind, "union");
+    let files = markdown(&d);
+    let page = file(&files, "work.p.md");
+    assert!(page.contains("| `u_t` | union | `union packed {"), "{page}");
+    let page = file(&files, "work.leaf.md");
+    assert!(page.contains("| `u` | in | `p::u_t` | 8 |"), "{page}");
+}
+
+#[test]
 fn spec_comments_are_read_from_verilog() {
     let (d, items) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
     let found: Vec<(&str, u32, AnchorKind, Option<&str>)> = items

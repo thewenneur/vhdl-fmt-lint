@@ -128,7 +128,7 @@ fn set(target_node: &SyntaxNode, value: Expr, env: &mut Env) {
     };
     let key = identifier_key(&name);
     let value = match part {
-        Some(part) => Expr::Op(format!("{part} :="), vec![env.current(&key, &name), value]),
+        Some(part) => Expr::Op(format!("{part} ="), vec![env.current(&key, &name), value]),
         None => value,
     };
     env.set(key, name, value);
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(
             c[3].expr,
             op(
-                "[0] :=",
+                "[0] =",
                 vec![name("r"), op("xor", vec![name("a"), name("b")])]
             )
         );

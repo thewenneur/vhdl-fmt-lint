@@ -282,23 +282,35 @@ fn width_of(high: &str, low: &str) -> String {
     }
 }
 
+/// What follows the keyword `word` that `ty` starts with (`enum_t` does
+/// not start with `enum`).
+fn keyword<'t>(ty: &'t str, word: &str) -> Option<&'t str> {
+    ty.strip_prefix(word)
+        .filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
+}
+
 /// The bits of a Verilog type that is not a net or variable keyword with
 /// dimensions: an `enum` (those of its base type), a packed `struct`
-/// (those of its members) or a `typedef` of the project (`word_t`,
+/// (those of its members), a packed `union` (those of its widest member) or a `typedef` of the project (`word_t`,
 /// `pkg::word_t`).
 fn verilog_named(scope: &Scope, ty: &str, depth: usize) -> Option<u64> {
     if depth > 16 {
         return None;
     }
     let ty = ty.trim();
-    if let Some(rest) = ty.strip_prefix("enum") {
+    if let Some(rest) = keyword(ty, "enum") {
         let base = rest.split('{').next()?.trim();
         return match base {
             "" => Some(32),
             base => verilog_bits(scope, base, depth + 1),
         };
     }
-    if let Some(rest) = ty.strip_prefix("struct") {
+    // A packed union has the bits of its widest member.
+    let (rest, union) = match keyword(ty, "union") {
+        Some(rest) => (Some(rest), true),
+        None => (keyword(ty, "struct"), false),
+    };
+    if let Some(rest) = rest {
         let members = rest.split_once('{')?.1.strip_suffix('}')?;
         // shortcut: a struct or an enum written inside a struct is not
         // sized; name it with a `typedef` to have its size.
@@ -314,7 +326,12 @@ fn verilog_named(scope: &Scope, ty: &str, depth: usize) -> Option<u64> {
                 .next()?
                 .trim_end()
                 .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
-            bits += names * verilog_bits(scope, ty, depth + 1)?;
+            let one = verilog_bits(scope, ty, depth + 1)?;
+            bits = if union {
+                bits.max(one)
+            } else {
+                bits + names * one
+            };
         }
         return Some(bits);
     }
@@ -347,7 +364,10 @@ fn verilog_bits(scope: &Scope, ty: &str, depth: usize) -> Option<u64> {
 /// variable (`wire`, `logic signed`).
 fn verilog_element(scope: &Scope, base: &str, depth: usize) -> Option<u64> {
     let base = base.trim();
-    if base.starts_with("enum") || base.starts_with("struct") {
+    if ["enum", "struct", "union"]
+        .iter()
+        .any(|k| keyword(base, k).is_some())
+    {
         return verilog_named(scope, base, depth);
     }
     Some(match base.rsplit(' ').next().unwrap_or("") {
@@ -827,6 +847,9 @@ mod size_tests {
                 "struct packed { logic valid; logic [3:0] tag, id; word_t data; }",
             ),
             ty("mem_t", "word_t [4]"),
+            ty("enum_t", "logic [2:0]"),
+            ty("view_u", "union packed { entry_t e; logic [16:0] raw; }"),
+            ty("loose_u", "union { word_t a; int b; }"),
         ];
         let mut scope = Scope {
             parent: None,
@@ -842,5 +865,11 @@ mod size_tests {
         assert_eq!(bits("entry_t"), Some(17));
         assert_eq!(bits("mem_t"), Some(32));
         assert_eq!(bits("other_t"), None);
+        // A name that starts like a keyword is a name.
+        assert_eq!(bits("enum_t"), Some(3));
+        assert_eq!(bits("view_u"), Some(17));
+        assert_eq!(bits("view_u [1:0]"), Some(34));
+        // An unpacked union has no bits.
+        assert_eq!(bits("loose_u"), None);
     }
 }
