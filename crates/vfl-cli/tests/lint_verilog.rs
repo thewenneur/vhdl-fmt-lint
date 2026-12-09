@@ -124,3 +124,85 @@ fn lints_only_the_requested_verilog_files() {
     assert!(stdout.contains("a.v:2:14"), "{stdout}");
     assert!(!stdout.contains("b.v"), "{stdout}");
 }
+
+#[test]
+fn a_piece_of_code_another_file_includes_is_checked_as_that_piece() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    // A list of ports is not a file of modules, and has no error as a
+    // list of ports. Its macros may come from the file that includes it.
+    std::fs::write(
+        dir.path().join("ports.svh"),
+        "input logic [`W-1:0] a,\noutput logic y\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("top.sv"),
+        "`define W 2\n`define DRIVE(q, d) assign q = d;\n\
+         module top (\n`include \"ports.svh\"\n);\n  `DRIVE(y, ^a)\nendmodule\n",
+    )
+    .unwrap();
+    for command in ["check", "lint"] {
+        let (ok, stdout, stderr) = vfl(dir.path(), &[command]);
+        assert!(ok && stdout.is_empty(), "{command}: {stdout}{stderr}");
+    }
+    // An error in it is reported, in a complete file that is included too.
+    std::fs::write(dir.path().join("ports.svh"), "input logic a,\noutput 3\n").unwrap();
+    let header = "package defs;\n  localparam int A = ;\nendpackage\n";
+    std::fs::write(dir.path().join("defs.sv"), header).unwrap();
+    std::fs::write(
+        dir.path().join("use.sv"),
+        "`include \"defs.sv\"\nmodule use_defs;\nendmodule\n",
+    )
+    .unwrap();
+    for command in ["check", "lint"] {
+        let args = [command, "--output-format", "concise"];
+        let (ok, stdout, stderr) = vfl(dir.path(), &args[..if command == "lint" { 3 } else { 1 }]);
+        assert!(!ok, "{command}: {stdout}{stderr}");
+        assert!(stdout.contains("ports.svh:"), "{command}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("defs.sv:2:21"),
+            "{command}: {stdout}{stderr}"
+        );
+    }
+}
+
+#[test]
+fn names_that_are_not_checked_are_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    std::fs::write(
+        dir.path().join("m.sv"),
+        "module m (input logic d);\n  `ASSERT(a_chk, d)\nendmodule\n\
+         module n (input logic d);\n  `ASSERT(a_chk, d)\nendmodule\n",
+    )
+    .unwrap();
+    let (_, _, stderr) = vfl(dir.path(), &["lint"]);
+    assert!(
+        stderr.contains("names not checked in 2 Verilog modules (verilog/unchecked-names)"),
+        "{stderr}"
+    );
+    std::fs::write(dir.path().join("m.sv"), "module m;\nendmodule\n").unwrap();
+    let (_, _, stderr) = vfl(dir.path(), &["lint"]);
+    assert!(!stderr.contains("names not checked"), "{stderr}");
+}
+
+#[test]
+fn a_define_file_that_is_not_there_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = "[verilog]\nmode = \"full\"\ndefine_files = [\"defs.vh\", \"gone.vh\"]\n";
+    std::fs::write(dir.path().join("vfl.toml"), config).unwrap();
+    std::fs::write(dir.path().join("defs.vh"), "`define W 8\n").unwrap();
+    std::fs::write(
+        dir.path().join("m.v"),
+        "module m (input [`W-1:0] a);\nendmodule\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = vfl(dir.path(), &["lint"]);
+    assert!(ok && stdout.is_empty(), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("warning: `define_files` of `[verilog]`: there is no file `gone.vh`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("`defs.vh`"), "{stderr}");
+}

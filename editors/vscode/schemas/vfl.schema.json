@@ -3879,6 +3879,90 @@
                 }
               ]
             },
+            "verilog/missing-include": {
+              "description": "An `` `include `` names a file that is not in the file's directory, in `include_dirs` or among the files of the project.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/undefined-macro": {
+              "description": "A macro is used that no `` `define `` before the use defines.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unchecked-names": {
+              "description": "The names of a module are not checked: it imports a package or includes a file the project does not have, or uses a macro nothing defines where a declaration goes.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "verilog/case-default": {
               "description": "A `case` in a combinational block has no `default` and does not list every value.",
               "anyOf": [
@@ -7100,7 +7184,15 @@
           "default": []
         },
         "defines": {
-          "description": "Macros defined before every file, as `\"NAME\"` or `\"NAME=value\"` (only whether a macro is defined matters so far).",
+          "description": "Macros defined before every file, as `\"NAME\"` or `\"NAME=value\"`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "define_files": {
+          "description": "Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first.",
           "type": "array",
           "items": {
             "type": "string"

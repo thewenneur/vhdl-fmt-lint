@@ -160,12 +160,114 @@ pub struct Instance {
     pub connections: Vec<(String, String)>,
 }
 
+/// An instance that a `bind` outside the modules of a file adds to a
+/// module of another file: `bind target checker u (...);`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bind {
+    /// The module the instance is bound to.
+    pub target: String,
+    pub instance: Instance,
+}
+
 /// The modules declared at the top level of a file, in order.
 pub fn modules(root: &SyntaxNode) -> Vec<Module> {
-    root.children()
+    modules_and_binds(root).0
+}
+
+/// The modules declared at the top level of a file, in order, and the
+/// instances it binds to modules of other files.
+pub fn modules_and_binds(root: &SyntaxNode) -> (Vec<Module>, Vec<Bind>) {
+    let mut modules: Vec<Module> = root
+        .children()
         .filter(|n| n.kind() == SyntaxKind::MODULE_DECL)
         .filter_map(|n| module(&n))
-        .collect()
+        .collect();
+    let binds = binds(root, &mut modules);
+    (modules, binds)
+}
+
+/// The modules of a file parsed with its macros expanded
+/// ([`crate::parse_expanded`]), with their ranges in the file as it is
+/// written.
+pub fn modules_of(parse: &crate::Parse) -> Vec<Module> {
+    summary_of(parse).0
+}
+
+/// Like [`modules_and_binds`], of a file parsed with its macros expanded
+/// ([`crate::parse_expanded`]), with ranges in the file as it is written.
+pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
+    let (mut modules, mut binds) = modules_and_binds(&parse.expanded_syntax());
+    if let Some(expanded) = parse.expanded() {
+        let map = |range: &mut TextRange| *range = expanded.range(*range);
+        for bind in &mut binds {
+            map(&mut bind.instance.module_range);
+            map(&mut bind.instance.name_range);
+        }
+        for module in &mut modules {
+            map(&mut module.name_range);
+            map(&mut module.range);
+            map(&mut module.header);
+            for parameter in &mut module.parameters {
+                map(&mut parameter.name_range);
+                map(&mut parameter.range);
+            }
+            for port in &mut module.ports {
+                map(&mut port.name_range);
+                map(&mut port.range);
+            }
+            for instance in &mut module.instances {
+                map(&mut instance.module_range);
+                map(&mut instance.name_range);
+            }
+        }
+    }
+    (modules, binds)
+}
+
+/// `bind target checker u (...);`: the instance is one of the target
+/// when that is a module of the file, of the module that holds the `bind`
+/// otherwise. Returns those of neither: a module of another file is the
+/// target.
+fn binds(root: &SyntaxNode, modules: &mut [Module]) -> Vec<Bind> {
+    let mut elsewhere = Vec::new();
+    for bind in root.descendants().filter(is_bind) {
+        // `bind top.u_sub ...` binds to an instance: not looked up.
+        let target = bind
+            .first_child()
+            .filter(|n| n.kind() == SyntaxKind::NAME_REF)
+            .and_then(|n| name_token(&n));
+        let Some(bound) = child(&bind, SyntaxKind::INSTANTIATION) else {
+            continue;
+        };
+        let holder = bind
+            .ancestors()
+            .find(|n| n.kind() == SyntaxKind::MODULE_DECL);
+        let holder = holder
+            .and_then(|n| child(&n, SyntaxKind::NAME))
+            .and_then(|n| name_token(&n));
+        let by_name = |name: &Option<SyntaxToken>| {
+            let name = name.as_ref()?.text();
+            modules.iter().position(|m| m.name == name)
+        };
+        if let Some(i) = by_name(&target).or_else(|| by_name(&holder)) {
+            instantiation(&bound, &mut modules[i].instances);
+        } else if let Some(target) = target {
+            let mut instances = Vec::new();
+            instantiation(&bound, &mut instances);
+            elsewhere.extend(instances.into_iter().map(|instance| Bind {
+                target: target.text().to_owned(),
+                instance,
+            }));
+        }
+    }
+    elsewhere
+}
+
+fn is_bind(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::OPAQUE_DECL
+        && node
+            .first_token()
+            .is_some_and(|t| t.kind() == SyntaxKind::BIND_KW)
 }
 
 fn module(node: &SyntaxNode) -> Option<Module> {
@@ -230,6 +332,8 @@ fn module(node: &SyntaxNode) -> Option<Module> {
     for inst in node
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::INSTANTIATION)
+        // Those of a `bind` go to its target: see `binds`.
+        .filter(|n| !n.parent().is_some_and(|p| is_bind(&p)))
     {
         instantiation(&inst, &mut instances);
     }
@@ -901,5 +1005,26 @@ mod tests {
         );
         assert_eq!(m.instances[1].connections, [(String::new(), "clk".into())]);
         assert_eq!(m.instances[2].connections, [("*".into(), String::new())]);
+    }
+
+    #[test]
+    fn binds_add_instances() {
+        let text = "module top; endmodule\n\
+                    module holder;\n  bind elsewhere chk u_in (.a(a));\nendmodule\n\
+                    bind top chk u_chk (.a(a));\n\
+                    bind other chk #(.W(2)) u_other (.a(a));\n";
+        let parse = parse(text, Standard::Sv2017);
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let (modules, binds) = modules_and_binds(&parse.syntax());
+        let names =
+            |m: &Module| -> Vec<String> { m.instances.iter().map(|i| i.name.clone()).collect() };
+        // To the target in the file, or to the module that holds the bind.
+        assert_eq!(names(&modules[0]), ["u_chk"]);
+        assert_eq!(names(&modules[1]), ["u_in"]);
+        // The target of the last one is in another file.
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].target, "other");
+        assert_eq!(binds[0].instance.module, "chk");
+        assert_eq!(binds[0].instance.name, "u_other");
     }
 }

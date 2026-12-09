@@ -19,7 +19,7 @@ endmodule
 
 // Its macros may declare parameters and ports.
 module open_ended;
-    `EXTRA_PARAMETERS
+    `EXTRA_PARAMETERS // expect: verilog/undefined-macro, verilog/unchecked-names
 endmodule
 
 module instances (

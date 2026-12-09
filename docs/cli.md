@@ -148,7 +148,11 @@ and SystemVerilog files are checked too: by default `.v` and `.vh` files as
 Verilog-2005 and `.sv` and `.svh` files as SystemVerilog-2017 (see
 [`[verilog]`](configuration.md#verilog)). `` `ifdef `` branches are chosen from the
 configured `defines` and the macros defined in the file and in the files it includes;
-the branches not compiled are not checked.
+the branches not compiled are not checked. Macro uses are expanded and the resulting code is
+checked: an error in it is reported at the macro use, with the name of the macro. A file
+that is a piece of the code of the file that includes it (the statements of a block, the
+items of a `case`, the names of an `enum`, a list of ports, the items of a class) is checked
+as that piece.
 
 ## `vfl rules`
 

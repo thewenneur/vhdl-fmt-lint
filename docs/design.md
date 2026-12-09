@@ -597,7 +597,7 @@ and far fewer false errors, with zero configuration.
     1. `vfl-verilog-syntax`: a lossless lexer and parser in the same style as
        `vfl-syntax`, with its own rowan language and kinds, so the VHDL crates do not
        change. Directives are trivia; `` `ifdef `` branches not compiled are one
-       `INACTIVE` trivia token; macros are not expanded but parsed where they stand
+       `INACTIVE` trivia token; in the lossless tree macros are not expanded but parsed where they stand
        (an expression, an item or a statement). Classes, covergroups, properties,
        sequences and constraints are opaque. `vfl check` reads `.v`/`.sv` files
        (done).

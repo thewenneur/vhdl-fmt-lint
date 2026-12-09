@@ -134,6 +134,9 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`verilog/implicit-net`](#verilogimplicit-net) | warn | error | |
 | [`verilog/unconnected-input`](#verilogunconnected-input) | off | warn | |
 | [`verilog/default-nettype`](#verilogdefault-nettype) | off | warn | |
+| [`verilog/missing-include`](#verilogmissing-include) | warn | error | |
+| [`verilog/undefined-macro`](#verilogundefined-macro) | warn | error | |
+| [`verilog/unchecked-names`](#verilogunchecked-names) | info | warn | |
 | [`verilog/case-default`](#verilogcase-default) | off | warn | |
 | [`style/no-buffer-ports`](#styleno-buffer-ports) | warn | warn | unsafe |
 | [`style/no-std-logic-arith`](#styleno-std-logic-arith) | warn | warn | unsafe |
@@ -1651,6 +1654,37 @@ A file declares a module without `` `default_nettype none `` in effect, so a nam
 declares becomes an implicit wire instead of an error. Each such module is reported, at its
 keyword. The directive is in effect from where it appears to the next `` `default_nettype ``.
 
+### `verilog/missing-include`
+
+An `` `include `` names a file that is not in the directory of the including file, not in
+the `include_dirs` of [`[verilog]`](configuration.md#verilog), and not a file of the project
+whose path ends with the name written. The macros and declarations
+of that file are unknown, so macro uses may be reported as undefined
+([`verilog/undefined-macro`](#verilogundefined-macro)) and the names of the modules of the
+file are not checked ([`verilog/unchecked-names`](#verilogunchecked-names)). A missing file
+included by an included file is reported at the `` `include `` of the linted file.
+
+### `verilog/undefined-macro`
+
+A macro is used that nothing defines: no `` `define `` before the use, in the file or in a
+file it includes, and no entry of `defines` or `define_files` under
+[`[verilog]`](configuration.md#verilog). The use is parsed where it stands, as an expression,
+an item or a statement, and what it stands for is not checked. A project whose macros come
+from the command line of its tools, or from a file every file is compiled after, lists them
+in `defines` or `define_files`; when another file of the project defines the macro, the
+message names that file. A macro used in the body of another macro is reported at the use
+of the latter. Nothing is reported in a file that another file of the project includes, as
+its macros may come from that file.
+
+### `verilog/unchecked-names`
+
+The names of a module are not checked, because a name might come from something vfl cannot
+see: a package the module imports that no file of the project declares, a file it includes
+that is not found, or a macro nothing defines used where a declaration goes. In such a module
+[`sema/unresolved-name`](#semaunresolved-name), [`verilog/implicit-net`](#verilogimplicit-net)
+and the unused, unread and undriven checks stay silent; this finding says so once per module,
+at the cause, and `vfl lint` ends with the number of such modules.
+
 ### `verilog/case-default`
 
 A `case` in a combinational block has no `default` item and does not list every value of
@@ -2179,12 +2213,19 @@ With `[verilog]` `mode = "full"` (see [configuration.md](configuration.md#verilo
 Verilog and SystemVerilog files are linted with the [`verilog/*`](#verilog) rules and these
 shared ones:
 
+Macros are expanded before the rules run, so the code a macro makes is checked like code
+written out. A finding in that code is reported at the macro use, once however many times
+the macro body has it, and has no fix. A file that holds a piece of the code of the file
+that includes it (a list of ports, the items of a `case`, the statements of a block, the
+names of an `enum`, the items of a class) is parsed as that piece: an error in it is
+reported, and the rules that need a module do not run on it.
+
 | Rule | In Verilog |
 |------|-----------|
 | [`syntax/error`](#syntaxerror) | Parse errors, in the standard `[verilog]` sets for the file's extension. |
-| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). Also a port or parameter an instance names that the module does not have. Nothing is reported in a module that imports a package or includes a file the project does not have. |
+| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). Also a port or parameter an instance names that the module does not have. Nothing is reported in a module that imports a package or includes a file the project does not have: [`verilog/unchecked-names`](#verilogunchecked-names) says so. |
 | [`sema/duplicate-declaration`](#semaduplicate-declaration) | A name declared twice in one scope. `output q; reg q;` declares one port. |
-| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. Not reported in a module that uses a macro as an item or includes a file. |
+| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. Not reported in a module that uses a macro nothing defines as an item or includes a file. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
 | [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
 | [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |

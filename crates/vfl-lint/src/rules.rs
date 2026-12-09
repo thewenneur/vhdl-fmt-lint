@@ -556,6 +556,27 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        "verilog/missing-include",
+        "An `` `include `` names a file that is not in the file's directory, in `include_dirs` or among the files of the project.",
+        Warn,
+        Error,
+        false,
+    ),
+    rule(
+        "verilog/undefined-macro",
+        "A macro is used that no `` `define `` before the use defines.",
+        Warn,
+        Error,
+        false,
+    ),
+    rule(
+        "verilog/unchecked-names",
+        "The names of a module are not checked: it imports a package or includes a file the project does not have, or uses a macro nothing defines where a declaration goes.",
+        Info,
+        Warn,
+        false,
+    ),
+    rule(
         "verilog/case-default",
         "A `case` in a combinational block has no `default` and does not list every value.",
         Off,

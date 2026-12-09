@@ -568,6 +568,13 @@ fn verilog_modules_are_documented_and_in_the_hierarchy() {
          module leaf(input clk);\nendmodule\n",
     )
     .unwrap();
+    // A checker bound to a module of another file is in the hierarchy.
+    std::fs::write(
+        dir.path().join("checks.sv"),
+        "module leaf_checks(input clk);\nendmodule\n\
+         bind leaf leaf_checks u_checks (.clk(clk));\n",
+    )
+    .unwrap();
     let root = vfl_project::find_root(dir.path());
     let project = vfl_project::Project::load(root).unwrap();
     let d = vfl_doc::load(&project, &project.config.doc).unwrap();
@@ -576,7 +583,19 @@ fn verilog_modules_are_documented_and_in_the_hierarchy() {
         .iter()
         .map(|e| (e.name.as_str(), e.verilog))
         .collect();
-    assert_eq!(names, [("core", true), ("leaf", true), ("top", false)]);
+    assert_eq!(
+        names,
+        [
+            ("core", true),
+            ("leaf", true),
+            ("leaf_checks", true),
+            ("top", false)
+        ]
+    );
+    assert_eq!(
+        d.entities[1].architectures[0].instances[0].label,
+        "u_checks"
+    );
     let core = &d.entities[0];
     assert_eq!(core.description, "The core.");
     assert_eq!(core.generics[0].ty, "int");

@@ -355,6 +355,9 @@ pub struct VerilogConfig {
     pub include_dirs: Vec<String>,
     /// Macros defined before every file, as `NAME` or `NAME=value`.
     pub defines: Vec<String>,
+    /// Files, relative to the project root, whose `` `define ``s are in
+    /// effect in every file, as if each file included them first.
+    pub define_files: Vec<String>,
 }
 
 impl Default for VerilogConfig {
@@ -367,6 +370,7 @@ impl Default for VerilogConfig {
             sv_standard: VerilogStandard::Sv2017,
             include_dirs: Vec::new(),
             defines: Vec::new(),
+            define_files: Vec::new(),
         }
     }
 }

@@ -517,20 +517,30 @@ SOURCE_FILE@0..1267
   PRIMITIVE_DECL@887..1044
     PRIMITIVE_KW@887..896 "primitive"
     WHITESPACE@896..897 " "
-    IDENT@897..901 "mux2"
+    NAME@897..901
+      IDENT@897..901 "mux2"
     WHITESPACE@901..902 " "
-    LPAREN@902..903 "("
-    IDENT@903..906 "out"
-    COMMA@906..907 ","
-    WHITESPACE@907..908 " "
-    IDENT@908..911 "sel"
-    COMMA@911..912 ","
-    WHITESPACE@912..913 " "
-    IDENT@913..914 "a"
-    COMMA@914..915 ","
-    WHITESPACE@915..916 " "
-    IDENT@916..917 "b"
-    RPAREN@917..918 ")"
+    PORT_LIST@902..918
+      LPAREN@902..903 "("
+      PORT@903..906
+        NAME@903..906
+          IDENT@903..906 "out"
+      COMMA@906..907 ","
+      WHITESPACE@907..908 " "
+      PORT@908..911
+        NAME@908..911
+          IDENT@908..911 "sel"
+      COMMA@911..912 ","
+      WHITESPACE@912..913 " "
+      PORT@913..914
+        NAME@913..914
+          IDENT@913..914 "a"
+      COMMA@914..915 ","
+      WHITESPACE@915..916 " "
+      PORT@916..917
+        NAME@916..917
+          IDENT@916..917 "b"
+      RPAREN@917..918 ")"
     SEMI@918..919 ";"
     WHITESPACE@919..922 "\n  "
     OUTPUT_KW@922..928 "output"

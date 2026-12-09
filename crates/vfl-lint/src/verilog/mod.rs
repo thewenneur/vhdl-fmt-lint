@@ -1,7 +1,9 @@
 //! Lint rules for Verilog and SystemVerilog files.
 //!
-//! The rules read the syntax tree of one file, and what the other Verilog
-//! files of the project declare: packages, compilation-unit declarations,
+//! The rules read the syntax tree of one file, with its macros expanded
+//! when it uses macros (findings in what a macro expands to are reported
+//! at the use of the macro), and what the other Verilog files of the
+//! project declare: packages, compilation-unit declarations,
 //! included files and modules with their ports (a [`Project`]). Rules that
 //! mean the same in both languages share the VHDL rules' ids
 //! (`sema/inferred-latch`, `style/positional-association`); the others
@@ -48,14 +50,24 @@ pub struct Exports {
     /// Its units with a macro as an item, which may declare ports and
     /// parameters: `` `NESTED_TEST_SUITE ``.
     open: Vec<String>,
+    /// The macros it defines.
+    defined: Vec<String>,
+    /// The macros it uses that nothing it sees defines.
+    undefined: Vec<String>,
 }
 
 impl Exports {
-    pub fn new(root: &SyntaxNode, includes: &[String]) -> Exports {
+    pub fn new(parse: &vfl_verilog_syntax::Parse) -> Exports {
         let mut out = Exports {
-            includes: includes.to_vec(),
+            includes: parse.includes().to_vec(),
+            defined: parse.defined_macros().to_vec(),
+            undefined: (parse.undefined_macros().iter())
+                .map(|(name, _)| name.clone())
+                .collect(),
             ..Exports::default()
         };
+        // What the file declares with its macros expanded.
+        let root = &parse.expanded_syntax();
         let file = Scope::collect(root);
         out.globals = file.decls.iter().map(|d| d.name.clone()).collect();
         out.names.extend(out.globals.iter().cloned());
@@ -86,7 +98,13 @@ impl Exports {
                 out.instantiated.push(scope::ident(&module));
             }
         }
-        for list in [&mut out.imports, &mut out.instantiated, &mut out.names] {
+        for list in [
+            &mut out.imports,
+            &mut out.instantiated,
+            &mut out.names,
+            &mut out.defined,
+            &mut out.undefined,
+        ] {
             list.sort();
             list.dedup();
         }
@@ -101,6 +119,8 @@ pub struct Project<'a> {
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
+    /// The files that another file includes.
+    included: FxHashSet<PathBuf>,
     /// A hash of what every file sees: the globals and the units.
     shared: u64,
 }
@@ -141,14 +161,40 @@ impl<'a> Project<'a> {
         let mut hasher = DefaultHasher::new();
         sorted_globals.hash(&mut hasher);
         sorted_units.hash(&mut hasher);
+        let includes: Vec<(&Path, &[String])> = files
+            .iter()
+            .map(|(path, exports)| (path.as_path(), exports.includes.as_slice()))
+            .collect();
+        let included = vfl_project::included_files(&includes)
+            .into_iter()
+            .zip(&files)
+            .filter(|(included, _)| *included)
+            .map(|(_, (path, _))| path.clone())
+            .collect();
         Project {
             files,
             packages,
             globals,
             units,
             modules,
+            included,
             shared: hasher.finish(),
         }
+    }
+
+    /// Whether `path` is a file that another file includes: its macros
+    /// may come from that file.
+    pub fn included(&self, path: &Path) -> bool {
+        self.included.contains(path)
+    }
+
+    /// The first file, other than the one at `path`, that defines the
+    /// macro `name`.
+    fn definer(&self, path: &Path, name: &str) -> Option<&Path> {
+        let defines = |e: &Exports| e.defined.binary_search_by(|d| d.as_str().cmp(name)).is_ok();
+        (self.files.iter())
+            .find(|(file, exports)| file != path && defines(exports))
+            .map(|(file, _)| file.as_path())
     }
 
     /// The file `name` (as written after `` `include ``) names.
@@ -168,15 +214,20 @@ impl<'a> Project<'a> {
         self.modules.get(name).copied().flatten()
     }
 
-    /// A hash of what a file's findings depend on beyond its own text.
-    pub fn dependencies(&self, exports: &Exports) -> u64 {
+    /// A hash of what the findings of the file at `path` depend on beyond
+    /// its own text.
+    pub fn dependencies(&self, path: &Path, exports: &Exports) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.shared.hash(&mut hasher);
+        self.included(path).hash(&mut hasher);
         for package in &exports.imports {
             self.packages.get(package).hash(&mut hasher);
         }
         for include in &exports.includes {
             self.include(include).map(|e| &e.names).hash(&mut hasher);
+        }
+        for name in &exports.undefined {
+            self.definer(path, name).hash(&mut hasher);
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);
@@ -186,9 +237,12 @@ impl<'a> Project<'a> {
 }
 
 /// What the rules need to know about one file.
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub text: &'a str,
     pub root: &'a SyntaxNode,
+    /// The file as parsed: `root` is its tree.
+    pub parse: &'a vfl_verilog_syntax::Parse,
     pub path: &'a Path,
     pub includes: &'a [String],
     pub project: &'a Project<'a>,
@@ -229,6 +283,103 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
     {
         crate::style::lines(ctx.text, ctx.max_line_length, ctx.indent, &enabled, out);
     }
+    preprocessor(ctx, &enabled, out);
+    // The other rules read the code that is compiled: with its macros
+    // expanded, when it uses macros.
+    let Some(expanded) = ctx.parse.expanded() else {
+        check_code(ctx, &enabled, out);
+        return;
+    };
+    let root = expanded.syntax();
+    let code = Context {
+        text: expanded.text(),
+        root: &root,
+        ..*ctx
+    };
+    let mut findings = Vec::new();
+    check_code(&code, &enabled, &mut findings);
+    // A finding in what a macro expands to is reported at the use of the
+    // macro, once, and cannot be fixed there.
+    let mut seen = FxHashSet::default();
+    for mut finding in findings {
+        let written = expanded.written(finding.range);
+        finding.range = expanded.range(finding.range);
+        if !written {
+            finding.rename = None;
+            if !seen.insert((finding.rule, finding.range, finding.message.clone())) {
+                continue;
+            }
+        }
+        finding.fix = finding
+            .fix
+            .filter(|fix| fix.edits.iter().all(|e| expanded.written(e.range)));
+        for edit in finding.fix.iter_mut().flat_map(|fix| &mut fix.edits) {
+            edit.range = expanded.range(edit.range);
+        }
+        out.push(finding);
+    }
+}
+
+/// What the preprocessor could not resolve: files and macros.
+fn preprocessor(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
+    let missing = ctx.parse.missing_includes();
+    if enabled("verilog/missing-include") {
+        for (name, range) in missing {
+            let direct = ctx.text[*range].contains(name.as_str());
+            let through = if direct {
+                ""
+            } else {
+                ", which a file included here includes,"
+            };
+            out.push(Finding::new(
+                "verilog/missing-include",
+                *range,
+                format!(
+                    "`{name}`{through} is not in the directory of the file that includes it, in \
+                     the `include_dirs` of `[verilog]` or among the files of the project"
+                ),
+            ));
+        }
+    }
+    // A file that was not found may define them, and so may the file
+    // that includes this one.
+    if enabled("verilog/undefined-macro") && missing.is_empty() && !ctx.project.included(ctx.path) {
+        let mut seen = FxHashSet::default();
+        for (name, range) in ctx.parse.undefined_macros() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let used = ctx.text[*range].trim_start_matches('`');
+            let through = if used.starts_with(name.as_str()) {
+                String::new()
+            } else {
+                let word = |c: char| c == '_' || c == '$' || c.is_ascii_alphanumeric();
+                let user = used.split(|c: char| !word(c)).next();
+                format!(", used in the expansion of `{}`,", user.unwrap_or_default())
+            };
+            // A file that is not included may define it.
+            let definer = ctx.project.definer(ctx.path, name);
+            let hint = match definer.and_then(Path::file_name) {
+                Some(file) => format!(
+                    "`{}` defines it: include that file, or list it in `define_files` of \
+                     `[verilog]`",
+                    file.to_string_lossy()
+                ),
+                None => "no `` `define `` before it in the file or in a file it includes, and \
+                         none in `defines` or `define_files` of `[verilog]`"
+                    .to_owned(),
+            };
+            out.push(Finding::new(
+                "verilog/undefined-macro",
+                *range,
+                format!("the macro `{name}`{through} is not defined: {hint}"),
+            ));
+        }
+    }
+}
+
+/// The rules that read the code of the file: `ctx.root` and `ctx.text`.
+fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let units: Vec<SyntaxNode> = ctx
         .root
         .descendants()
@@ -257,11 +408,11 @@ pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Findin
             uses,
             implicit: FxHashSet::default(),
         };
-        names::check(&mut unit, &enabled, out);
-        procedures::check(&unit, &enabled, out);
-        fsm::check(&unit, &enabled, out);
-        width::check(&unit, &enabled, out);
-        instances::check(&unit, &enabled, out);
+        names::check(&mut unit, enabled, out);
+        procedures::check(&unit, enabled, out);
+        fsm::check(&unit, enabled, out);
+        width::check(&unit, enabled, out);
+        instances::check(&unit, enabled, out);
     }
 }
 

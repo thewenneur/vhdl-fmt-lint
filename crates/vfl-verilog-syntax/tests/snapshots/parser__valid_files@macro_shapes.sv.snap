@@ -1,0 +1,347 @@
+---
+source: crates/vfl-verilog-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-verilog-syntax/tests/data/ok/macro_shapes.sv
+---
+SOURCE_FILE@0..949
+  LINE_COMMENT@0..71 "// Macros that stand for a piece of a construct: the parser reads their"
+  WHITESPACE@71..72 "\n"
+  LINE_COMMENT@72..115 "// definitions to take the uses as written."
+  WHITESPACE@115..116 "\n"
+  DIRECTIVE@116..135 "`define RANGE [7:0]"
+  WHITESPACE@135..136 "\n"
+  DIRECTIVE@136..157 "`define T logic [3:0]"
+  WHITESPACE@157..158 "\n"
+  DIRECTIVE@158..186 "`define REG(n) logic [n-1:0]"
+  WHITESPACE@186..187 "\n"
+  DIRECTIVE@187..210 "`define BLK_BEGIN begin"
+  WHITESPACE@210..211 "\n"
+  DIRECTIVE@211..230 "`define BLK_END end"
+  WHITESPACE@230..231 "\n"
+  DIRECTIVE@231..249 "`define MOD module"
+  WHITESPACE@249..250 "\n"
+  DIRECTIVE@250..274 "`define ENDMOD endmodule"
+  WHITESPACE@274..275 "\n"
+  DIRECTIVE@275..287 "`define OP +"
+  WHITESPACE@287..288 "\n"
+  DIRECTIVE@288..299 "`define W 8"
+  WHITESPACE@299..300 "\n"
+  DIRECTIVE@300..333 "`define PARAMS #(parameter P = 8)"
+  WHITESPACE@333..334 "\n"
+  DIRECTIVE@334..354 "`define ST_IDLE 2'd0"
+  WHITESPACE@354..355 "\n"
+  DIRECTIVE@355..384 "`define CASE_ARM(v) v: y = 1;"
+  WHITESPACE@384..385 "\n"
+  DIRECTIVE@385..420 "`define DEFAULT_ARM default: y = 0;"
+  WHITESPACE@420..422 "\n\n"
+  MODULE_DECL@422..909
+    MODULE_KW@422..428 "module"
+    WHITESPACE@428..429 " "
+    NAME@429..435
+      IDENT@429..435 "shapes"
+    WHITESPACE@435..436 " "
+    PARAM_PORT_LIST@436..443
+      MACRO_REF@436..443 "`PARAMS"
+    WHITESPACE@443..444 " "
+    PORT_LIST@444..548
+      LPAREN@444..445 "("
+      WHITESPACE@445..448 "\n  "
+      PORT@448..468
+        INPUT_KW@448..453 "input"
+        WHITESPACE@453..454 " "
+        DATA_TYPE@454..466
+          LOGIC_KW@454..459 "logic"
+          WHITESPACE@459..460 " "
+          DIMENSION@460..466
+            MACRO_REF@460..466 "`RANGE"
+        WHITESPACE@466..467 " "
+        NAME@467..468
+          IDENT@467..468 "a"
+      COMMA@468..469 ","
+      WHITESPACE@469..472 "\n  "
+      PORT@472..486
+        INPUT_KW@472..477 "input"
+        WHITESPACE@477..478 " "
+        DATA_TYPE@478..484
+          DIMENSION@478..484
+            MACRO_REF@478..484 "`RANGE"
+        WHITESPACE@484..485 " "
+        NAME@485..486
+          IDENT@485..486 "b"
+      COMMA@486..487 ","
+      WHITESPACE@487..490 "\n  "
+      PORT@490..503
+        INPUT_KW@490..495 "input"
+        WHITESPACE@495..496 " "
+        DATA_TYPE@496..501
+          DIMENSION@496..501
+            LBRACKET@496..497 "["
+            LITERAL@497..498
+              INT_NUMBER@497..498 "1"
+            COLON@498..499 ":"
+            LITERAL@499..500
+              INT_NUMBER@499..500 "0"
+            RBRACKET@500..501 "]"
+        WHITESPACE@501..502 " "
+        NAME@502..503
+          IDENT@502..503 "s"
+      COMMA@503..504 ","
+      WHITESPACE@504..507 "\n  "
+      PORT@507..528
+        OUTPUT_KW@507..513 "output"
+        WHITESPACE@513..514 " "
+        DATA_TYPE@514..526
+          LOGIC_KW@514..519 "logic"
+          WHITESPACE@519..520 " "
+          DIMENSION@520..526
+            MACRO_REF@520..526 "`RANGE"
+        WHITESPACE@526..527 " "
+        NAME@527..528
+          IDENT@527..528 "c"
+      COMMA@528..529 ","
+      WHITESPACE@529..532 "\n  "
+      PORT@532..546
+        OUTPUT_KW@532..538 "output"
+        WHITESPACE@538..539 " "
+        DATA_TYPE@539..544
+          LOGIC_KW@539..544 "logic"
+        WHITESPACE@544..545 " "
+        NAME@545..546
+          IDENT@545..546 "y"
+      WHITESPACE@546..547 "\n"
+      RPAREN@547..548 ")"
+    SEMI@548..549 ";"
+    WHITESPACE@549..552 "\n  "
+    DATA_DECL@552..567
+      DATA_TYPE@552..564
+        LOGIC_KW@552..557 "logic"
+        WHITESPACE@557..558 " "
+        DIMENSION@558..564
+          MACRO_REF@558..564 "`RANGE"
+      WHITESPACE@564..565 " "
+      DECLARATOR@565..566
+        NAME@565..566
+          IDENT@565..566 "d"
+      SEMI@566..567 ";"
+    WHITESPACE@567..570 "\n  "
+    DATA_DECL@570..578
+      DATA_TYPE@570..572
+        NAME_REF@570..572
+          MACRO_REF@570..572 "`T"
+      WHITESPACE@572..573 " "
+      DECLARATOR@573..574
+        NAME@573..574
+          IDENT@573..574 "e"
+      COMMA@574..575 ","
+      WHITESPACE@575..576 " "
+      DECLARATOR@576..577
+        NAME@576..577
+          IDENT@576..577 "f"
+      SEMI@577..578 ";"
+    WHITESPACE@578..581 "\n  "
+    DATA_DECL@581..597
+      DATA_TYPE@581..588
+        NAME_REF@581..588
+          MACRO_CALL@581..585 "`REG"
+          MACRO_ARGS@585..588
+            LPAREN@585..586 "("
+            INT_NUMBER@586..587 "8"
+            RPAREN@587..588 ")"
+      WHITESPACE@588..589 " "
+      DECLARATOR@589..596
+        NAME@589..592
+          IDENT@589..592 "arr"
+        WHITESPACE@592..593 " "
+        DIMENSION@593..596
+          LBRACKET@593..594 "["
+          LITERAL@594..595
+            INT_NUMBER@594..595 "4"
+          RBRACKET@595..596 "]"
+      SEMI@596..597 ";"
+    WHITESPACE@597..600 "\n  "
+    TYPEDEF_DECL@600..615
+      TYPEDEF_KW@600..607 "typedef"
+      WHITESPACE@607..608 " "
+      DATA_TYPE@608..610
+        NAME_REF@608..610
+          MACRO_REF@608..610 "`T"
+      WHITESPACE@610..611 " "
+      NAME@611..614
+        IDENT@611..614 "t_t"
+      SEMI@614..615 ";"
+    WHITESPACE@615..618 "\n  "
+    PARAM_DECL@618..638
+      LOCALPARAM_KW@618..628 "localparam"
+      WHITESPACE@628..629 " "
+      DATA_TYPE@629..631
+        NAME_REF@629..631
+          MACRO_REF@629..631 "`T"
+      WHITESPACE@631..632 " "
+      DECLARATOR@632..637
+        NAME@632..633
+          IDENT@632..633 "K"
+        WHITESPACE@633..634 " "
+        EQ@634..635 "="
+        WHITESPACE@635..636 " "
+        LITERAL@636..637
+          INT_NUMBER@636..637 "1"
+      SEMI@637..638 ";"
+    WHITESPACE@638..641 "\n  "
+    PARAM_DECL@641..668
+      LOCALPARAM_KW@641..651 "localparam"
+      WHITESPACE@651..652 " "
+      DATA_TYPE@652..655
+        INT_KW@652..655 "int"
+      WHITESPACE@655..656 " "
+      DECLARATOR@656..667
+        NAME@656..657
+          IDENT@656..657 "L"
+        WHITESPACE@657..658 " "
+        EQ@658..659 "="
+        WHITESPACE@659..660 " "
+        BINARY_EXPR@660..667
+          LITERAL@660..661
+            INT_NUMBER@660..661 "3"
+          WHITESPACE@661..662 " "
+          MACRO_REF@662..665 "`OP"
+          WHITESPACE@665..666 " "
+          LITERAL@666..667
+            INT_NUMBER@666..667 "4"
+      SEMI@667..668 ";"
+    WHITESPACE@668..671 "\n  "
+    FUNCTION_DECL@671..719
+      FUNCTION_KW@671..679 "function"
+      WHITESPACE@679..680 " "
+      DATA_TYPE@680..682
+        NAME_REF@680..682
+          MACRO_REF@680..682 "`T"
+      WHITESPACE@682..683 " "
+      NAME@683..684
+        IDENT@683..684 "g"
+      PORT_LIST@684..690
+        LPAREN@684..685 "("
+        PORT@685..689
+          DATA_TYPE@685..687
+            NAME_REF@685..687
+              MACRO_REF@685..687 "`T"
+          WHITESPACE@687..688 " "
+          NAME@688..689
+            IDENT@688..689 "x"
+        RPAREN@689..690 ")"
+      SEMI@690..691 ";"
+      WHITESPACE@691..696 "\n    "
+      RETURN_STMT@696..705
+        RETURN_KW@696..702 "return"
+        WHITESPACE@702..703 " "
+        NAME_REF@703..704
+          IDENT@703..704 "x"
+        SEMI@704..705 ";"
+      WHITESPACE@705..708 "\n  "
+      ENDFUNCTION_KW@708..719 "endfunction"
+    WHITESPACE@719..722 "\n  "
+    CONTINUOUS_ASSIGN@722..743
+      ASSIGN_KW@722..728 "assign"
+      WHITESPACE@728..729 " "
+      ASSIGN_EXPR@729..742
+        NAME_REF@729..730
+          IDENT@729..730 "c"
+        WHITESPACE@730..731 " "
+        EQ@731..732 "="
+        WHITESPACE@732..733 " "
+        BINARY_EXPR@733..742
+          NAME_REF@733..734
+            IDENT@733..734 "a"
+          WHITESPACE@734..735 " "
+          PLUS@735..736 "+"
+          WHITESPACE@736..737 " "
+          MACRO_EXPR@737..742
+            MACRO_REF@737..739 "`W"
+            BASED_NUMBER@739..742 "'d1"
+      SEMI@742..743 ";"
+    WHITESPACE@743..746 "\n  "
+    CONTINUOUS_ASSIGN@746..763
+      ASSIGN_KW@746..752 "assign"
+      WHITESPACE@752..753 " "
+      ASSIGN_EXPR@753..762
+        NAME_REF@753..754
+          IDENT@753..754 "d"
+        WHITESPACE@754..755 " "
+        EQ@755..756 "="
+        WHITESPACE@756..757 " "
+        LITERAL@757..762
+          BASED_NUMBER@757..760 "8'h"
+          MACRO_REF@760..762 "`W"
+      SEMI@762..763 ";"
+    WHITESPACE@763..766 "\n  "
+    PROCEDURE@766..899
+      ALWAYS_COMB_KW@766..777 "always_comb"
+      WHITESPACE@777..778 " "
+      BLOCK_STMT@778..899
+        MACRO_REF@778..788 "`BLK_BEGIN"
+        WHITESPACE@788..793 "\n    "
+        BLOCKING_ASSIGN@793..799
+          NAME_REF@793..794
+            IDENT@793..794 "y"
+          WHITESPACE@794..795 " "
+          EQ@795..796 "="
+          WHITESPACE@796..797 " "
+          LITERAL@797..798
+            INT_NUMBER@797..798 "0"
+          SEMI@798..799 ";"
+        WHITESPACE@799..804 "\n    "
+        CASE_STMT@804..888
+          CASE_KW@804..808 "case"
+          WHITESPACE@808..809 " "
+          LPAREN@809..810 "("
+          NAME_REF@810..811
+            IDENT@810..811 "s"
+          RPAREN@811..812 ")"
+          WHITESPACE@812..819 "\n      "
+          CASE_ITEM@819..835
+            MACRO_EXPR@819..827
+              MACRO_REF@819..827 "`ST_IDLE"
+            COLON@827..828 ":"
+            WHITESPACE@828..829 " "
+            BLOCKING_ASSIGN@829..835
+              NAME_REF@829..830
+                IDENT@829..830 "y"
+              WHITESPACE@830..831 " "
+              EQ@831..832 "="
+              WHITESPACE@832..833 " "
+              LITERAL@833..834
+                INT_NUMBER@833..834 "0"
+              SEMI@834..835 ";"
+          WHITESPACE@835..842 "\n      "
+          MACRO_ITEM@842..857
+            MACRO_CALL@842..851 "`CASE_ARM"
+            MACRO_ARGS@851..857
+              LPAREN@851..852 "("
+              BASED_NUMBER@852..856 "2'd1"
+              RPAREN@856..857 ")"
+          WHITESPACE@857..864 "\n      "
+          MACRO_ITEM@864..876
+            MACRO_REF@864..876 "`DEFAULT_ARM"
+          WHITESPACE@876..881 "\n    "
+          ENDCASE_KW@881..888 "endcase"
+        WHITESPACE@888..891 "\n  "
+        MACRO_REF@891..899 "`BLK_END"
+    WHITESPACE@899..900 "\n"
+    ENDMODULE_KW@900..909 "endmodule"
+  WHITESPACE@909..911 "\n\n"
+  MODULE_DECL@911..948
+    MACRO_REF@911..915 "`MOD"
+    WHITESPACE@915..916 " "
+    NAME@916..930
+      IDENT@916..930 "keyword_macros"
+    PORT_LIST@930..939
+      LPAREN@930..931 "("
+      PORT@931..938
+        INPUT_KW@931..936 "input"
+        WHITESPACE@936..937 " "
+        NAME@937..938
+          IDENT@937..938 "a"
+      RPAREN@938..939 ")"
+    SEMI@939..940 ";"
+    WHITESPACE@940..941 "\n"
+    MACRO_REF@941..948 "`ENDMOD"
+  WHITESPACE@948..949 "\n"

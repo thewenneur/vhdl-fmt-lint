@@ -410,3 +410,9 @@ fn a_number_stays_glued_to_the_name_after_it() {
     assert!(out.contains("1'1b"), "{out}");
     assert_eq!(fmt(&out), out);
 }
+
+#[test]
+fn a_number_with_a_macro_for_its_size_or_digits_stays_joined() {
+    let text = "module m;\n  assign a = `W'd1;\n  assign b = 8'h`VALUE;\nendmodule\n";
+    assert_eq!(fmt(text), text);
+}

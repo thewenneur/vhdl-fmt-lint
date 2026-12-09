@@ -2,10 +2,52 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Verilog macros are expanded** (with `[verilog]` `mode = "full"`): `vfl check`, `vfl lint`
+  and the language server check the code a macro makes, with arguments, default arguments,
+  `` `` `` and `` `" ``, and report what they find at the macro use. Macros that stand for a
+  keyword, a dimension, a type, a parameter list, a case item or the size or digits of a
+  number (`` `W'd1 ``) now parse. `vfl fmt` still formats the text as written.
+- **`define_files` under `[verilog]`**: files whose `` `define ``s are in effect in every
+  file, for projects that compile a `defines.vh` first. The values of `defines`
+  (`"NAME=value"`) are now used, and `` `include `MACRO `` is followed.
+- **Three Verilog rules**: [`verilog/missing-include`](docs/lints.md#verilogmissing-include)
+  (an `` `include `` that is not found), [`verilog/undefined-macro`](docs/lints.md#verilogundefined-macro)
+  (a macro nothing defines) and [`verilog/unchecked-names`](docs/lints.md#verilogunchecked-names)
+  (says when and why the names of a module are not checked; `vfl lint` ends with the number
+  of such modules). An undefined macro used in the body of another macro is reported at the
+  use of that macro, and the message names the file of the project that defines the macro
+  when one does. A `define_files` entry that is not a file is reported.
+- **More SystemVerilog parses**: `bind`, DPI `import`/`export`, `extern` modules and
+  subroutines, `alias`, `let`, `timeunit`/`timeprecision`, `primitive` (UDP) declarations,
+  `matches ... &&&` conditions, and `` `begin_keywords "1364-2001-noconfig" ``. A module
+  bound into another one shows in the hierarchy, also when the `bind` is in another file.
+
+### Changed
+
+- **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
+  the items of a `case`, the statements of a block, the names of an `enum` or the items of a
+  class kept in an include file no longer report syntax errors, and a real error in such a
+  file is still reported. `vfl fmt` leaves these files as they are.
+- **An included file is also looked for among the files of the project**: `` `include
+  "common_cells/registers.svh" `` finds `include/common_cells/registers.svh` without an
+  `include_dirs` entry.
+- **An end label that does not match is an error** (`endmodule : other`,
+  `end : other`), as the standard has it.
+- **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
+  how to have the file read as SystemVerilog.
+
 ### Fixed
 
 - Notepad++: **My lint preset** and **My format style** open the settings window (on
   their row) instead of a list at the caret, which could show nowhere.
+- **An expression of thousands of terms no longer crashes vfl**: a long chain of binary
+  operators (a few nested macros can make one) overflowed the stack in `vfl lint` and the
+  language server. One macro use now expands to 64 KiB of code at most and is left as written
+  beyond that.
+- **`extern` followed by anything but a module, interface, program, primitive, function or
+  task is a syntax error.**
 
 ## [0.19.0] - 2026-12-09
 

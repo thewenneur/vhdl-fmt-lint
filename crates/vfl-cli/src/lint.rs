@@ -123,6 +123,8 @@ struct Totals {
     fixed: usize,
     fixable: usize,
     baselined: usize,
+    /// Verilog modules whose names are not checked.
+    unchecked: usize,
 }
 
 pub fn run(options: Options) -> Result<bool> {
@@ -368,6 +370,9 @@ pub fn run(options: Options) -> Result<bool> {
                 if fixable(&d) {
                     totals.fixable += 1;
                 }
+                if d.rule == "verilog/unchecked-names" {
+                    totals.unchecked += 1;
+                }
                 match d.level {
                     Level::Error => totals.errors += 1,
                     Level::Warn => totals.warnings += 1,
@@ -456,4 +461,11 @@ fn summary(totals: &Totals, fix: bool) {
         ));
     }
     eprintln!("{line}");
+    // Clean is not checked: say how much was not looked at.
+    if totals.unchecked > 0 {
+        eprintln!(
+            "names not checked in {} (verilog/unchecked-names)",
+            plural(totals.unchecked, "Verilog module")
+        );
+    }
 }

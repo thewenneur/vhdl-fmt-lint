@@ -498,6 +498,13 @@ fn space_between(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &FormatConfi
     if spaced_in_source(prev, cur) && would_join(prev, cur) {
         return true;
     }
+    // A number whose size or digits are a macro is kept as written:
+    // `` `W'd1 ``, `` 8'h`VALUE ``.
+    if (cur.kind == BASED_NUMBER && cur.parent_kind() == Some(MACRO_EXPR))
+        || (matches!(cur.kind, MACRO_REF | MACRO_CALL) && cur.parent_kind() == Some(LITERAL))
+    {
+        return spaced_in_source(prev, cur);
+    }
     // `'1b` lexes as `'`, `1` and `b`: a space after the `1` would make
     // `'1` one token.
     if matches!(prev.kind, INT_NUMBER | REAL_NUMBER)

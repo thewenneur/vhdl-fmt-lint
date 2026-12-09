@@ -188,7 +188,7 @@ pub fn lint_cached(
                     Some((green, exports)) if std::ptr::eq(&**green, &**parse.green()) => {
                         exports.clone()
                     }
-                    _ => Arc::new(verilog::Exports::new(&parse.syntax(), parse.includes())),
+                    _ => Arc::new(verilog::Exports::new(parse)),
                 };
                 Some((path.clone(), exports))
             })
@@ -211,7 +211,7 @@ pub fn lint_cached(
             .iter()
             .filter(|s| s.verilog.is_some())
             .zip(&exports)
-            .map(|(s, (_, e))| (s.file, project.dependencies(e)))
+            .map(|(s, (path, e))| (s.file, project.dependencies(path, e)))
             .collect(),
         None => FxHashMap::default(),
     };
@@ -443,11 +443,20 @@ fn lint_file(
         waiver::Waivers::new(&lint_config.waivers, &file.path, settings.root, &mut errors);
     let suppressions = match (settings.verilog, project) {
         (Some(parse), Some(project)) => {
+            // A file that is not there defines nothing: say so.
+            for file in &settings.config.verilog.define_files {
+                if settings.root.is_some_and(|root| !root.join(file).is_file()) {
+                    errors.push(format!(
+                        "`define_files` of `[verilog]`: there is no file `{file}`"
+                    ));
+                }
+            }
             let root = parse.syntax();
             verilog::check(
                 &verilog::Context {
                     text: &file.text,
                     root: &root,
+                    parse,
                     path: &file.path,
                     includes: parse.includes(),
                     project,
