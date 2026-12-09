@@ -249,7 +249,11 @@ vfl doc [OPTIONS] [PATH]
 Writes the documentation of the design: an index, a page per entity (generics, ports,
 symbol, architectures, instances, processes, state machines and their diagrams) and a page
 per package, as HTML, Markdown or AsciiDoc. Unless `[verilog]` `mode` is off, Verilog and SystemVerilog modules get a page
-too (parameters, ports, symbol, instances) and appear in the hierarchy. Doc comments are the comments directly above a
+too, with the same content (parameters, ports, symbol, instances, `always` blocks, state
+machines, signals, constants, types, functions and their diagrams), and so do
+SystemVerilog interfaces (with their modports) and packages; all appear in the hierarchy
+and the dependencies. In a Verilog file every comment above a declaration or at the end
+of its line documents it (`comments = "none"` aside). Doc comments are the comments directly above a
 declaration or at the end of its line, or only the `--!` ones if the file has any. What is
 documented and which diagrams are drawn comes from `[doc]` and `[doc.diagrams]`
 ([configuration.md](configuration.md#doc)). See [examples/uart/doc](../examples/uart/doc/index.md)
@@ -278,7 +282,9 @@ uses them, the registers each clocked process drives and the state machines. Spe
 add the rest: `-- @spec text`, `-- @req ID: text` and, in testbenches,
 `-- @verifies ID, ID: note`, each applying to the declaration or statement below it or to
 the one whose line it ends. A package gets a page if it has spec comments. Spec comments are
-left out of `vfl doc`. The [specification guide](spec.md) explains spec comments and the
+left out of `vfl doc`. Verilog and SystemVerilog modules and interfaces get a page in the
+same way, from `// @spec`, `// @req` and `// @verifies` comments (unless `[verilog]`
+`mode` is off). The [specification guide](spec.md) explains spec comments and the
 pages in detail. Settings are under `[doc.spec]`
 ([configuration.md](configuration.md#docspec)); see
 [examples/uart/spec](../examples/uart/spec/index.md) for an example.
@@ -301,7 +307,9 @@ requirement) are printed as warnings and listed on the index.
 vfl schema [OPTIONS] KIND [ENTITY]
 ```
 
-Draws one diagram. `ENTITY` is `name` or `library.name`.
+Draws one diagram. `ENTITY` is `name` or `library.name`; it can be a Verilog or
+SystemVerilog module (unless `[verilog]` `mode` is off), whose body counts as its one
+architecture and whose `always` blocks count as processes.
 
 | Kind | Draws |
 |------|-------|

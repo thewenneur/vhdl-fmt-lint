@@ -15,6 +15,7 @@ vfl-config.workspace = true
 vfl-project.workspace = true
 vfl-syntax.workspace = true
 vfl-verilog-syntax.workspace = true
+rowan.workspace = true
 globset.workspace = true
 
 [dev-dependencies]

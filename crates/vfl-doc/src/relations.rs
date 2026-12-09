@@ -63,7 +63,10 @@ pub fn dependencies(design: &Design, link: Option<&dyn Fn(Unit) -> String>) -> O
     let mut add = |unit: Unit, nodes: &mut Vec<GraphNode>| -> usize {
         *index.entry(unit).or_insert_with(|| {
             let (title, detail, class) = match unit {
-                Unit::Entity(i) => (design.entities[i].name.clone(), "entity", "vfl-box"),
+                Unit::Entity(i) => {
+                    let e = &design.entities[i];
+                    (e.name.clone(), e.kind(), "vfl-box")
+                }
                 Unit::Package(i) => (design.packages[i].name.clone(), "package", "vfl-head"),
             };
             nodes.push(GraphNode {
@@ -136,7 +139,7 @@ fn follow(
             title: p
                 .label
                 .clone()
-                .unwrap_or_else(|| format!("process @{}", p.line)),
+                .unwrap_or_else(|| format!("{} @{}", design.entities[entity].block_word(), p.line)),
             detail: format!(
                 "{}{level}",
                 if reset.asynchronous { "async" } else { "sync" }
@@ -286,6 +289,6 @@ pub fn resets(
     Some(layered(
         &nodes,
         &edges,
-        &format!("Reset tree of {}({})", e.name, e.architectures[arch].name),
+        &format!("Reset tree of {}", e.titled(&e.architectures[arch].name)),
     ))
 }

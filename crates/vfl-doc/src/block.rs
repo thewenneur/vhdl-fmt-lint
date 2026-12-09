@@ -86,11 +86,12 @@ pub(crate) fn base(text: &str) -> Option<(String, String)> {
         .unwrap_or(text.len());
     let ident = &text[..end];
     let first = ident.chars().next()?;
-    if !first.is_alphabetic() {
+    if !(first.is_alphabetic() || first == '_') {
         return None;
     }
     let rest = text[end..].trim_start();
-    if !(rest.is_empty() || rest.starts_with('(') || rest.starts_with('.')) {
+    // `data[7:0]` in a Verilog module.
+    if !(rest.is_empty() || rest.starts_with(['(', '.', '['])) {
         return None;
     }
     Some((identifier_key(ident), ident.to_owned()))
@@ -146,7 +147,7 @@ pub fn block(
         nodes,
         terminals,
         link,
-        &format!("Block diagram of {}({})", e.name, a.name),
+        &format!("Block diagram of {}", e.titled(&a.name)),
     ))
 }
 
@@ -194,7 +195,7 @@ pub fn dataflow(
         let title = p
             .label
             .clone()
-            .unwrap_or_else(|| format!("process @{}", p.line));
+            .unwrap_or_else(|| format!("{} @{}", e.block_word(), p.line));
         nodes.push(logic_node(
             title,
             detail.join(", "),
@@ -205,10 +206,11 @@ pub fn dataflow(
         ));
     }
     for s in &a.assignments {
+        let assign = if e.verilog { "=" } else { "<=" };
         let title = s
             .label
             .clone()
-            .unwrap_or_else(|| format!("{} <=", s.target));
+            .unwrap_or_else(|| format!("{} {assign}", s.target));
         nodes.push(logic_node(
             title,
             "assignment".into(),
@@ -242,7 +244,7 @@ pub fn dataflow(
         kept,
         kept_terminals,
         link,
-        &format!("Data flow of {}({})", e.name, a.name),
+        &format!("Data flow of {}", e.titled(&a.name)),
     ))
 }
 

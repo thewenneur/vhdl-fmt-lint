@@ -4,9 +4,32 @@
 
 ### Added
 
+- **`vfl doc` documents the inside of Verilog and SystemVerilog modules**: their signals,
+  constants, types, functions and tasks, their `always` blocks with the clock, the reset
+  and what each drives, their continuous assignments and their state machines (a state
+  of an `enum` type or compared with constants in a `case`), with the data flow,
+  combinational logic, clock domain and reset diagrams VHDL architectures have.
+  `vfl schema fsm`, `dataflow`, `combinational`, `clocks` and `resets` draw them for a
+  module.
+- **SystemVerilog packages and interfaces get a documentation page**: a package with its
+  parameters, types and functions; an interface with its parameters, ports, signals and
+  modports. The modules that import a package or have a port of an interface are in the
+  dependencies diagram and the hierarchy, and the size of a port follows `typedef`,
+  `enum` and packed `struct` types, also those of a package.
+- **`vfl spec` reads Verilog and SystemVerilog**: `// @spec`, `// @req` and
+  `// @verifies` comments apply to the module, parameter, port, declaration, `always`
+  block or instance they are written at, and a module or interface gets a specification
+  page with its interface, clocks and resets, behavior, state machines, registers and
+  requirements. Spec comments are left out of the documentation of a module.
+- **An instance in a Verilog `generate` block is shown with the labels of its blocks**
+  (`g_stage.u_reg`) in the documentation.
+
 
 ### Changed
 
+- **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
+  `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
+  and interfaces apart from entities, and a port of a named type has a *Type* column.
 - **The arguments of a Verilog function or task follow `naming/variable`**, not the
   conventions for the ports of a module (`naming/port`, `naming/input-port`).
 - **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL

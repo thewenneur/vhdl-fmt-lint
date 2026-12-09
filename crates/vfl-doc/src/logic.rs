@@ -13,6 +13,8 @@ use vfl_syntax::{SyntaxKind, SyntaxNode, identifier_key};
 
 use crate::model::{base_name, compact, edge};
 
+pub(crate) mod verilog;
+
 /// Past this many nodes a tree is too large to draw.
 pub const MAX_NODES: usize = 400;
 
@@ -316,7 +318,7 @@ fn statements(stmts: &[SyntaxNode], env: &mut Env) {
 }
 
 fn if_statement(stmt: &SyntaxNode, env: &mut Env) {
-    let mut branches: Vec<(Option<Expr>, Vec<Slot>)> = arms(stmt)
+    let branches: Vec<(Option<Expr>, Vec<Slot>)> = arms(stmt)
         .into_iter()
         .map(|(condition, stmts)| {
             let mut e = env.child();
@@ -324,6 +326,12 @@ fn if_statement(stmt: &SyntaxNode, env: &mut Env) {
             (condition.map(|c| expr(&c, env)), e.slots)
         })
         .collect();
+    merge_if(branches, env);
+}
+
+/// Sets in `env` what the branches of an `if` assign: each condition
+/// (none for `else`) with what its branch changed.
+fn merge_if(mut branches: Vec<(Option<Expr>, Vec<Slot>)>, env: &mut Env) {
     if branches.last().is_none_or(|b| b.0.is_some()) {
         branches.push((None, Vec::new()));
     }
@@ -381,12 +389,18 @@ fn case_statement(stmt: &SyntaxNode, env: &mut Env) {
         statements(&stmts, &mut e);
         branches.push((choices, e.slots));
     }
+    merge_case(&select, &branches, env);
+}
+
+/// Sets in `env` what the alternatives of a `case` on `select` assign:
+/// the choices of each with what it changed.
+fn merge_case(select: &Expr, branches: &[(String, Vec<Slot>)], env: &mut Env) {
     let keys = keys_of(branches.iter().map(|b| b.1.as_slice()));
     let mut out = Vec::with_capacity(keys.len());
     for (key, name) in keys {
         // Choices giving the same value share an input.
         let mut inputs: Vec<(String, Expr)> = Vec::new();
-        for (choices, slots) in &branches {
+        for (choices, slots) in branches {
             let value = value_in(slots, env, &key, &name);
             match inputs.iter_mut().find(|i| i.1 == value) {
                 Some(input) => {
@@ -598,6 +612,8 @@ pub fn is_conversion(name: &str) -> bool {
             | "to_stdulogicvector"
             | "to_bitvector"
             | "to_01"
+            | "$signed"
+            | "$unsigned"
     )
 }
 

@@ -152,6 +152,8 @@ pub struct Instance {
     pub module_range: TextRange,
     pub name: String,
     pub name_range: TextRange,
+    /// The labels of the generate blocks around it, outermost first.
+    pub scope: Vec<String>,
     /// `(parameter, value)`; the parameter is empty for an ordered one.
     pub parameters: Vec<(String, String)>,
     /// `(port, expression)`; the port is empty for an ordered connection,
@@ -352,6 +354,12 @@ fn is_bind(node: &SyntaxNode) -> bool {
         && node
             .first_token()
             .is_some_and(|t| t.kind() == SyntaxKind::BIND_KW)
+}
+
+/// An interface, summarized as a module is: its parameters, its ports
+/// and what it instantiates.
+pub fn interface(node: &SyntaxNode) -> Option<Module> {
+    module(node)
 }
 
 fn module(node: &SyntaxNode) -> Option<Module> {
@@ -625,6 +633,18 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
     let parameters = child(node, SyntaxKind::PARAM_VALUES)
         .map(|p| connections(&p))
         .unwrap_or_default();
+    let mut scope: Vec<String> = node
+        .ancestors()
+        .filter(|n| n.kind() == SyntaxKind::GENERATE_BLOCK)
+        .filter_map(|block| {
+            // `begin : label`, or `label : begin` as Verilog-2001 has it.
+            let label = block
+                .children()
+                .find(|n| matches!(n.kind(), SyntaxKind::END_LABEL | SyntaxKind::LABEL))?;
+            name_token(&label).map(|t| t.text().to_owned())
+        })
+        .collect();
+    scope.reverse();
     for inst in node.children().filter(|n| n.kind() == SyntaxKind::INSTANCE) {
         let Some(name) = child(&inst, SyntaxKind::NAME).and_then(|n| name_token(&n)) else {
             continue;
@@ -634,6 +654,7 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
             module_range: module_name.text_range(),
             name: name.text().to_owned(),
             name_range: name.text_range(),
+            scope: scope.clone(),
             parameters: parameters.clone(),
             connections: connections(&inst),
         });
@@ -864,7 +885,7 @@ fn number(kind: SyntaxKind, text: &str) -> Option<i64> {
 
 /// The text of a node with runs of white space and comments collapsed to
 /// one space.
-fn collapsed(node: &SyntaxNode) -> String {
+pub fn collapsed(node: &SyntaxNode) -> String {
     let mut out = String::new();
     let mut space = false;
     for token in node
@@ -886,7 +907,7 @@ fn collapsed(node: &SyntaxNode) -> String {
 
 /// The description of a declaration: the comment lines right before it
 /// (before `before`), else a comment after it on the same line.
-fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
+pub fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
     let leading = leading_comment(before);
     if !leading.is_empty() {
         return leading;
@@ -895,7 +916,7 @@ fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
 }
 
 /// The `//` comment lines right before a node, with no blank line between.
-fn leading_comment(node: &SyntaxNode) -> String {
+pub fn leading_comment(node: &SyntaxNode) -> String {
     let Some(first) = node.first_token() else {
         return String::new();
     };
@@ -1089,6 +1110,8 @@ mod tests {
         );
         assert_eq!(m.instances[1].connections, [(String::new(), "clk".into())]);
         assert_eq!(m.instances[2].connections, [("*".into(), String::new())]);
+        assert!(m.instances[0].scope.is_empty());
+        assert_eq!(m.instances[3].scope, ["g"]);
     }
 
     #[test]

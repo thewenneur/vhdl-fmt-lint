@@ -186,3 +186,73 @@ fn uart_example_spec_is_up_to_date() {
         "examples/uart/spec is out of date ({stale:?}): run `vfl spec .` in examples/uart"
     );
 }
+
+const COUNTER_V: &str = "\
+// A counter.
+// @req CNT-1: Counts up by one in each cycle `en` is high.
+module counter #(parameter WIDTH = 8) (
+  input  wire             clk,   // clock
+  input  wire             rst_n, // @req CNT-2: `q` is zero after a reset.
+  input  wire             en,
+  output reg  [WIDTH-1:0] q
+);
+  localparam IDLE = 2'd0, RUN = 2'd1;
+  reg [1:0] state;
+  wire [WIDTH-1:0] nxt;
+  assign nxt = q + 1'b1;
+  // @spec Asynchronous reset, active low.
+  always @(posedge clk or negedge rst_n) begin : tick
+    if (!rst_n) begin q <= 0; state <= IDLE; end
+    else begin
+      case (state)
+        IDLE: if (en) state <= RUN;
+        RUN: begin q <= nxt; state <= IDLE; end
+        default: state <= IDLE;
+      endcase
+    end
+  end
+endmodule
+
+module top;
+  wire [7:0] q;
+  counter u_counter (.clk(1'b0), .rst_n(1'b1), .en(1'b1), .q(q));
+endmodule
+";
+
+#[test]
+fn writes_a_specification_per_verilog_module() {
+    let dir = project(&[
+        ("vfl.toml", "[doc]\nformat = \"markdown\"\n"),
+        ("src/counter.v", COUNTER_V),
+    ]);
+    let (ok, stdout, stderr) = vfl(dir.path(), &["spec", "--page-for", "src/counter.v"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.trim_end().ends_with("work.counter.md"), "{stdout}");
+    let page = std::fs::read_to_string(dir.path().join("spec/work.counter.md")).unwrap();
+    assert!(page.starts_with("# Module `counter`\n"), "{page}");
+    assert!(
+        page.contains("- `CNT-1` Counts up by one in each cycle `en` is high."),
+        "{page}"
+    );
+    assert!(page.contains("| `rst_n` | in | 1 |  | `CNT-2` |"), "{page}");
+    assert!(page.contains("| `clk` | in | 1 | clock |  |"), "{page}");
+    assert!(page.contains("Asynchronous reset, active low."), "{page}");
+    // Read off the code.
+    assert!(
+        page.contains("| `rst_n` | asynchronous, active low | `clk` | `tick` |"),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "| `q` | `reg [WIDTH-1:0]` | `clk` | `rst_n` (asynchronous, active low) | `tick` |"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("| `IDLE` | `RUN` | `en` |"), "{page}");
+    assert!(
+        page.contains(
+            "| `CNT-2` | `q` is zero after a reset. | port `rst_n` | `src/counter.v:5` |"
+        ),
+        "{page}"
+    );
+}

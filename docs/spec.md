@@ -1,6 +1,6 @@
 # Design specifications
 
-`vfl spec` writes a design specification from the VHDL code and from spec comments written
+`vfl spec` writes a design specification from the VHDL, Verilog and SystemVerilog code and from spec comments written
 next to it. The code gives what a reader would otherwise copy by hand: the interface, the
 timing of every port, the clocks and resets, the registers, the state machines and the
 sub-blocks. The comments add what the code cannot say: intent, constraints and
@@ -101,6 +101,28 @@ on that line. Where it shows depends on that target:
 Every requirement is also listed in the last section, *Requirements*, with what it
 applies to, where it is written and which tests verify it. When a section is left out
 (see `sections` below), the comments it would have shown go to *Behavior*.
+
+**Verilog and SystemVerilog.** Unless `[verilog]` `mode` is off, modules and interfaces
+get a page like entities, and the tags are written in `//` or `/* */` comments:
+
+```systemverilog
+// Counts enabled cycles.
+// @req CNT-1: Counts up by one in each cycle `en` is high.
+module counter (
+  input  logic       clk,
+  input  logic       rst_n, // @req CNT-2: `q` is zero after a reset.
+  input  logic       en,
+  output logic [7:0] q
+);
+  // @spec Asynchronous reset, active low.
+  always_ff @(posedge clk or negedge rst_n) begin : tick
+```
+
+A comment applies to the module, interface or package, a parameter, a port, a
+declaration, an `always` block, an instance or another statement, as in VHDL. The body of
+a module stands for its one architecture, its `always` blocks for the processes
+(`initial` blocks are left out), and the size of a port follows its `typedef`, `enum`
+and packed `struct` types.
 
 **Spec comments are not documentation.** `vfl doc` leaves them out of the doc comments,
 so a `--! @req` line between doc comment lines does not end up in the documentation.
