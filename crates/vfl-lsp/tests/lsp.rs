@@ -1930,6 +1930,367 @@ endmodule
     assert!(renamed.contains("`DRIVE(bus)"), "{renamed}");
 }
 
+/// The lines of the edits of `edit` for `uri`, in order.
+fn edit_lines(edit: &Value, uri: &str) -> Vec<u64> {
+    let edits = edit["changes"][uri].as_array();
+    let mut lines: Vec<u64> = (edits.map(|a| a.as_slice()).unwrap_or_default().iter())
+        .map(|e| e["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// The code an `` `ifdef `` leaves out names what the code compiled does:
+/// a rename that skipped it would break the other configuration.
+#[test]
+fn names_in_code_left_out_are_found_and_renamed() {
+    const M: &str = "\
+module m (input logic clk, rst_n, output logic o);
+  logic cnt_q;
+`ifdef SYNTHESIS
+  assign o = cnt_q;
+`else
+  assign o = ~cnt_q;
+`endif
+`ifndef FORMAL
+  always_ff @(posedge clk) cnt_q <= rst_n;
+`else
+`ifdef DEEP
+  always_ff @(posedge clk) cnt_q <= 1'b0;
+`endif
+  sub u (.cnt_q(cnt_q));
+`endif
+endmodule
+";
+    const SUB: &str = "module sub (input logic cnt_q);\nendmodule\n";
+    let (dir, mut client) = vnav_setup(&[("m.sv", M), ("sub.sv", SUB)]);
+    let m = url(&dir.path().join("m.sv"));
+    let sub = url(&dir.path().join("sub.sv"));
+    let declared = || find(&m, M, "cnt_q;", 0, 0);
+    let edit = rename(&mut client, declared(), "cnt");
+    // The signal in every branch, and not the port of that name.
+    assert_eq!(edit_lines(&edit, &m), [1, 3, 5, 8, 11, 13]);
+    let renamed = apply(M, &edit, &m);
+    assert!(renamed.contains("  sub u (.cnt_q(cnt));"), "{renamed}");
+    assert_eq!(edit_lines(&edit, &sub), [0u64; 0]);
+    let mut params = declared();
+    params["context"] = json!({ "includeDeclaration": true });
+    let found = client.request("textDocument/references", params);
+    assert_eq!(places(&found).len(), 6);
+    let found = client.request("textDocument/documentHighlight", declared());
+    assert_eq!(found.as_array().unwrap().len(), 6);
+    // The port, where the instance left out connects it.
+    let edit = rename(&mut client, find(&sub, SUB, "cnt_q", 0, 0), "d");
+    assert_eq!(edit_lines(&edit, &m), [13]);
+    assert!(apply(M, &edit, &m).contains("  sub u (.d(cnt_q));"));
+    // A name in the code left out is one of the file.
+    let hover = client.request("textDocument/hover", find(&m, M, "= cnt_q;", 0, 2));
+    assert_eq!(
+        hover["contents"]["value"],
+        "variable `cnt_q` in module `m`\n\n```systemverilog\nlogic cnt_q;\n```"
+    );
+    let found = client.request("textDocument/definition", find(&m, M, "1'b0", 0, 0));
+    assert_eq!(found, Value::Null);
+    let found = client.request("textDocument/definition", find(&m, M, "<= 1'b0", 0, 0));
+    assert_eq!(found, Value::Null);
+    let found = client.request(
+        "textDocument/definition",
+        find(&m, M, "cnt_q <= 1'b0", 0, 0),
+    );
+    assert_eq!(places(&found), [place("m.sv", 1)]);
+}
+
+/// What a block, a module, a routine or a `struct` declares is named
+/// through it: `gen_a[i].t`, `u_sub.gen_s[0].v`, `f(.n(1))`, `s.a`.
+#[test]
+fn names_selected_in_blocks_routines_and_structs() {
+    const TOP: &str = "\
+module leaf;
+  for (genvar i = 0; i < 2; i++) begin : gen_s
+    logic v;
+  end
+endmodule
+module top (input logic [1:0] d, output logic o);
+  typedef struct packed { logic a; logic [3:0] b; } st_t;
+  typedef struct packed { st_t inner; logic c; } outer_t;
+  st_t s;
+  outer_t w;
+  struct { int x; } u;
+  for (genvar i = 0; i < 2; i++) begin : gen_a
+    logic t;
+    assign t = d[i];
+  end
+  for (genvar i = 0; i < 2; i++) begin : gen_b
+    logic t;
+    assign t = gen_a[i].t;
+  end
+  leaf u_leaf ();
+  task automatic show(input int N);
+    $display(N);
+  endtask
+  initial show(.N(1));
+  initial s = '{a: 1, b: 2};
+  initial w = '{inner: '{a: 0, b: 1}, c: 1};
+  st_t k = st_t'{a: 1, b: 2};
+  assign o = s.a & w.inner.a & u.x[0] & u_leaf.gen_s[0].v;
+endmodule
+";
+    let (dir, mut client) = vnav_setup(&[("top.sv", TOP)]);
+    let top = url(&dir.path().join("top.sv"));
+    let renamed = |client: &mut Client, needle: &str, nth: usize, new_name: &str| {
+        let edit = rename(client, find(&top, TOP, needle, nth, 0), new_name);
+        (edit_lines(&edit, &top), apply(TOP, &edit, &top))
+    };
+    // The label of a generate block and what the block declares.
+    let (lines, text) = renamed(&mut client, "gen_a", 0, "gen_x");
+    assert_eq!(lines, [11, 17]);
+    assert!(text.contains("assign t = gen_x[i].t;"), "{text}");
+    let (lines, text) = renamed(&mut client, "t;", 2, "bit_q");
+    assert_eq!(lines, [12, 13, 17]);
+    assert!(text.contains("assign t = gen_a[i].bit_q;"), "{text}");
+    // Through an instance, in a block of its module.
+    let (lines, text) = renamed(&mut client, "v;", 0, "valid");
+    assert_eq!(lines, [2, 27]);
+    assert!(text.contains("u_leaf.gen_s[0].valid;"), "{text}");
+    let (lines, _) = renamed(&mut client, "gen_s", 0, "gen_v");
+    assert_eq!(lines, [1, 27]);
+    // An argument, where a call names it.
+    let (lines, text) = renamed(&mut client, "N)", 0, "value");
+    assert_eq!(lines, [20, 21, 23]);
+    assert!(text.contains("initial show(.value(1));"), "{text}");
+    // A member of a `struct`: selected, and as the key of a pattern whose
+    // type is known.
+    let (lines, text) = renamed(&mut client, "a;", 0, "first");
+    assert_eq!(lines, [6, 24, 25, 26, 27, 27]);
+    assert!(text.contains("s = '{first: 1, b: 2};"), "{text}");
+    assert!(
+        text.contains("'{inner: '{first: 0, b: 1}, c: 1};"),
+        "{text}"
+    );
+    assert!(text.contains("st_t'{first: 1, b: 2};"), "{text}");
+    assert!(text.contains("s.first & w.inner.first & u.x[0]"), "{text}");
+    let (lines, _) = renamed(&mut client, "x;", 0, "y");
+    assert_eq!(lines, [10, 27]);
+    let hover = client.request("textDocument/hover", find(&top, TOP, "w.inner.a", 0, 8));
+    assert_eq!(
+        hover["contents"]["value"],
+        "member `a`\n\n```systemverilog\nlogic a;\n```"
+    );
+    let found = client.request(
+        "textDocument/typeDefinition",
+        find(&top, TOP, "w.inner", 0, 2),
+    );
+    assert_eq!(places(&found), [place("top.sv", 6)]);
+    let mut params = find(&top, TOP, "a;", 0, 0);
+    params["newName"] = json!("b");
+    assert_eq!(
+        client.request_error("textDocument/rename", params),
+        "cannot rename to `b`: `b` is already declared there"
+    );
+}
+
+/// A member selected from something whose type is not known may be the
+/// one renamed: the rename is refused rather than left half done.
+#[test]
+fn rename_of_a_member_refuses_a_selection_it_cannot_resolve() {
+    const TOP: &str = "\
+module top #(parameter type T = logic) (input T d, output logic o);
+  typedef struct packed { logic a; } st_t;
+  st_t s;
+  assign o = s.a & d.a;
+endmodule
+";
+    let (dir, mut client) = vnav_setup(&[("top.sv", TOP)]);
+    let top = url(&dir.path().join("top.sv"));
+    let mut params = find(&top, TOP, "a;", 0, 0);
+    params["newName"] = json!("first");
+    assert_eq!(
+        client.request_error("textDocument/rename", params),
+        "`top.sv` selects `a` from something whose type is not known here"
+    );
+}
+
+/// A package gives what it exports, a header the packages it imports,
+/// and a file what another declares outside its units.
+#[test]
+fn names_through_exports_headers_and_the_compilation_unit() {
+    const PKG: &str = "\
+package base;
+  typedef logic [3:0] nib_t;
+  localparam int N = 4;
+endpackage
+package pk;
+  import base::*;
+  export base::*;
+  function automatic nib_t inc(nib_t x);
+    return x + 1;
+  endfunction
+endpackage
+";
+    const HDR: &str = "import pk::*;\n";
+    const GLOBAL: &str = "typedef logic [7:0] byte_t;\n";
+    const U: &str = "\
+`include \"hdr.svh\"
+module u (input nib_t i, output nib_t o, output byte_t b);
+  assign o = inc(i) + N;
+  assign b = pk::N;
+endmodule
+";
+    let files = [
+        ("pk.sv", PKG),
+        ("hdr.svh", HDR),
+        ("global.sv", GLOBAL),
+        ("u.sv", U),
+    ];
+    let (dir, mut client) = vnav_setup(&files);
+    let uri = |name: &str| url(&dir.path().join(name));
+    let (pkg, u, global) = (uri("pk.sv"), uri("u.sv"), uri("global.sv"));
+    // Through the import of the header, and through the export.
+    let edit = rename(&mut client, find(&pkg, PKG, "nib_t;", 0, 0), "nibble_t");
+    assert_eq!(edit_lines(&edit, &u), [1, 1]);
+    assert_eq!(edit_lines(&edit, &pkg), [1, 7, 7]);
+    let edit = rename(&mut client, find(&pkg, PKG, "inc", 0, 0), "incr");
+    assert!(apply(U, &edit, &u).contains("assign o = incr(i) + N;"));
+    let edit = rename(&mut client, find(&pkg, PKG, "N = 4", 0, 0), "DEPTH");
+    let renamed = apply(U, &edit, &u);
+    assert!(renamed.contains("inc(i) + DEPTH;"), "{renamed}");
+    assert!(renamed.contains("assign b = pk::DEPTH;"), "{renamed}");
+    let hover = client.request("textDocument/hover", find(&u, U, "pk::N", 0, 4));
+    assert_eq!(
+        hover["contents"]["value"],
+        "localparam `N` in package `base`\n\n```systemverilog\nlocalparam int N = 4;\n```"
+    );
+    // Declared outside the units of a file that nothing includes.
+    let found = client.request("textDocument/definition", find(&u, U, "byte_t", 0, 0));
+    assert_eq!(places(&found), [place("global.sv", 0)]);
+    let edit = rename(
+        &mut client,
+        find(&global, GLOBAL, "byte_t", 0, 0),
+        "octet_t",
+    );
+    assert!(apply(U, &edit, &u).contains("output octet_t b);"));
+}
+
+/// A macro is found from where it is used or tested, and renamed in
+/// every file; a name is renamed unless a macro makes that very name.
+#[test]
+fn macros_are_named_and_followed() {
+    const DEFS: &str = "\
+`define WIDTH 8
+`define SIG en
+`define BUSY(x) x``sy
+`define PAIR(n) .n(n)
+";
+    const M1: &str = "\
+module m1 (input logic en, output logic o);
+  logic busy;
+  assign o = en & busy;
+endmodule
+";
+    const M2: &str = "\
+`include \"defs.svh\"
+module m2 (input logic en, output logic o);
+  logic [`WIDTH-1:0] bus;
+  logic `BUSY(bu);
+  logic d;
+  assign o = `SIG & busy;
+  m1 u (`PAIR(en), .o(d));
+`ifdef WIDTH
+  assign bus = '0;
+`endif
+endmodule
+";
+    let files = [("defs.svh", DEFS), ("m1.sv", M1), ("m2.sv", M2)];
+    let (dir, mut client) = vnav_setup(&files);
+    let uri = |name: &str| url(&dir.path().join(name));
+    let (defs, m1, m2) = (uri("defs.svh"), uri("m1.sv"), uri("m2.sv"));
+    let used = || find(&m2, M2, "`WIDTH", 0, 1);
+    let hover = client.request("textDocument/hover", used());
+    assert_eq!(
+        hover["contents"]["value"],
+        "macro `WIDTH`\n\n```systemverilog\n`define WIDTH 8\n```"
+    );
+    let found = client.request("textDocument/definition", used());
+    assert_eq!(places(&found), [place("defs.svh", 0)]);
+    let mut params = find(&m2, M2, "ifdef WIDTH", 0, 6);
+    params["context"] = json!({ "includeDeclaration": true });
+    let found = client.request("textDocument/references", params);
+    assert_eq!(
+        places(&found),
+        [place("defs.svh", 0), place("m2.sv", 2), place("m2.sv", 7)]
+    );
+    let edit = rename(&mut client, used(), "BITS");
+    assert!(apply(DEFS, &edit, &defs).starts_with("`define BITS 8\n`define SIG en\n"));
+    let renamed = apply(M2, &edit, &m2);
+    assert!(renamed.contains("logic [`BITS-1:0] bus;"), "{renamed}");
+    assert!(renamed.contains("`ifdef BITS\n"), "{renamed}");
+    let refused = |client: &mut Client, position: Value, new_name: &str| {
+        let mut params = position;
+        params["newName"] = json!(new_name);
+        client.request_error("textDocument/rename", params)
+    };
+    assert_eq!(
+        refused(&mut client, used(), "SIG"),
+        "cannot rename to `SIG`: a macro of that name is already there"
+    );
+    assert_eq!(
+        refused(&mut client, used(), "ifdef"),
+        "`ifdef` is a compiler directive"
+    );
+
+    // The macros of `m2` make `en` and `busy` for `m2`, not for `m1`.
+    let edit = rename(&mut client, find(&m1, M1, "busy", 0, 0), "active");
+    assert_eq!(edit_lines(&edit, &m1), [1, 2]);
+    assert_eq!(edit["changes"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        refused(&mut client, find(&m2, M2, "en,", 0, 0), "enable"),
+        "`m2.sv` names `en` from a macro, which renaming does not change"
+    );
+    // `PAIR(en)` names the port of `m1` and the signal of `m2` at once.
+    assert_eq!(
+        refused(&mut client, find(&m1, M1, "en,", 0, 0), "enable"),
+        "`m2.sv` names `en` from a macro, which renaming does not change"
+    );
+    // Where a macro makes the name is a place that names it.
+    let mut params = find(&m2, M2, "en,", 0, 0);
+    params["context"] = json!({ "includeDeclaration": true });
+    let found = client.request("textDocument/references", params);
+    assert_eq!(
+        places(&found),
+        [place("m2.sv", 1), place("m2.sv", 5), place("m2.sv", 6)]
+    );
+}
+
+/// Formatting a Verilog file reads the headers it includes as they are in
+/// the editor: whether a macro takes arguments decides the space after
+/// its name.
+#[test]
+fn formatting_reads_the_unsaved_header() {
+    const TOP: &str = "\
+`include \"defs.svh\"
+module top (input logic a, output logic y);
+  assign y = `SEL (a);
+endmodule
+";
+    let files = [("defs.svh", "`define SEL(x) x\n"), ("top.sv", TOP)];
+    let (dir, mut client) = vnav_setup(&files);
+    let top = url(&dir.path().join("top.sv"));
+    let defs = url(&dir.path().join("defs.svh"));
+    let formatted = |client: &mut Client| {
+        let edits = client.request(
+            "textDocument/formatting",
+            json!({ "textDocument": { "uri": top }, "options": { "tabSize": 2, "insertSpaces": true } }),
+        );
+        apply(TOP, &json!({ "changes": { top.as_str(): edits } }), &top)
+    };
+    assert!(formatted(&mut client).contains("assign y = `SEL(a);"));
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": defs, "languageId": "systemverilog", "version": 1, "text": "`define SEL 1 &\n" } }),
+    );
+    assert!(formatted(&mut client).contains("assign y = `SEL (a);"));
+}
+
 /// A change of an included file, in the editor or on disk, parses the
 /// files that include it again.
 #[test]
@@ -1960,14 +2321,24 @@ endmodule
     let mut client = Client::start(dir.path());
     let top = url(&dir.path().join("top.sv"));
     let defs = url(&dir.path().join("inc/defs.svh"));
-    let errors = |client: &mut Client| -> Vec<u64> {
-        let found = client.diagnostics(&top);
-        let syntax = found.iter().filter(|d| d["code"] == "syntax/error");
-        syntax
-            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
-            .collect()
+    // The files that include a header are parsed once its changes pause,
+    // while requests are answered.
+    let errors = |client: &mut Client, wanted: &[u64]| {
+        let mut lines = Vec::new();
+        for _ in 0..400 {
+            let found = client.diagnostics(&top);
+            let syntax = found.iter().filter(|d| d["code"] == "syntax/error");
+            lines = syntax
+                .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+                .collect();
+            if lines == wanted {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("syntax errors on lines {lines:?}, not {wanted:?}");
     };
-    assert_eq!(errors(&mut client), [0u64; 0]);
+    errors(&mut client, &[]);
 
     // The header as it is in the editor, not yet saved.
     client.notify(
@@ -1978,12 +2349,12 @@ endmodule
         "textDocument/didChange",
         json!({ "textDocument": { "uri": defs, "version": 2 }, "contentChanges": [{ "text": "\n" }] }),
     );
-    assert_eq!(errors(&mut client), [5]);
+    errors(&mut client, &[5]);
     client.notify(
         "textDocument/didChange",
         json!({ "textDocument": { "uri": defs, "version": 3 }, "contentChanges": [{ "text": DEFS }] }),
     );
-    assert_eq!(errors(&mut client), [0u64; 0]);
+    errors(&mut client, &[]);
     client.notify(
         "textDocument/didClose",
         json!({ "textDocument": { "uri": defs } }),
@@ -1995,7 +2366,7 @@ endmodule
         "workspace/didChangeWatchedFiles",
         json!({ "changes": [{ "uri": defs, "type": 2 }] }),
     );
-    assert_eq!(errors(&mut client), [5]);
+    errors(&mut client, &[5]);
 }
 
 /// Verilog documents get lint problems, their fixes and comments that

@@ -649,6 +649,50 @@ pub(crate) type Names = FxHashMap<String, (Kind, u32)>;
 /// of each.
 type Colors = FxHashMap<TextRange, (Kind, u32)>;
 
+/// How a name is colored: its kind and its modifiers.
+type Color = (Kind, u32);
+
+/// What a design unit declares and imports, for coloring the names used
+/// in it by their scopes without collecting them as the lint rules do,
+/// which costs more than an edit should.
+#[derive(Default)]
+struct UnitNames {
+    /// Every declaration: its name, the node that declares it and how it
+    /// is colored.
+    all: Vec<(SyntaxToken, SyntaxNode, Color)>,
+    /// The names declared more than once: for each declaration, the
+    /// range of the scope it is declared in and how it is colored.
+    repeated: FxHashMap<String, Vec<(TextRange, Color)>>,
+    /// The packages imported.
+    imports: Vec<String>,
+}
+
+impl UnitNames {
+    /// Finds the names declared more than once, once all are declared:
+    /// only those need their scopes.
+    fn finish(&mut self) {
+        let mut first: FxHashMap<&str, usize> = FxHashMap::default();
+        let scoped = |(_, node, color): &(SyntaxToken, SyntaxNode, Color)| {
+            let region = scope::region_of(node);
+            (
+                region.map_or(TextRange::default(), |r| r.text_range()),
+                *color,
+            )
+        };
+        for (i, declared) in self.all.iter().enumerate() {
+            let name = name_text(&declared.0);
+            let Some(&before) = first.get(name) else {
+                first.insert(name, i);
+                continue;
+            };
+            let found = self.repeated.entry(name.to_owned());
+            found
+                .or_insert_with(|| vec![scoped(&self.all[before])])
+                .push(scoped(declared));
+        }
+    }
+}
+
 /// How the names of the packages of each file are colored, as of the text
 /// they were last read from: an edit of another file reads no package
 /// again.
@@ -656,6 +700,20 @@ type Colors = FxHashMap<TextRange, (Kind, u32)>;
 pub(crate) struct Packages {
     #[allow(clippy::type_complexity)]
     files: Mutex<FxHashMap<PathBuf, (Arc<str>, Arc<FxHashMap<String, Arc<Names>>>)>>,
+    /// The colored names of the file last asked for, as of its text: a
+    /// range of it, or the whole of it again, costs nothing more.
+    #[allow(clippy::type_complexity)]
+    last: Mutex<Option<(PathBuf, Arc<str>, Vec<Token>)>>,
+}
+
+impl Packages {
+    /// A Verilog file changed: the names of the file last colored may
+    /// be those of a package it declares.
+    pub(crate) fn changed(&self) {
+        if let Ok(mut last) = self.last.lock() {
+            *last = None;
+        }
+    }
 }
 
 /// How the names that the package `name` of the project declares are
@@ -697,7 +755,7 @@ fn file_packages(root: &SyntaxNode) -> FxHashMap<String, Arc<Names>> {
         .filter_map(|unit| {
             let name = declared_name(&unit)?;
             let mut declared = Vec::new();
-            declarations(&unit, None, &mut declared);
+            declarations(&unit, None, None, &mut declared);
             let (scope, colors) = unit_colors(&unit, &declared);
             let own = scope.decls.iter().filter(|d| d.region == unit);
             let names = own
@@ -715,16 +773,30 @@ pub(crate) fn file_tokens(
     file: &VerilogFile,
     within: Option<TextRange>,
 ) -> Vec<Token> {
+    let within = within.unwrap_or(TextRange::up_to(TextSize::of(&*file.text)));
+    let inside = |t: &&Token| t.range.start() < within.end() && within.start() < t.range.end();
+    let mut last = world.semantic.packages.last.lock().ok();
+    if let Some(Some((path, text, all))) = last.as_deref()
+        && *path == file.path
+        && Arc::ptr_eq(text, &file.text)
+    {
+        return all.iter().filter(inside).copied().collect();
+    }
     let packages = |name: &str| package_names(world, name);
-    tokens(&file.parse.syntax(), within, &packages)
+    let all = tokens(&file.parse.syntax(), None, &packages);
+    let found = all.iter().filter(inside).copied().collect();
+    if let Some(last) = last.as_deref_mut() {
+        *last = Some((file.path.clone(), file.text.clone(), all));
+    }
+    found
 }
 
 /// What a name used in a file is colored as.
 struct Resolver<'a> {
     /// The names declared outside the units, and the units.
     file: &'a Names,
-    /// The declarations of the unit around the name and their colors.
-    unit: Option<(&'a scope::Scope, &'a Colors)>,
+    /// What the unit around the name declares and imports.
+    unit: Option<&'a UnitNames>,
     /// Every name the unit declares, whatever its scope: for a name the
     /// scopes do not explain.
     spelled: Option<&'a Names>,
@@ -753,29 +825,36 @@ impl Resolver<'_> {
     /// has, as one of the file, as one of a package imported, or else as
     /// any declaration of the unit of that spelling.
     fn simple(&self, name: &str, at: &SyntaxNode) -> Option<(Kind, u32)> {
-        if let Some((scope, colors)) = self.unit {
-            let visible = scope.visible(name, at);
-            let colored = || visible.iter().filter_map(|d| colors.get(&d.range).copied());
-            // A port over the net or variable that gives it a type.
-            let found = colored().find(|(kind, _)| *kind == Kind::Port);
-            if let Some(found) = found.or_else(|| colored().next()) {
-                return Some(found);
+        // A name the unit declares once is that declaration, whatever its
+        // scope; one declared more than once is the declaration of the
+        // innermost scope around it, a port over the net or variable
+        // that gives it a type.
+        let spelled = || self.spelled?.get(name).copied();
+        match self.unit.map(|unit| unit.repeated.get(name)) {
+            Some(Some(found)) => {
+                let at = at.text_range();
+                let around = found.iter().filter(|(region, _)| region.contains_range(at));
+                let innermost =
+                    around.min_by_key(|(region, color)| (region.len(), color.0 != Kind::Port));
+                if let Some((_, color)) = innermost {
+                    return Some(*color);
+                }
             }
-            // `import pkg::name;`
-            let import = visible.iter().find(|d| d.kind == scope::Kind::Import);
-            let package = import.and_then(|d| d.node.child_token(scope::is_ident));
-            if let Some(found) = package.and_then(|p| self.member(&scope::ident(&p), name)) {
-                return Some(found);
+            Some(None) => {
+                if let Some(found) = spelled() {
+                    return Some(found);
+                }
             }
+            None => {}
         }
         if let Some(found) = self.file.get(name) {
             return Some(*found);
         }
-        let unit = self.unit.map(|(scope, _)| scope.imports.as_slice());
+        let unit = self.unit.map(|unit| unit.imports.as_slice());
         let mut imports = unit.unwrap_or_default().iter().chain(self.imports);
         imports
             .find_map(|package| self.member(package, name))
-            .or_else(|| self.spelled?.get(name).copied())
+            .or_else(spelled)
     }
 }
 
@@ -805,7 +884,7 @@ pub(crate) fn tokens(
                 let items = child.children().filter_map(|item| name_token(&item));
                 imports.extend(items.map(|package| scope::ident(&package)));
             }
-            declarations(&child, Some(&mut file_scope), &mut out);
+            declarations(&child, Some(&mut file_scope), None, &mut out);
         }
     }
     let found = std::cell::RefCell::default();
@@ -819,13 +898,15 @@ pub(crate) fn tokens(
     };
     for unit in &units {
         let mut names = Names::default();
-        let start = out.len();
-        declarations(unit, Some(&mut names), &mut out);
         // A class or a primitive is kept as written: its names have no
         // scopes.
-        let scoped = scope::is_unit(unit.kind()).then(|| unit_colors(unit, &out[start..]));
+        let mut scoped = scope::is_unit(unit.kind()).then(UnitNames::default);
+        declarations(unit, Some(&mut names), scoped.as_mut(), &mut out);
+        if let Some(scoped) = &mut scoped {
+            scoped.finish();
+        }
         let resolver = Resolver {
-            unit: scoped.as_ref().map(|(scope, colors)| (scope, colors)),
+            unit: scoped.as_ref(),
             spelled: Some(&names),
             ..resolver
         };
@@ -871,13 +952,24 @@ fn direction(kind: Option<SyntaxKind>) -> Option<u32> {
 
 /// Adds the declarations in `node` to `scope`, when given, and their
 /// names to `out`.
-fn declarations(node: &SyntaxNode, mut scope: Option<&mut Names>, out: &mut Vec<Token>) {
+fn declarations(
+    node: &SyntaxNode,
+    mut scope: Option<&mut Names>,
+    mut unit: Option<&mut UnitNames>,
+    out: &mut Vec<Token>,
+) {
     // The direction of the ports of a list so far: `input a, b` declares
     // two inputs.
     let mut port_direction = None;
     for descendant in node.descendants() {
         if descendant.kind() == PORT_LIST {
             port_direction = None;
+        }
+        if descendant.kind() == IMPORT_ITEM
+            && let Some(unit) = unit.as_deref_mut()
+            && let Some(package) = name_token(&descendant)
+        {
+            unit.imports.push(scope::ident(&package));
         }
         if descendant.kind() != NAME {
             continue;
@@ -950,6 +1042,10 @@ fn declarations(node: &SyntaxNode, mut scope: Option<&mut Names>, out: &mut Vec<
         if let Some(scope) = scope.as_deref_mut() {
             declare(scope, name_text(&name), kind, modifiers, is_local(&parent));
         }
+        if let Some(unit) = unit.as_deref_mut() {
+            unit.all
+                .push((name.clone(), parent.clone(), (kind, modifiers)));
+        }
         out.push(Token {
             range: name.text_range(),
             kind,
@@ -1013,6 +1109,29 @@ fn references(node: &SyntaxNode, scope: &Resolver, out: &mut Vec<Token>) {
                     kind,
                     modifiers: modifiers & !modifier::DECLARATION,
                 });
+            }
+            // `import pkg::name;`, `export pkg::name;`
+            IMPORT_ITEM => {
+                let mut names = scope::tokens(&descendant).filter(|t| scope::is_ident(t.kind()));
+                let Some(package) = names.next() else {
+                    continue;
+                };
+                out.push(Token {
+                    range: package.text_range(),
+                    kind: Kind::Namespace,
+                    modifiers: 0,
+                });
+                let colored = names.next().and_then(|name| {
+                    let color = scope.member(name_text(&package), name_text(&name))?;
+                    Some((name, color))
+                });
+                if let Some((name, (kind, modifiers))) = colored {
+                    out.push(Token {
+                        range: name.text_range(),
+                        kind,
+                        modifiers: modifiers & !modifier::DECLARATION,
+                    });
+                }
             }
             // `.port(...)` and `.parameter(...)` in an instance.
             CONNECTION => {
@@ -1359,6 +1478,9 @@ endmodule
             module,
             "\
 m class declaration
+p namespace
+q namespace
+OTHER constant readonly
 state_t type
 s signal declaration
 RUN signal declaration
@@ -1375,6 +1497,54 @@ DEPTH constant readonly
 p namespace
 "
         );
+    }
+
+    /// A name declared more than once is colored as the declaration of
+    /// the scope it is used in.
+    #[test]
+    fn names_are_colored_by_their_scope() {
+        let text = "\
+module m (input logic d, output logic q);
+  function automatic logic inv(input logic d);
+    logic q;
+    q = ~d;
+    return q;
+  endfunction
+  assign q = inv(d);
+endmodule
+";
+        assert_eq!(
+            annotated(text),
+            "\
+m class declaration
+d port declaration readonly in
+q port declaration out
+inv function declaration
+d parameter declaration readonly in
+q variable declaration
+q variable modification
+d parameter readonly in
+q variable
+q port modification out
+inv function
+d port readonly in
+"
+        );
+    }
+
+    /// A range of a file, and the file again, are answered from the names
+    /// colored for its text; an edit of any Verilog file colors anew.
+    #[test]
+    fn colored_names_are_kept_for_the_text() {
+        let (_dir, path, mut world) = world(TEXT);
+        let file = file(&world, &path).unwrap();
+        let all = file_tokens(&world, file, None);
+        let kept = |world: &World| world.semantic.packages.last.lock().unwrap().is_some();
+        assert!(kept(&world));
+        let within = TextRange::new(all[2].range.start(), all[4].range.end());
+        assert_eq!(file_tokens(&world, file, Some(within)), all[2..5]);
+        world.set_text(path.clone(), TEXT.replace("count", "total"));
+        assert!(!kept(&world));
     }
 
     /// The packages of other files color what a file imports from them.

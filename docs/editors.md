@@ -27,8 +27,9 @@ VHDL files that instantiate Verilog modules get their ports checked, hover, go t
 definition, find references and rename with the default settings. Diagnostics, formatting,
 symbols, highlighting, hover, go to definition, find references and rename
 *in* Verilog and SystemVerilog files need `[verilog]` `mode = "full"` in `vfl.toml`.
-A header that is edited is read as it is in the editor by the files that include it, and
-the headers of the `include_dirs` are watched for changes on disk.
+A header that is edited is read as it is in the editor by the files that include it, once
+typing pauses, and the headers of the include directories (`include_dirs` and those the
+tool files give) are watched for changes on disk.
 
 The files named below are in [`editors/`](../editors). The Neovim, Emacs, Vim and Helix
 ones are tested in CI against real editors ([`editors/test`](../editors/test/run.sh)), and

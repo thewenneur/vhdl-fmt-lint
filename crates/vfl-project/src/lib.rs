@@ -27,7 +27,7 @@ pub use summary::{
 pub use verilog::{
     Documents, ToolSettings, VerilogFile, forget_project_files, include_dirs, included_files,
     module_key, parse_verilog, read_tool_settings, tool_settings, tool_settings_matter,
-    verilog_settings, verilog_standard, with_verilog_options,
+    verilog_settings, verilog_standard, with_verilog_documents, with_verilog_options,
 };
 
 use ignore::WalkBuilder;
@@ -311,8 +311,9 @@ pub fn collect_watched(root: &Path, config: &Config) -> Result<Vec<PathBuf>, ign
         .collect();
     files.extend(explicit::outside_sources(root, config, &tools, &extensions));
     // The headers of the include directories the walk did not see: those
-    // outside the root, or under an `exclude` pattern of the project.
-    for dir in include_dirs(root, config, false) {
+    // outside the root, or under an `exclude` pattern of the project. Those
+    // the tool files give are as the project last loaded them.
+    for dir in include_dirs(root, config) {
         let walk = WalkBuilder::new(&dir).require_git(false).build();
         files.extend(walk.flatten().map(ignore::DirEntry::into_path).filter(|p| {
             let extension = p.extension().and_then(|e| e.to_str());
@@ -707,5 +708,13 @@ mod tests {
         // Nothing of Verilog is watched when its files are not read.
         config.verilog.mode = vfl_config::VerilogMode::Off;
         assert!(watched(&config).is_empty());
+        config.verilog.mode = vfl_config::VerilogMode::Full;
+        // The include directories a tool file gives are watched once the
+        // project has read it.
+        touch(&dir.path().join("vendor/cells.svh"));
+        fs::write(root.join("files.f"), "+incdir+../vendor\ntop.sv\n").unwrap();
+        assert!(!watched(&config).contains(&PathBuf::from("vendor/cells.svh")));
+        read_tool_settings(&root, &config);
+        assert!(watched(&config).contains(&PathBuf::from("vendor/cells.svh")));
     }
 }

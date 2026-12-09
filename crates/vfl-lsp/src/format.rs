@@ -7,26 +7,30 @@ use std::path::{Path, PathBuf};
 
 use vfl_config::Config;
 use vfl_fmt::{Edit, FormatError};
-use vfl_project::{verilog_standard, with_verilog_options};
+use vfl_project::{Documents, verilog_standard, with_verilog_documents};
 
 /// Runs `vhdl`, or `verilog` with the parse options of the Verilog file at
 /// `path`, or `None` for a Verilog file without `[verilog]` `mode = "full"`.
 /// `root` gives the project directory include directories are relative
-/// to; it is only asked for Verilog files.
+/// to; it is only asked for Verilog files. `documents` has the files
+/// open in an editor, which a Verilog file may include: they are read
+/// as they are there.
 fn in_language<R>(
     path: Option<&Path>,
     config: &Config,
     root: impl FnOnce() -> PathBuf,
+    documents: Documents,
     vhdl: impl FnOnce() -> R,
     verilog: impl FnOnce(&vfl_verilog_syntax::Options) -> R,
 ) -> Option<R> {
     match path.and_then(|p| Some((p, verilog_standard(config, p)?))) {
         Some(_) if !config.verilog.full() => None,
-        Some((path, standard)) => Some(with_verilog_options(
+        Some((path, standard)) => Some(with_verilog_documents(
             path,
             config,
             &root(),
             standard,
+            documents,
             verilog,
         )),
         None => Some(vhdl()),
@@ -40,11 +44,13 @@ pub fn document(
     text: &str,
     config: &Config,
     root: impl FnOnce() -> PathBuf,
+    documents: Documents,
 ) -> Result<String, FormatError> {
     in_language(
         path,
         config,
         root,
+        documents,
         || vfl_fmt::format(text, &config.format, config.standard()),
         |options| vfl_fmt::format_verilog(text, &config.format, options),
     )
@@ -58,11 +64,13 @@ pub fn range(
     range: Range<usize>,
     config: &Config,
     root: impl FnOnce() -> PathBuf,
+    documents: Documents,
 ) -> Result<Vec<Edit>, FormatError> {
     in_language(
         path,
         config,
         root,
+        documents,
         || vfl_fmt::format_range(text, range.clone(), &config.format, config.standard()),
         |options| {
             vfl_fmt::format_ranges_verilog(
@@ -85,11 +93,13 @@ pub fn typed(
     ch: char,
     config: &Config,
     root: impl FnOnce() -> PathBuf,
+    documents: Documents,
 ) -> Result<Vec<Edit>, FormatError> {
     in_language(
         path,
         config,
         root,
+        documents,
         || vfl_fmt::format_typed(text, cursor, ch, &config.format, config.standard()),
         |options| vfl_fmt::format_typed_verilog(text, cursor, ch, &config.format, options),
     )

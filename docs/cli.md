@@ -390,8 +390,12 @@ client. It offers:
   definition, declaration, type definition and implementation, find references, document
   highlights and rename, for what a module, interface or package declares, what is
   imported from a package or named with it (`pkg::name`), the modules, ports and
-  parameters of instances, the signals and modports of an interface port, and included
-  files; all of them cross to VHDL and back where one language instantiates the other.
+  parameters of instances, the signals and modports of an interface port, the members
+  of a `struct`, what is named through an instance or a block (`u_sub.sig`,
+  `gen_a[0].t`), macros and their `` `define ``, and included files, also in the code
+  that an `` `ifdef `` leaves out; all of them cross to VHDL and back where one language
+  instantiates the other. Rename is refused, with the reason, where it could not change
+  every place: a name that a macro expands to, a `.name` or `.*` connection.
   The document symbols, the workspace symbols, selection ranges and linked editing of
   the name after `end` work there too;
 - go to implementation (an entity's architectures, the entity a component binds to, a

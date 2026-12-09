@@ -59,7 +59,7 @@ impl VerilogFile {
         standard: VerilogStandard,
         documents: Documents,
     ) -> Self {
-        let parse = with_options(&path, config, root, standard, documents, |options| {
+        let parse = with_verilog_documents(&path, config, root, standard, documents, |options| {
             vfl_verilog_syntax::parse_expanded(&text, options)
         });
         // What the file declares is read with its macros expanded.
@@ -393,14 +393,16 @@ pub fn with_verilog_options<R>(
     standard: VerilogStandard,
     f: impl FnOnce(&vfl_verilog_syntax::Options) -> R,
 ) -> R {
-    with_options(path, config, root, standard, &|_| None, f)
+    with_verilog_documents(path, config, root, standard, &|_| None, f)
 }
 
 /// The text of a file that is not to be read from disk, such as a
 /// document open in an editor.
 pub type Documents<'a> = &'a dyn Fn(&Path) -> Option<String>;
 
-fn with_options<R>(
+/// As [`with_verilog_options`], with the included files that `documents`
+/// has read from it rather than from disk.
+pub fn with_verilog_documents<R>(
     path: &Path,
     config: &Config,
     root: &Path,
@@ -504,14 +506,14 @@ fn read_project_file(
 /// The include directories of the Verilog files of the project at `root`:
 /// those of `config` and those its tool files give, for watching the
 /// headers in them. None when Verilog files are not read.
-pub fn include_dirs(root: &Path, config: &Config, tools: bool) -> Vec<PathBuf> {
+pub fn include_dirs(root: &Path, config: &Config) -> Vec<PathBuf> {
     if !config.verilog.loaded() {
         return Vec::new();
     }
     let mut dirs: Vec<PathBuf> = (config.verilog.include_dirs.iter())
         .map(|d| crate::explicit::clean(&root.join(d)))
         .collect();
-    if let Some(settings) = tool_settings(root).filter(|_| tools) {
+    if let Some(settings) = tool_settings(root) {
         dirs.extend(settings.files.iter().flat_map(|f| f.include_dirs.clone()));
     }
     dirs.sort();

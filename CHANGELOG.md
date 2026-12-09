@@ -8,16 +8,28 @@
   SystemVerilog files** (with `[verilog]` `mode = "full"`): for the signals, parameters,
   types, functions and blocks of a module, interface or package, for what is imported
   from a package or named as `pkg::name`, for the module, ports and parameters of an
-  instance, for the signals and modports of an interface port, and for an included file.
-  Go to declaration, type definition and implementation, selection ranges and linked
-  editing of the name after `end` work there too.
+  instance, for the signals and modports of an interface port, for the members of a
+  `struct` or `union` (`s.field`, and the keys of an assignment pattern whose type is
+  known), for what is named through an instance or a block (`u_sub.sig`, `gen_a[0].t`),
+  for the arguments a call names (`f(.n(1))`), for what a package exports and what
+  another file declares outside its units, and for an included file. The code that an
+  `` `ifdef `` leaves out is read too: its names are found, listed and renamed with the
+  rest. Go to declaration, type definition and implementation, selection ranges and
+  linked editing of the name after `end` work there too.
+- **Macros are names too**: hover shows the `` `define ``, go to definition goes to it
+  from a use or from an `` `ifdef ``, find references lists every use and test of the
+  macro, and rename changes them all when every file that names it is one of the
+  project. A place where a macro expands to a name is listed among the references of
+  that name.
 - **Navigation crosses between VHDL and Verilog in both directions**: from a Verilog
   instance to the VHDL entity and its ports, and find references on a module, entity,
   port or parameter lists the instances of both languages.
 - **Rename works for what Verilog declares**, from a Verilog file or from the VHDL that
   instantiates a module: the new name must be an identifier of the file's standard and
   not a keyword, and the rename is refused, with the reason, when the name is taken,
-  when a `.name` or `.*` connection or a macro names it.
+  when a `.name` or `.*` connection names it, when a macro expands to that very name,
+  or, for a member of a `struct`, when it is selected from something whose type vfl
+  cannot tell.
 - **Workspace symbols list the Verilog units** with the functions, tasks, types and
   parameters of packages.
 - **The outline of a Verilog file lists more**: labelled and `always` blocks, the names
@@ -27,10 +39,14 @@
 ### Changed
 
 - **Editing a Verilog header updates the files that include it**: they are read again
-  with the header as it is in the editor, saved or not, and the headers of the
-  `include_dirs` are watched for changes on disk.
+  with the header as it is in the editor, saved or not, once typing pauses and without
+  holding up the editor. Formatting a file reads the unsaved header too, and the headers
+  of the include directories, those of `include_dirs` and those the tool files give, are
+  watched for changes on disk.
 - **Names from packages are colored in Verilog files**: a name that is imported, named
-  as `pkg::name` or declared in an enclosing scope gets the color of its declaration.
+  as `pkg::name` or declared in an enclosing scope gets the color of its declaration,
+  also on the `import` line itself. Asking for the colors of a part of a file that has
+  not changed costs nothing more.
 - **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
   `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
   and interfaces apart from entities, and a port of a named type has a *Type* column.
