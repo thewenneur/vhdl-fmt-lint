@@ -325,5 +325,7 @@ fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRan
             }
         }
     }
+    // The instances in the code that an `` `ifdef `` leaves out.
+    out.extend(crate::verilog::nav::left_out(world, ids));
     Ok(out)
 }

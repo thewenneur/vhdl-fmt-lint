@@ -303,6 +303,8 @@ pub(crate) struct Nav<'w> {
     /// What the files declare outside their units, looked up by name so
     /// far.
     globals: RefCell<FxHashMap<String, Option<Symbol>>>,
+    /// Whether each file is one that another includes.
+    headers: OnceCell<Vec<bool>>,
 }
 
 impl<'w> Nav<'w> {
@@ -312,6 +314,7 @@ impl<'w> Nav<'w> {
             files: RefCell::default(),
             units: RefCell::default(),
             globals: RefCell::default(),
+            headers: OnceCell::new(),
         }
     }
 
@@ -508,13 +511,20 @@ impl<'w> Nav<'w> {
 
     /// What a file of the project declares as `name` outside its units:
     /// for a name that nothing the file sees declares, as the files of
-    /// one compilation unit see each other.
+    /// one compilation unit see each other. Not what a header declares,
+    /// which is for the files that include it.
     fn global(&self, name: &str) -> Option<Symbol> {
         if let Some(found) = self.globals.borrow().get(name) {
             return found.clone();
         }
         let verilog = &self.world.project.verilog;
-        let mut files = (0..verilog.len()).filter(|&i| verilog[i].text.contains(name));
+        let headers = self.headers.get_or_init(|| {
+            let includes = |f: &'w vfl_project::VerilogFile| (&*f.path, f.parse.includes());
+            let includes: Vec<(&Path, &[String])> = verilog.iter().map(includes).collect();
+            vfl_project::included_files(&includes)
+        });
+        let mut files =
+            (0..verilog.len()).filter(|&i| !headers[i] && verilog[i].text.contains(name));
         let found = files.find_map(|i| {
             let source = self.file(i);
             let found: Vec<&Decl> = (source.scope.named(name))
@@ -1028,8 +1038,13 @@ impl<'w> Nav<'w> {
                     let mut instances = instances.chain(f.binds.iter().map(|b| &b.instance));
                     instances.any(|i| Some(foreign_key(&i.module).as_str()) == entity)
                 };
+                // Or names it in code that an `` `ifdef `` leaves out.
+                let left_out = |f: &vfl_project::VerilogFile| {
+                    let name = entity.filter(|_| f.text.contains("`if"));
+                    name.is_some_and(|name| f.text.to_ascii_lowercase().contains(name))
+                };
                 (0..verilog.len())
-                    .filter(|&i| instantiates(&verilog[i]))
+                    .filter(|&i| instantiates(&verilog[i]) || left_out(&verilog[i]))
                     .collect()
             }
             Symbol::Macro { name, .. } => (0..verilog.len())
@@ -2123,6 +2138,30 @@ pub(crate) fn sites(world: &World, ids: &[DeclId], declarations: bool) -> Vec<Si
                 .filter(|o| declarations || !o.declaration)
                 .map(|o| (verilog[o.file].path.clone(), o.range)),
         );
+    }
+    out
+}
+
+/// The places that name the VHDL entities, ports and generics among
+/// `ids` in the code that the `` `ifdef ``s of the Verilog files leave
+/// out: the instances there and what they connect.
+pub(crate) fn left_out(world: &World, ids: &[DeclId]) -> Vec<(FileId, TextRange)> {
+    let verilog = &world.project.verilog;
+    if !verilog.iter().any(|f| f.text.contains("`if")) {
+        return Vec::new();
+    }
+    let nav = Nav::new(world);
+    let vhdl = |symbol: &Symbol| matches!(symbol, Symbol::Vhdl(_));
+    let mut out = Vec::new();
+    for symbol in ids.iter().filter_map(|id| nav.symbol_of(*id).filter(vhdl)) {
+        for found in nav.occurrences(&symbol, None) {
+            let root = &nav.file(found.file).root;
+            let token = root.token_at_offset(found.range.start()).right_biased();
+            let file = world.analysis.file_id(&verilog[found.file].path);
+            if let (Some(file), Some(K::INACTIVE)) = (file, token.map(|t| t.kind())) {
+                out.push((file, found.range));
+            }
+        }
     }
     out
 }

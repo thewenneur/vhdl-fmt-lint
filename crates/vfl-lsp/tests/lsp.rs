@@ -1186,6 +1186,27 @@ fn rename_reaches_verilog_instances_of_a_vhdl_entity() {
     assert!(renamed.contains("  stage #(.G(8)) u_a"), "{renamed}");
     assert!(renamed.contains("  stage u_b"), "{renamed}");
 
+    // An instance in code that an `` `ifdef `` leaves out is one too.
+    const LATE: &str = "module late (input logic clk, a, output logic y);\n\
+        `ifdef WITH_LEAF\n  leaf u_c (.clk(clk), .d(a), .q(y));\n`endif\nendmodule\n";
+    let late = url(&dir.path().join("late.sv"));
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": late, "languageId": "systemverilog", "version": 1, "text": LATE } }),
+    );
+    let edit = rename(&mut client, find(&leaf, VHDL_LEAF, "d : in", 0, 0), "data");
+    let renamed = apply(LATE, &edit, &late);
+    assert!(
+        renamed.contains("u_c (.clk(clk), .data(a), .q(y));"),
+        "{renamed}"
+    );
+    let edit = rename(
+        &mut client,
+        find(&leaf, VHDL_LEAF, "leaf is", 0, 0),
+        "stage",
+    );
+    assert!(apply(LATE, &edit, &late).contains("  stage u_c"));
+
     // `.clk` connects the signal of the port's name: not renamed blindly.
     let mut params = find(&leaf, VHDL_LEAF, "clk : in", 0, 0);
     params["newName"] = json!("clock");
