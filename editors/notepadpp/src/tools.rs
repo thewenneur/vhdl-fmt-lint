@@ -64,10 +64,6 @@ enum Action {
     Fix(QuickFix),
     /// Generate code from an entity, by qualified name.
     Generate(Kind, String),
-    /// The user's lint preset over `vfl.toml`, or none.
-    Preset(Option<Preset>),
-    /// The user's format style over `vfl.toml`, or none.
-    Style(Option<Style>),
     /// A line that goes nowhere, such as an instance of a vendor
     /// primitive.
     Nothing,
@@ -159,8 +155,6 @@ pub(crate) fn list_selected(n: &ScNotification) {
             apply_fix(here, fix);
         }
         Action::Generate(kind, entity) => generate_from(kind, &entity),
-        Action::Preset(preset) => crate::plugin::change_defaults(|s| s.lint_preset = preset),
-        Action::Style(style) => crate::plugin::change_defaults(|s| s.format_style = style),
         Action::Nothing => {}
     }
 }
@@ -858,75 +852,116 @@ fn insert_at_caret(here: &Here, text: &str) {
 
 // Settings without a `vfl.toml`, and the project's config file.
 
-/// A choice's label, marking the current one.
-fn choice(name: &str, current: bool) -> String {
-    if current {
-        format!("{name}  (current)")
-    } else {
-        name.to_owned()
-    }
-}
-
 /// What the "not set" choice of the user's own settings reads.
 const NOT_SET: &str = "not set (vfl.toml decides)";
 
-/// Asks for the user's lint preset, over `vfl.toml`.
-pub(crate) fn choose_preset() {
-    let current = with(|s| s.settings.get().lint_preset);
-    let items = std::iter::once(None)
-        .chain(Preset::ALL.into_iter().map(Some))
-        .map(|p| {
-            let name = p.map_or(NOT_SET, |p| p.name());
-            (choice(name, p == current), Action::Preset(p))
-        })
-        .collect();
-    show_list(&here(), items);
+/// The row the settings window opens on.
+#[derive(Clone, Copy)]
+pub(crate) enum Row {
+    Preset,
+    Style,
+    Format,
 }
 
-/// Asks for the user's format style, over `vfl.toml`.
-pub(crate) fn choose_style() {
-    let current = with(|s| s.settings.get().format_style);
-    let items = std::iter::once(None)
-        .chain(Style::ALL.into_iter().map(Some))
-        .map(|st| {
-            let name = st.map_or(NOT_SET, |st| st.name());
-            (choice(name, st == current), Action::Style(st))
-        })
-        .collect();
-    show_list(&here(), items);
-}
-
-/// Shows every `[format]` key of the user's settings to change, in a window.
-pub(crate) fn format_settings() {
+/// Shows the user's lint preset, format style and every `[format]` key, over
+/// `vfl.toml`, to change in one window. It needs no open file.
+pub(crate) fn my_settings(row: Row) {
     use crate::overrides::{apply, format_keys, get};
     let keys = format_keys();
     let mine = with(|s| s.mine.borrow().clone());
-    let settings = keys
-        .iter()
-        .map(|k| crate::win::Setting {
-            name: k.path.clone(),
-            choices: k.choices.clone(),
-            help: k.description.clone(),
-            value: get(&mine, &k.path),
-        })
-        .collect();
+    let current = with(|s| s.settings.get());
+    let named =
+        |name: &str, choices: Vec<&str>, help: &str, value: Option<&str>| crate::win::Setting {
+            name: name.into(),
+            choices: choices.into_iter().map(String::from).collect(),
+            help: help.into(),
+            value: value.map(String::from),
+        };
+    let mut settings = vec![
+        named(
+            "lint preset",
+            Preset::ALL.iter().map(|p| p.name()).collect(),
+            "Which rules are on: none (only syntax errors), recommended (likely bugs) or \
+             strict (every rule except naming conventions).",
+            current.lint_preset.map(Preset::name),
+        ),
+        named(
+            "format style",
+            Style::ALL.iter().map(|s| s.name()).collect(),
+            "A named set of format defaults: default, leading-comma, compact or classic. \
+             The format keys below win over it.",
+            current.format_style.map(Style::name),
+        ),
+    ];
+    settings.extend(keys.iter().map(|k| crate::win::Setting {
+        name: k.path.clone(),
+        choices: k.choices.clone(),
+        help: k.description.clone(),
+        value: get(&mine, &k.path),
+    }));
+    let preset = |v: &Option<String>| -> Result<Option<Preset>, String> {
+        v.as_deref()
+            .map(|v| {
+                Preset::ALL
+                    .into_iter()
+                    .find(|p| p.name() == v.trim_matches('"'))
+                    .ok_or_else(|| format!("lint preset: `{v}` is not a preset"))
+            })
+            .transpose()
+    };
+    let style = |v: &Option<String>| -> Result<Option<Style>, String> {
+        v.as_deref()
+            .map(|v| {
+                Style::ALL
+                    .into_iter()
+                    .find(|s| s.name() == v.trim_matches('"'))
+                    .ok_or_else(|| format!("format style: `{v}` is not a style"))
+            })
+            .transpose()
+    };
     let check = {
         let (keys, mine) = (keys.clone(), mine.clone());
-        Box::new(move |values: &[Option<String>]| apply(&mine, &keys, values).map(drop))
+        Box::new(move |values: &[Option<String>]| {
+            preset(&values[0])?;
+            style(&values[1])?;
+            apply(&mine, &keys, &values[2..]).map(drop)
+        })
+    };
+    let start = match row {
+        Row::Preset => 0,
+        Row::Style => 1,
+        Row::Format => 2,
     };
     let Some(values) = crate::win::settings_box(
         npp(),
-        "vfl: my format settings",
-        "Your own format settings, over each project's vfl.toml. Pick or type a value; \
-         not set: vfl.toml decides. Only Notepad++ uses them, saved in vfl_npp.toml.",
+        "vfl: my settings",
+        "Your own settings, over each project's vfl.toml. Pick or type a value; \
+         not set: vfl.toml decides. Only Notepad++ uses them (vfl_npp.ini, vfl_npp.toml).",
         NOT_SET,
         settings,
+        start,
         check,
     ) else {
         return;
     };
-    match apply(&mine, &keys, &values) {
-        Ok(table) => crate::plugin::set_mine(table),
+    let result = (|| {
+        Ok::<_, String>((
+            preset(&values[0])?,
+            style(&values[1])?,
+            apply(&mine, &keys, &values[2..])?,
+        ))
+    })();
+    match result {
+        Ok((lint_preset, format_style, table)) => {
+            with(|s| {
+                let mut settings = s.settings.get();
+                settings.lint_preset = lint_preset;
+                settings.format_style = format_style;
+                s.settings.set(settings);
+            });
+            crate::plugin::save_settings();
+            crate::plugin::set_mine(table);
+        }
         Err(why) => tell(&why),
     }
 }

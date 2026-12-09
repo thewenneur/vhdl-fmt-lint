@@ -634,7 +634,7 @@ thread_local! {
     static SETTINGS: std::cell::RefCell<Option<SettingsBox>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Shows `settings` to change, `not_set` naming the empty value. Their
+/// Shows `settings` to change, on row `start`, `not_set` naming the empty value. Their
 /// values once OK is pressed and `check` accepts them; `None` when
 /// cancelled.
 pub fn settings_box(
@@ -643,6 +643,7 @@ pub fn settings_box(
     intro: &str,
     not_set: &str,
     settings: Vec<Setting>,
+    start: usize,
     check: Check,
 ) -> Option<Vec<Option<String>>> {
     const LBS_NOTIFY: u32 = 0x1;
@@ -681,11 +682,12 @@ pub fn settings_box(
             (WS_TABSTOP, [343, 229, 50, 14], IDCANCEL, BUTTON, "Cancel"),
         ],
     );
+    let shown = start.min(settings.len().saturating_sub(1));
     SETTINGS.with(|b| {
         *b.borrow_mut() = Some(SettingsBox {
             settings,
             check,
-            shown: 0,
+            shown,
             filling: false,
             not_set: not_set.to_owned(),
             title: title.to_owned(),

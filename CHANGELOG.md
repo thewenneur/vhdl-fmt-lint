@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Notepad++: **My lint preset** and **My format style** open the settings window (on
+  their row) instead of a list at the caret, which could show nowhere.
+
 ## [0.19.0] - 2026-12-09
 
 ### Changed
