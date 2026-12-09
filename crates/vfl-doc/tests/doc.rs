@@ -1694,3 +1694,31 @@ fn verilog_transition_conditions_keep_their_grouping() {
         ["S0 -> S1 : (a || b) && c", "S1 -> S0 : (a || b) & c"]
     );
 }
+
+#[test]
+fn a_vhdl_entity_instantiated_from_verilog_is_an_entity() {
+    let (d, _) = loaded(&[
+        (
+            "leaf.vhd",
+            "entity leaf is port (clk : in bit); end;\narchitecture rtl of leaf is begin end;\n",
+        ),
+        (
+            "vtop.sv",
+            "module vtop (input logic clk);\n  leaf u_leaf (.clk(clk));\n  gone u_gone (.clk(clk));\nendmodule\n",
+        ),
+    ]);
+    let files = markdown(&d);
+    let page = file(&files, "work.vtop.md");
+    assert!(
+        page.contains("| `u_leaf` | [`leaf`](work.leaf.md) | entity |"),
+        "{page}"
+    );
+    // What the project does not declare is taken for a module.
+    assert!(page.contains("| `u_gone` | `gone` | module |"), "{page}");
+    // The module is named without an architecture where it is used.
+    let page = file(&files, "work.leaf.md");
+    assert!(
+        page.contains("- [`vtop`](work.vtop.md) as `u_leaf`"),
+        "{page}"
+    );
+}
