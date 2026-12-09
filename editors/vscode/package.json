@@ -761,6 +761,42 @@
           "scope": "window",
           "markdownDescription": "Your own `line_ending` (under `[format]` in `vfl.toml`), over the project's. `\"auto\"` keeps the line endings the file uses (LF for new files), `\"lf\"` or `\"crlf\"` converts. vfl's default: `\"auto\"`. Not set by default: the project's `vfl.toml` decides."
         },
+        "vfl.format.verilog.begin": {
+          "type": "string",
+          "enum": [
+            "",
+            "preserve",
+            "same-line",
+            "own-line"
+          ],
+          "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
+            "",
+            "",
+            ""
+          ],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Your own `verilog.begin` (under `[format]` in `vfl.toml`), over the project's. Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `\"same-line\"` (`if (x) begin`), `\"own-line\"` (on the next line, under the `if`) or `\"preserve\"` (where it is written). vfl's default: `\"preserve\"`. Not set by default: the project's `vfl.toml` decides."
+        },
+        "vfl.format.verilog.else": {
+          "type": "string",
+          "enum": [
+            "",
+            "preserve",
+            "same-line",
+            "own-line"
+          ],
+          "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
+            "",
+            "",
+            ""
+          ],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Your own `verilog.else` (under `[format]` in `vfl.toml`), over the project's. Where an `else` that follows `end` goes: `\"same-line\"` (`end else`), `\"own-line\"` or `\"preserve\"`. vfl's default: `\"preserve\"`. Not set by default: the project's `vfl.toml` decides."
+        },
         "vfl.format.align.port_colon": {
           "type": "boolean",
           "default": null,
