@@ -142,13 +142,16 @@ commands when the plugin is upgraded.
 | Check for updates now | Installs a newer release now, or says why it could not (offline, proxy, ...) or that this one is the latest. |
 | My lint preset (over vfl.toml)... | Lists the lint presets (`none`, `recommended`, `strict`) for your own work, over the `vfl.toml` of the project; **not set** by default, so `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. |
 | My format style (over vfl.toml)... | Lists the format styles (`default`, `leading-comma`, `compact`, `classic`) the same way; **not set** by default. |
+| My format settings (over vfl.toml)... | Opens a window with every `[format]` key of `vfl.toml` (alignment, `declaration_case`, `blank_lines` ranges included), each **not set** by default. Pick a value from the list, or type one (`3`, `{ min = 0, max = 1 }`); the key's help shows next to it, and OK checks the values. Saved in `vfl_npp.toml`, over the `vfl.toml` of every project. The style is the menu entry above. |
+| My settings file (over vfl.toml) | Opens `plugins\Config\vfl_npp.toml`, your own settings over each project's `vfl.toml`: any `vfl.toml` key works there (lint rules and their options, naming, ...), and saving it applies it. The format settings window writes the same file, without its comments. The two menu entries above win over the file for the lint preset and format style. |
 | Reload project | Re-reads the whole project from disk. Changed files are normally picked up by themselves, so this is rarely needed. |
 | Go to implementation | Opens the architectures of the entity at the caret, the entity a component binds to, the body of a package, or the body of a subprogram; lists them when there are several. |
 | Go to type definition | Opens the declaration of the type of the object, port, record element or function at the caret. |
 | Show call hierarchy | For a subprogram at the caret, lists what calls it (subprograms and processes) and what it calls. For an entity, component or architecture, lists the architectures that instantiate it, with how many times, and what it instantiates. Choosing one opens the call or instance. |
 | Expand selection | Grows the selection to the name, expression, statement, declaration or unit around it; repeat to grow it further. |
 
-The settings are kept in `plugins\Config\vfl_npp.ini`. Problems in `vfl.toml` are
+The settings are kept in `plugins\Config\vfl_npp.ini`, and your settings over `vfl.toml`
+in `plugins\Config\vfl_npp.toml`. Problems in `vfl.toml` are
 shown in a message box, once per problem.
 
 The documentation is made from the files on disk, so save the file first; it is only

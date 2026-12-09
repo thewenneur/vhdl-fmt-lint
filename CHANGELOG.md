@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Every `vfl.toml` key can be overridden from every editor.** VS Code has a setting per
+  `[format]` key (`vfl.format.keyword_case`, `vfl.format.align.assignment`,
+  `vfl.format.blank_lines.before_begin`, ...) and `vfl.config` for any other key.
+  Notepad++ has **My format settings (over vfl.toml)...**, a window listing each `[format]`
+  key with its help, and **My settings file (over vfl.toml)**, a `vfl_npp.toml` for any
+  key, applied on save. Zed and other LSP clients already took any key under `config`.
+
 ## [0.18.3] - 2026-12-08
 
 ### Fixed

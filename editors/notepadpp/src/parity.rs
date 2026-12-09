@@ -120,6 +120,8 @@ pub const FEATURES: &[(&str, &[&str])] = &[
         &[
             "My lint preset (over vfl.toml)...",
             "My format style (over vfl.toml)...",
+            "My format settings (over vfl.toml)...",
+            "My settings file (over vfl.toml)",
         ],
     ),
 ];

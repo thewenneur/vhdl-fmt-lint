@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+### Added
+
+- A setting per `[format]` key of `vfl.toml` (`vfl.format.<key>`, not set by default), and
+  `vfl.config` for any other key, each winning over the project's `vfl.toml` in your editor
+  only.
+
 ## [0.18.3] - 2026-12-08
 
 No changes to the extension itself; it follows vfl 0.18.3.

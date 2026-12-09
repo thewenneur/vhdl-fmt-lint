@@ -46,7 +46,8 @@ The extension starts, in order:
 
 Your own lint preset (`none`, `recommended`, `strict`) and format style (`default`,
 `leading-comma`, `compact`, `classic`) can go in the settings, as `vfl.toml` keys under
-`config` (any other `vfl.toml` key works too). They win over the project's `vfl.toml` for
+`config`, and so can any other `vfl.toml` key: every `[format]` key (`align`,
+`declaration_case` and `blank_lines` included), lint rules and their options, naming... They win over the project's `vfl.toml` for
 the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`.
 
 ```json
@@ -54,15 +55,17 @@ the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`
   "lsp": {
     "vfl": {
       "initialization_options": {
-        "config": { "lint": { "preset": "strict" }, "format": { "style": "compact" } }
+        "config": {
+          "lint": { "preset": "strict" },
+          "format": { "style": "compact", "keyword_case": "upper", "align": { "assignment": false } }
+        }
       }
     }
   }
 }
 ```
 
-A project's `vfl.toml` replaces them, so that it is linted and formatted the same for
-everyone. To write one from the settings in effect, run the code action **Generate project
+They win over a project's `vfl.toml` key by key, in Zed only. To write a `vfl.toml` from the settings in effect, run the code action **Generate project
 config (vfl.toml) from the settings in effect** (offered while the project has no
 `vfl.toml`).
 

@@ -447,87 +447,93 @@ thread_local! {
     static INPUT: std::cell::RefCell<Option<Vec<u16>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Asks for one line of text. `None` when cancelled.
-pub fn input_box(owner: Hwnd, title: &str, prompt: &str, initial: &str) -> Option<String> {
-    const WS_POPUP: u32 = 0x8000_0000;
-    const WS_CHILD: u32 = 0x4000_0000;
-    const WS_VISIBLE: u32 = 0x1000_0000;
-    const WS_CAPTION: u32 = 0x00C0_0000;
-    const WS_SYSMENU: u32 = 0x0008_0000;
-    const WS_BORDER: u32 = 0x0080_0000;
-    const WS_TABSTOP: u32 = 0x0001_0000;
-    const DS_MODALFRAME: u32 = 0x80;
-    const DS_SETFONT: u32 = 0x40;
-    const DS_CENTER: u32 = 0x800;
-    const ES_AUTOHSCROLL: u32 = 0x80;
-    const BS_DEFPUSHBUTTON: u32 = 0x1;
-    const BUTTON: u16 = 0x80;
-    const EDIT: u16 = 0x81;
-    const STATIC: u16 = 0x82;
+const WS_POPUP: u32 = 0x8000_0000;
+const WS_CHILD: u32 = 0x4000_0000;
+const WS_VISIBLE: u32 = 0x1000_0000;
+const WS_CAPTION: u32 = 0x00C0_0000;
+const WS_SYSMENU: u32 = 0x0008_0000;
+const WS_BORDER: u32 = 0x0080_0000;
+const WS_VSCROLL: u32 = 0x0020_0000;
+const WS_TABSTOP: u32 = 0x0001_0000;
+const DS_MODALFRAME: u32 = 0x80;
+const DS_SETFONT: u32 = 0x40;
+const DS_CENTER: u32 = 0x800;
+const ES_AUTOHSCROLL: u32 = 0x80;
+const BS_DEFPUSHBUTTON: u32 = 0x1;
+const BUTTON: u16 = 0x80;
+const EDIT: u16 = 0x81;
+const STATIC: u16 = 0x82;
+const LISTBOX: u16 = 0x83;
+const COMBOBOX: u16 = 0x85;
+const WM_INITDIALOG: u32 = 0x110;
+const WM_COMMAND: u32 = 0x111;
 
+/// One control of a dialog template: style, x, y, width, height in dialog
+/// units, id, class, text.
+type Item<'a> = (u32, [u16; 4], i32, u16, &'a str);
+
+/// A dialog template in memory, since the plugin has no resource file.
+fn template(title: &str, size: [u16; 2], items: &[Item]) -> Vec<u32> {
     let mut t: Vec<u16> = Vec::new();
     let push_u32 = |t: &mut Vec<u16>, v: u32| {
         t.push(v as u16);
         t.push((v >> 16) as u16);
     };
     let push_str = |t: &mut Vec<u16>, s: &str| t.extend(s.encode_utf16().chain(Some(0)));
-    let align = |t: &mut Vec<u16>| {
-        if t.len() % 2 == 1 {
-            t.push(0);
-        }
-    };
     push_u32(
         &mut t,
         WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT | DS_CENTER,
     );
     push_u32(&mut t, 0);
-    t.push(4); // items
-    t.extend([0, 0, 240, 62]); // x, y, width, height in dialog units
+    t.push(items.len() as u16);
+    t.extend([0, 0, size[0], size[1]]);
     t.push(0); // no menu
     t.push(0); // default class
     push_str(&mut t, title);
     t.push(9); // font size
     push_str(&mut t, "Segoe UI");
-    let item = |t: &mut Vec<u16>, style: u32, rect: [u16; 4], id: i32, class: u16, text: &str| {
-        align(t);
-        push_u32(t, style | WS_CHILD | WS_VISIBLE);
-        push_u32(t, 0);
+    for &(style, rect, id, class, text) in items {
+        if t.len() % 2 == 1 {
+            t.push(0);
+        }
+        push_u32(&mut t, style | WS_CHILD | WS_VISIBLE);
+        push_u32(&mut t, 0);
         t.extend(rect);
         t.push(id as u16);
         t.extend([0xFFFF, class]);
-        push_str(t, text);
+        push_str(&mut t, text);
         t.push(0); // no creation data
-    };
-    item(&mut t, 0, [7, 7, 226, 10], -1, STATIC, prompt);
-    item(
-        &mut t,
-        WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
-        [7, 19, 226, 13],
-        EDIT_ID,
-        EDIT,
-        "",
-    );
-    item(
-        &mut t,
-        WS_TABSTOP | BS_DEFPUSHBUTTON,
-        [129, 40, 50, 14],
-        IDOK,
-        BUTTON,
-        "OK",
-    );
-    item(
-        &mut t,
-        WS_TABSTOP,
-        [183, 40, 50, 14],
-        IDCANCEL,
-        BUTTON,
-        "Cancel",
-    );
+    }
     // DWORD-aligned, as Windows requires.
-    let words: Vec<u32> = t
-        .chunks(2)
+    t.chunks(2)
         .map(|c| c[0] as u32 | (c.get(1).copied().unwrap_or(0) as u32) << 16)
-        .collect();
+        .collect()
+}
+
+/// Asks for one line of text. `None` when cancelled.
+pub fn input_box(owner: Hwnd, title: &str, prompt: &str, initial: &str) -> Option<String> {
+    let words = template(
+        title,
+        [240, 62],
+        &[
+            (0, [7, 7, 226, 10], -1, STATIC, prompt),
+            (
+                WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
+                [7, 19, 226, 13],
+                EDIT_ID,
+                EDIT,
+                "",
+            ),
+            (
+                WS_TABSTOP | BS_DEFPUSHBUTTON,
+                [129, 40, 50, 14],
+                IDOK,
+                BUTTON,
+                "OK",
+            ),
+            (WS_TABSTOP, [183, 40, 50, 14], IDCANCEL, BUTTON, "Cancel"),
+        ],
+    );
 
     INPUT.with(|i| *i.borrow_mut() = Some(initial.encode_utf16().chain(Some(0)).collect()));
     // SAFETY: the template is well formed and outlives the modal call;
@@ -556,8 +562,6 @@ unsafe extern "system" fn input_proc(
     wparam: usize,
     _lparam: isize,
 ) -> isize {
-    const WM_INITDIALOG: u32 = 0x110;
-    const WM_COMMAND: u32 = 0x111;
     const EM_SETSEL: u32 = 0xB1;
     match msg {
         WM_INITDIALOG => {
@@ -593,6 +597,281 @@ unsafe extern "system" fn input_proc(
         }
         _ => 0,
     }
+}
+
+// A list of settings, each picked from a list or typed.
+
+const LIST_ID: i32 = 110;
+const VALUE_ID: i32 = 111;
+const HELP_ID: i32 = 112;
+const CLEAR_ID: i32 = 113;
+
+/// One setting of [`settings_box`].
+pub struct Setting {
+    pub name: String,
+    /// The values to pick from; any other can be typed.
+    pub choices: Vec<String>,
+    pub help: String,
+    /// `None`: not set.
+    pub value: Option<String>,
+}
+
+/// Says whether the values are acceptable, or why not.
+pub type Check = Box<dyn Fn(&[Option<String>]) -> Result<(), String>>;
+
+struct SettingsBox {
+    settings: Vec<Setting>,
+    check: Check,
+    /// The setting the value box shows.
+    shown: usize,
+    /// Filling the value box: its changes are not the user's.
+    filling: bool,
+    not_set: String,
+    title: String,
+}
+
+thread_local! {
+    static SETTINGS: std::cell::RefCell<Option<SettingsBox>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Shows `settings` to change, `not_set` naming the empty value. Their
+/// values once OK is pressed and `check` accepts them; `None` when
+/// cancelled.
+pub fn settings_box(
+    owner: Hwnd,
+    title: &str,
+    intro: &str,
+    not_set: &str,
+    settings: Vec<Setting>,
+    check: Check,
+) -> Option<Vec<Option<String>>> {
+    const LBS_NOTIFY: u32 = 0x1;
+    const LBS_NOINTEGRALHEIGHT: u32 = 0x100;
+    const CBS_DROPDOWN: u32 = 0x2;
+    const CBS_AUTOHSCROLL: u32 = 0x40;
+    let words = template(
+        title,
+        [400, 250],
+        &[
+            (0, [7, 7, 386, 18], -1, STATIC, intro),
+            (
+                WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                [7, 28, 220, 196],
+                LIST_ID,
+                LISTBOX,
+                "",
+            ),
+            (0, [234, 28, 159, 10], -1, STATIC, "Value:"),
+            (
+                WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                [234, 40, 159, 120],
+                VALUE_ID,
+                COMBOBOX,
+                "",
+            ),
+            (0, [234, 60, 159, 164], HELP_ID, STATIC, ""),
+            (WS_TABSTOP, [7, 229, 60, 14], CLEAR_ID, BUTTON, "Clear all"),
+            (
+                WS_TABSTOP | BS_DEFPUSHBUTTON,
+                [289, 229, 50, 14],
+                IDOK,
+                BUTTON,
+                "OK",
+            ),
+            (WS_TABSTOP, [343, 229, 50, 14], IDCANCEL, BUTTON, "Cancel"),
+        ],
+    );
+    SETTINGS.with(|b| {
+        *b.borrow_mut() = Some(SettingsBox {
+            settings,
+            check,
+            shown: 0,
+            filling: false,
+            not_set: not_set.to_owned(),
+            title: title.to_owned(),
+        })
+    });
+    // SAFETY: the template is well formed and outlives the modal call;
+    // the dialog procedure only touches its own controls.
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            GetModuleHandleW(std::ptr::null()),
+            words.as_ptr().cast(),
+            owner,
+            Some(settings_proc),
+            0,
+        )
+    };
+    let state = SETTINGS.with(|b| b.borrow_mut().take())?;
+    (result == IDOK as isize).then(|| state.settings.into_iter().map(|s| s.value).collect())
+}
+
+fn row(setting: &Setting) -> Vec<u16> {
+    let text = match &setting.value {
+        Some(value) => format!("{} = {value}", setting.name),
+        None => setting.name.clone(),
+    };
+    wide(&text)
+}
+
+/// The text of a dialog control.
+fn item_text(dialog: Hwnd, id: i32) -> String {
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: the buffer holds 1024 characters.
+    let len = unsafe { GetDlgItemTextW(dialog, id, buffer.as_mut_ptr(), 1024) } as usize;
+    String::from_utf16_lossy(&buffer[..len.min(1024)])
+}
+
+/// Shows setting `i` in the value box and its help.
+fn show_setting(dialog: Hwnd, b: &mut SettingsBox, i: usize) {
+    const CB_ADDSTRING: u32 = 0x143;
+    const CB_RESETCONTENT: u32 = 0x14B;
+    b.shown = i;
+    b.filling = true;
+    let setting = &b.settings[i];
+    // SAFETY: plain calls on the dialog's own controls, with NUL-terminated text.
+    unsafe {
+        let combo = GetDlgItem(dialog, VALUE_ID);
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        for choice in std::iter::once(&b.not_set).chain(&setting.choices) {
+            let text = wide(choice);
+            SendMessageW(combo, CB_ADDSTRING, 0, text.as_ptr() as isize);
+        }
+        let value = wide(setting.value.as_deref().unwrap_or(&b.not_set));
+        SetDlgItemTextW(dialog, VALUE_ID, value.as_ptr());
+        let help = wide(&format!("{}\n\n{}", setting.name, setting.help));
+        SetDlgItemTextW(dialog, HELP_ID, help.as_ptr());
+    }
+    b.filling = false;
+}
+
+/// Puts the value box's text into the shown setting, and its row.
+fn take_value(dialog: Hwnd, b: &mut SettingsBox, text: String) {
+    const LB_DELETESTRING: u32 = 0x182;
+    const LB_INSERTSTRING: u32 = 0x181;
+    const LB_SETCURSEL: u32 = 0x186;
+    let text = text.trim();
+    let i = b.shown;
+    b.settings[i].value = (!text.is_empty() && text != b.not_set).then(|| text.to_owned());
+    let row = row(&b.settings[i]);
+    // SAFETY: plain calls on the dialog's own list, with NUL-terminated text.
+    unsafe {
+        let list = GetDlgItem(dialog, LIST_ID);
+        SendMessageW(list, LB_DELETESTRING, i, 0);
+        SendMessageW(list, LB_INSERTSTRING, i, row.as_ptr() as isize);
+        SendMessageW(list, LB_SETCURSEL, i, 0);
+    }
+}
+
+unsafe extern "system" fn settings_proc(
+    dialog: Hwnd,
+    msg: u32,
+    wparam: usize,
+    _lparam: isize,
+) -> isize {
+    const LB_ADDSTRING: u32 = 0x180;
+    const LB_RESETCONTENT: u32 = 0x184;
+    const LB_SETCURSEL: u32 = 0x186;
+    const LB_GETCURSEL: u32 = 0x188;
+    const LBN_SELCHANGE: usize = 1;
+    const CBN_SELCHANGE: usize = 1;
+    const CBN_EDITCHANGE: usize = 5;
+    const CB_GETCURSEL: u32 = 0x147;
+    const CB_GETLBTEXT: u32 = 0x148;
+    let fill = |b: &mut SettingsBox| {
+        // SAFETY: plain calls on the dialog's own list, with NUL-terminated text.
+        unsafe {
+            let list = GetDlgItem(dialog, LIST_ID);
+            SendMessageW(list, LB_RESETCONTENT, 0, 0);
+            for setting in &b.settings {
+                let row = row(setting);
+                SendMessageW(list, LB_ADDSTRING, 0, row.as_ptr() as isize);
+            }
+            SendMessageW(list, LB_SETCURSEL, b.shown, 0);
+        }
+        let shown = b.shown;
+        show_setting(dialog, b, shown);
+    };
+    SETTINGS.with(|cell| {
+        // Busy: a message sent while one is handled (a message box, or a
+        // control notifying of its own change).
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return 0;
+        };
+        let Some(b) = guard.as_mut() else {
+            return 0;
+        };
+        match msg {
+            WM_INITDIALOG => {
+                fill(b);
+                1
+            }
+            WM_COMMAND => {
+                let (id, code) = ((wparam & 0xFFFF) as i32, (wparam >> 16) & 0xFFFF);
+                match (id, code) {
+                    (LIST_ID, LBN_SELCHANGE) => {
+                        // SAFETY: a plain call on the dialog's own list.
+                        let i = unsafe {
+                            SendMessageW(GetDlgItem(dialog, LIST_ID), LB_GETCURSEL, 0, 0)
+                        };
+                        if i >= 0 && (i as usize) < b.settings.len() {
+                            show_setting(dialog, b, i as usize);
+                        }
+                    }
+                    (VALUE_ID, CBN_EDITCHANGE) if !b.filling => {
+                        let text = item_text(dialog, VALUE_ID);
+                        take_value(dialog, b, text);
+                    }
+                    (VALUE_ID, CBN_SELCHANGE) if !b.filling => {
+                        let mut buffer = vec![0u16; 1024];
+                        // SAFETY: choices are far shorter than the buffer.
+                        let text = unsafe {
+                            let combo = GetDlgItem(dialog, VALUE_ID);
+                            let at = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+                            if at < 0 {
+                                return 0;
+                            }
+                            let len = SendMessageW(
+                                combo,
+                                CB_GETLBTEXT,
+                                at as usize,
+                                buffer.as_mut_ptr() as isize,
+                            );
+                            String::from_utf16_lossy(&buffer[..len.clamp(0, 1023) as usize])
+                        };
+                        take_value(dialog, b, text);
+                    }
+                    (CLEAR_ID, _) => {
+                        for setting in &mut b.settings {
+                            setting.value = None;
+                        }
+                        fill(b);
+                    }
+                    (IDOK, _) => {
+                        let values: Vec<Option<String>> =
+                            b.settings.iter().map(|s| s.value.clone()).collect();
+                        if let Err(e) = (b.check)(&values) {
+                            let (text, caption) = (wide(&e), wide(&b.title));
+                            // SAFETY: both strings are NUL-terminated.
+                            unsafe {
+                                MessageBoxW(dialog, text.as_ptr(), caption.as_ptr(), MB_ICONWARNING)
+                            };
+                            return 1;
+                        }
+                        // SAFETY: ends this modal dialog.
+                        unsafe { EndDialog(dialog, IDOK as isize) };
+                    }
+                    (IDCANCEL, _) => {
+                        // SAFETY: ends this modal dialog.
+                        unsafe { EndDialog(dialog, IDCANCEL as isize) };
+                    }
+                    _ => return 0,
+                }
+                1
+            }
+            _ => 0,
+        }
+    })
 }
 
 #[link(name = "kernel32")]

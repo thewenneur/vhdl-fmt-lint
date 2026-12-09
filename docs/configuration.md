@@ -55,8 +55,10 @@ outer file: an inner `exclude = ["a/**"]` replaces an outer `exclude`, it does n
 
 ### Editor settings
 
-An editor can set `vfl.toml` keys of its own: the lint preset and format style of the VS
-Code, Notepad++ and Zed integrations, or any key passed by another LSP client (see
+An editor can set any `vfl.toml` key of its own: in VS Code, a setting per `[format]` key
+(`vfl.format.<key>`), `vfl.lint.preset`, and `vfl.config` for any other key; in Notepad++,
+the **My format settings** window and the **My settings file** (`vfl_npp.toml`); in Zed and
+other LSP clients, `config` in the initialization options (see
 [editors.md](editors.md#editor-settings)). They are empty by default. Each key the editor
 sets wins over the config files, which give every other key: an editor that sets only
 `[lint] preset = "strict"` keeps the project's `[format]` and `[lint.rules]`. A format
@@ -93,9 +95,10 @@ they work, from their editor's settings, without touching the shared file:
    warnings too, `info` for any finding. A partly staged file is not rewritten;
    its staged content must already be formatted. `git commit --no-verify` skips the hook.
 
-4. While working, each member picks their own lint preset or format style in the editor
-   (`vfl.lint.preset` and `vfl.format.style` in VS Code, **My lint preset** and **My format
-   style** in Notepad++, `config` in the initialization options elsewhere). They change only
+4. While working, each member picks their own settings in the editor: any `vfl.toml` key
+   (`vfl.lint.preset`, `vfl.format.<key>` and `vfl.config` in VS Code, **My lint preset**,
+   **My format style**, **My format settings** and **My settings file** in Notepad++,
+   `config` in the initialization options elsewhere). They change only
    what that member sees, never the shared file. **Format Document** formats in the
    member's style; formatting in the team's style before a commit is `vfl fmt` on the
    command line, or clearing the editor's format style.
@@ -1194,6 +1197,6 @@ parameters = true
 port_types = false
 ```
 
-Editor settings (the path to `vfl`, tracing, and your own lint preset and format style over
-the config file) belong to the editor integration, not to `vfl.toml`; see the [VS Code extension](../editors/vscode/README.md) and the
+Editor settings (the path to `vfl`, tracing, and your own `vfl.toml` keys over the config
+file) belong to the editor integration, not to `vfl.toml`; see the [VS Code extension](../editors/vscode/README.md) and the
 [Notepad++ plugin](../editors/notepadpp/README.md).

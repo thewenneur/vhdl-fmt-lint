@@ -896,6 +896,57 @@ pub(crate) fn choose_style() {
     show_list(&here(), items);
 }
 
+/// Shows every `[format]` key of the user's settings to change, in a window.
+pub(crate) fn format_settings() {
+    use crate::overrides::{apply, format_keys, get};
+    let keys = format_keys();
+    let mine = with(|s| s.mine.borrow().clone());
+    let settings = keys
+        .iter()
+        .map(|k| crate::win::Setting {
+            name: k.path.clone(),
+            choices: k.choices.clone(),
+            help: k.description.clone(),
+            value: get(&mine, &k.path),
+        })
+        .collect();
+    let check = {
+        let (keys, mine) = (keys.clone(), mine.clone());
+        Box::new(move |values: &[Option<String>]| apply(&mine, &keys, values).map(drop))
+    };
+    let Some(values) = crate::win::settings_box(
+        npp(),
+        "vfl: my format settings",
+        "Your own format settings, over each project's vfl.toml. Pick or type a value; \
+         not set: vfl.toml decides. Only Notepad++ uses them, saved in vfl_npp.toml.",
+        NOT_SET,
+        settings,
+        check,
+    ) else {
+        return;
+    };
+    match apply(&mine, &keys, &values) {
+        Ok(table) => crate::plugin::set_mine(table),
+        Err(why) => tell(&why),
+    }
+}
+
+/// Opens `vfl_npp.toml`, the user's settings over `vfl.toml` (any key),
+/// with an example the first time. Saving it applies it.
+pub(crate) fn open_settings_file() {
+    let Some(path) = crate::plugin::mine_path() else {
+        tell("Notepad++ gave no plugin config folder.");
+        return;
+    };
+    if !path.exists()
+        && let Err(err) = std::fs::write(&path, crate::overrides::TEMPLATE)
+    {
+        tell(&format!("Could not write {}: {err}.", path.display()));
+        return;
+    }
+    open(&path);
+}
+
 /// Writes the settings in effect at the root of the current file's project
 /// (its `vfl.toml` under the lint preset and format style of this menu) to
 /// the project's `vfl.toml`, and opens it.

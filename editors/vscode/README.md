@@ -119,6 +119,8 @@ from the release of the extension's version).
 | `vfl.server.extraEnv` | `{}` | Extra environment variables for the server. |
 | `vfl.lint.preset` | `""` (not set) | Your own lint preset, over the project's `vfl.toml`: `none`, `recommended` or `strict`. |
 | `vfl.format.style` | `""` (not set) | Your own format style, over the project's `vfl.toml`: `default`, `leading-comma`, `compact` or `classic`. |
+| `vfl.format.<key>` | not set | Your own value of each `[format]` key of `vfl.toml`, over the project's: `vfl.format.keyword_case`, `vfl.format.align.assignment`, `vfl.format.declaration_case.signal`, `vfl.format.blank_lines.before_begin` (a number or `{ "min": 0, "max": 1 }`), ... Search `vfl.format` in the Settings editor for all of them. |
+| `vfl.config` | `{}` | Any other `vfl.toml` key of your own, over the project's, as JSON: `{ "lint": { "rules": { "style/line-length": { "level": "warning", "max": 100 } } } }`. The settings above win over it. |
 | `vfl.format.onType` | `false` | Format the line you just finished as you type (`;` or Enter). |
 | `vfl.inlayHints.ports`, `.generics`, `.parameters` | `true` | Inlay hints with the formal name before positional port map, generic map and call actuals. |
 | `vfl.inlayHints.portTypes` | `false` | Inlay hints with the mode and type of the port after each port map actual. |
@@ -130,11 +132,12 @@ The `vfl.inlayHints.*` settings you set win over `[lsp.inlay_hints]` in a projec
 `vfl.toml`; those you leave alone follow it. `editor.inlayHints.enabled` turns all inlay
 hints off, or shows them only while Ctrl+Alt is held.
 
-`vfl.lint.preset` and `vfl.format.style` are not set by default, so the project's
+`vfl.lint.preset`, `vfl.format.*` and `vfl.config` are not set by default, so the project's
 `vfl.toml` decides. Set one and it wins over `vfl.toml` for that key, in your editor only:
 the command line, CI and git hooks keep checking the team's `vfl.toml` (see
 [Team work](../../docs/configuration.md#team-work)). To share the settings in effect with
-the project, run `vfl: Generate Project Config (vfl.toml)`.
+the project, run `vfl: Generate Project Config (vfl.toml)`. A check box setting
+(`vfl.format.use_tabs`, ...) goes back to not set with **Reset Setting** in its gear menu.
 
 The extension makes itself the default formatter for VHDL. To
 format and fix on save:
