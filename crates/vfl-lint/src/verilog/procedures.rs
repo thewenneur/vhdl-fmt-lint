@@ -534,6 +534,13 @@ fn latches(unit: &Unit, procedure: &Procedure, body: &SyntaxNode, out: &mut Vec<
     }
 }
 
+/// Whether a combinational block assigns a variable on some paths only.
+pub fn infers_latch(unit: &Unit, procedure: &Procedure, body: &SyntaxNode) -> bool {
+    let mut found = Vec::new();
+    latches(unit, procedure, body, &mut found);
+    !found.is_empty()
+}
+
 /// Whether nothing outside a block reads `name`: a temporary whose old
 /// value is never seen, which synthesis does not hold in a latch.
 fn temporary(unit: &Unit, name: &str, block: TextRange) -> bool {

@@ -61,7 +61,7 @@ impl Linear {
         out
     }
 
-    fn scale(&self, by: i64) -> Linear {
+    pub fn scale(&self, by: i64) -> Linear {
         let mut out = self.clone();
         out.constant = out.constant.saturating_mul(by);
         for f in out.terms.values_mut() {
@@ -254,6 +254,11 @@ fn dimension(unit: &Unit, dimension: &SyntaxNode) -> Option<Linear> {
         [size] => constant(unit, size, 0),
         _ => None,
     }
+}
+
+/// The number of elements of `[msb:lsb]`, when it is a number.
+pub fn elements(unit: &Unit, node: &SyntaxNode) -> Option<i64> {
+    dimension(unit, node)?.as_constant()
 }
 
 /// The number of bits of a data type's packed part: `logic [7:0]` is 8,

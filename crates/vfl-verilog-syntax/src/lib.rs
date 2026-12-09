@@ -311,6 +311,13 @@ impl Parse {
     }
 }
 
+/// Whether a syntax error is an end label that names another construct
+/// (`begin : a ... end : b`): the one error that leaves the tree whole,
+/// so that the rules that need the meaning of the code still run.
+pub fn is_label_mismatch(error: &SyntaxError) -> bool {
+    error.message.starts_with(grammar::LABEL_MISMATCH)
+}
+
 /// Parses a whole file with no predefined macros, without reading included
 /// files.
 pub fn parse(text: &str, standard: Standard) -> Parse {

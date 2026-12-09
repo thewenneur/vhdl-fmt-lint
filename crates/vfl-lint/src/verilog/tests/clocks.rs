@@ -317,3 +317,86 @@ endmodule
         ["combinational loop with no register on the way: `x1` -> `x2` -> `x3` -> `x1`"]
     );
 }
+
+#[test]
+fn loops_of_one_signal_and_of_bits() {
+    check(
+        "module m (input logic [3:0] a, input logic b, output logic [3:0] y, output logic z);
+    logic self, kept, w, u;
+    logic [3:0] c, d, e, f, g, h, k;
+    // A signal made from itself.
+    assign self = self & b; // expect: sema/combinational-loop
+    wire held = b ? a[0] : held; // expect: sema/combinational-loop
+    // A block reads what it assigned before, or what a latch keeps.
+    always_comb begin
+        kept = b;
+        kept = kept ^ a[0];
+        kept ^= a[1];
+    end
+    always_latch if (b) w = w ^ a[0];
+    // The bits of a vector in turn: a chain.
+    assign c[0] = b;
+    assign c[1] = c[0] & a[1];
+    assign c[2] = c[1] & a[2];
+    assign c[3] = c[2] & a[3];
+    // A bit made from itself, alone or through the whole vector.
+    assign d[0] = d[0] | b; // expect: sema/combinational-loop
+    assign d[1] = b;
+    assign e[0] = u; // expect: sema/combinational-loop
+    assign e[3:1] = a[3:1];
+    assign u = |e;
+    // A vector assigned whole: which of its bits a bit of it is made
+    // from is not known.
+    assign f = {f[2:0], b};
+    assign g = h;
+    assign h = {g[0], g[1], a[1:0]};
+    // In a block, bit by bit.
+    always_comb begin
+        k = '0;
+        k[0] = b;
+        k[1] = k[0] ^ a[1];
+        for (int i = 2; i < 4; i++) k[i] = k[i - 1];
+    end
+    assign {z, y} = {self ^ kept ^ w ^ held, c ^ d ^ e ^ f ^ g ^ k};
+endmodule
+",
+        &["sema/combinational-loop"],
+    );
+    assert_eq!(
+        messages(
+            "module m (input logic a, output logic [1:0] y, output logic s);
+    logic t;
+    assign s = s | a;
+    assign y[0] = t;
+    always_comb begin
+        y[1] = a;
+        t = &y;
+    end
+endmodule
+",
+            &["sema/combinational-loop"]
+        ),
+        [
+            "combinational loop with no register on the way: `s` -> `s`",
+            "combinational loop with no register on the way: `y[0]` -> `y` -> `t` -> `y[0]`"
+        ]
+    );
+}
+
+/// A block that assigns one variable thousands of times is walked once.
+#[test]
+fn a_long_combinational_block_is_walked_in_linear_time() {
+    let mut text = String::from(
+        "module m (input logic [7:0] a, b, input logic c, output logic [7:0] z);\n    logic [7:0] x;\n    always_comb begin\n        x = a;\n",
+    );
+    for i in 0..20_000 {
+        text.push_str(&format!(
+            "        if (c) x = x ^ (b + 8'd{});\n        x = x + 8'd1;\n",
+            i % 256
+        ));
+    }
+    text.push_str("        z = x;\n    end\nendmodule\n");
+    let start = std::time::Instant::now();
+    check(&text, &["sema/combinational-loop"]);
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+}

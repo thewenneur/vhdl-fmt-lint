@@ -110,7 +110,7 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
             indent: 4,
             conventions: &conventions,
             lint: &lint,
-            parses: file.parse.errors().is_empty(),
+            parses: (file.parse.errors().iter()).all(vfl_verilog_syntax::is_label_mismatch),
             systemverilog: !name.ends_with(".v"),
             magic_allow: &options.magic_allow,
             header: options.header.as_ref(),

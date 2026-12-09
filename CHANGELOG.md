@@ -10,11 +10,15 @@
   - widths and values: `sema/comparison-width`, `sema/index-range` (a bit or part select
     outside the declared range), `sema/value-range` (`4'hFF`) and `sema/constant-condition`
     (`if (1'b0)`, an unsigned value compared with zero);
-  - `case` statements: `sema/duplicate-choice`, `sema/dont-care-compare` (an `x` or `z` in
-    an item of a plain `case` or compared with `==`) and `style/case-others`;
+  - `case` statements: `sema/duplicate-choice` (an item written twice, a `casez`,
+    `casex` or `case ... inside` pattern that the patterns before it leave nothing to, and
+    two items of a `unique` case that match one value), `sema/dont-care-compare` (an `x`
+    or `z` in an item of a plain `case` or compared with `==`) and `style/case-others`;
   - clocks and resets: `sema/clock-domain-crossing`, `sema/multi-bit-synchronizer`,
     `sema/gated-clock`, `sema/clock-as-data`, `sema/mixed-clock-edges`, `sema/reset-source`,
-    `sema/init-reset-mismatch`, `sema/combinational-loop` and `sema/internal-tristate`;
+    `sema/init-reset-mismatch`, `sema/combinational-loop` (through `assign`s and
+    combinational blocks, a bit selected with a constant being followed on its own) and
+    `sema/internal-tristate`;
   - synthesis: `sema/synthesis-delay`, `sema/synthesis-initial-value`,
     `sema/synthesis-loop` and `sema/infinite-loop`;
   - structure and style: `sema/hidden-declaration`, `style/one-unit-per-file`,
@@ -25,7 +29,8 @@
 - **`verilog/casex`**, **`verilog/defparam`** and **`verilog/empty-statement`** (a stray
   `;`, with a fix): off by default, `warn` in the strict preset.
 - **`sema/width-mismatch` checks the ports sized by a parameter** in Verilog instances:
-  the width of `input [W-1:0] d` is computed with the values the instance gives.
+  the width of `input [W-1:0] d` is computed with the values the instance gives. An
+  instance a `defparam` names is left alone.
 - **More Verilator codes are read with `verilator_pragmas`**: `CASEX`, `CASEOVERLAP`,
   `CASEWITHX`, `CMPCONST`, `UNSIGNED`, `SELRANGE`, `UNOPTFLAT`, `DEFPARAM`, `STMTDLY`,
   `ASSIGNDLY`, `INFINITELOOP`, `GENUNNAMED`, `VARHIDDEN` and `ASCRANGE` silence the rules
@@ -54,7 +59,8 @@
   "common_cells/registers.svh" `` finds `include/common_cells/registers.svh` without an
   `include_dirs` entry.
 - **An end label that does not match is an error** (`endmodule : other`,
-  `end : other`), as the standard has it.
+  `end : other`), as the standard has it. The rest of the file is still linted, as the
+  code means the same with it.
 - **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
   how to have the file read as SystemVerilog.
 - **Long Verilog lines are broken at their operators**, as VHDL ones are, when breaking
@@ -85,6 +91,8 @@
 
 ### Fixed
 
+- **`sema/width-mismatch` on an array of Verilog instances**: `sub u [3:0] (.d(bus))`
+  with a `bus` that has the bits of the four `d` ports is no longer reported.
 - **`vfl check`, `vfl fmt` and `vfl config show` with a relative path find the `vfl.toml`
   above the current directory**: run inside a repository nested in the project (a clone, an
   IP with its own `.git`), they used the defaults, and so skipped every Verilog file.

@@ -125,6 +125,21 @@ endmodule
     assert_eq!(rules, ["style/process-label"]);
 }
 
+/// An end label that names another block is reported by the parser, and
+/// leaves the code its meaning.
+#[test]
+fn a_mismatched_end_label_does_not_stop_the_rules_of_meaning() {
+    let text = "module m (input logic a, output logic y);
+    always_comb begin : first
+        y = missing;
+    end : second
+endmodule : m
+";
+    let found = super::lint(text, &["sema/unresolved-name", "sema/unused-port"]);
+    let rules: Vec<&str> = found.iter().map(|(f, _)| f.rule.as_str()).collect();
+    assert_eq!(rules, ["sema/unused-port", "sema/unresolved-name"]);
+}
+
 #[test]
 fn one_unit_in_a_file() {
     check_files(
@@ -566,4 +581,40 @@ endmodule
             .0
             .contains("    always @* x = a & b;\n")
     );
+}
+
+#[test]
+fn blocks_that_wait_or_make_a_latch_are_not_always_comb() {
+    let text = "module m (input logic clk, input logic en, input logic d, input logic [7:0] leds, output logic o, output logic q, output logic r, output logic x);
+    always @(d) begin
+        o <= #1ns d;
+    end
+    always @(leds) begin
+        #1 $display(\"%b\", leds);
+    end
+    always @(leds) #0 begin
+        $display(\"%b\", leds);
+    end
+    always @(d) begin
+        @(posedge clk);
+        r = d;
+    end
+    always @(d) begin
+        wait (en);
+        r = d;
+    end
+    always @(en or d) begin
+        if (en) q = d;
+    end
+    always @* begin
+        if (en) q = d;
+    end
+    always @(en or d) x = en & d; // expect: style/process-all
+endmodule
+";
+    check(text, &["style/process-all"]);
+    // In Verilog `@*` is as good for a latch as the list is.
+    let found = lint_with(&[("m.v", text)], &["style/process-all"], "");
+    let lines: Vec<usize> = found.iter().map(|(f, _)| f.line).collect();
+    assert_eq!(lines, [19, 25]);
 }

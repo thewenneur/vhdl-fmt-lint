@@ -482,7 +482,8 @@ fn lint_file(
                     indent: settings.config.format.indent as usize,
                     conventions: &conventions,
                     lint: lint_config,
-                    parses: settings.syntax_errors.is_empty(),
+                    parses: (settings.syntax_errors.iter())
+                        .all(vfl_verilog_syntax::is_label_mismatch),
                     systemverilog,
                     magic_allow: &options.magic_allow,
                     header: options.header.as_ref(),

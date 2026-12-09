@@ -24,7 +24,7 @@ module procedures (
         y <= d; // expect: verilog/nonblocking-in-combinational
     end
 
-    always @* begin : latch // expect: style/process-all
+    always @* begin : latch
         if (en) l = d; // expect: sema/inferred-latch
     end
 
@@ -45,7 +45,7 @@ module procedures (
         end
     end
 
-    always @* begin : dec // expect: style/process-all
+    always @* begin : dec
         case (sel) // expect: verilog/case-default
             2'd0: k = d; // expect: sema/inferred-latch
             2'd1: k = ~d;

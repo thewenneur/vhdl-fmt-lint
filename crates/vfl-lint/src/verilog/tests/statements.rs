@@ -23,14 +23,12 @@ fn case_items_written_twice() {
             IDLE: z = 1'b1; // expect: sema/duplicate-choice
             default: z = 1'b0;
         endcase
-        // A wildcard may cover an item after it: only the same item twice.
         casez (op)
             4'b1???: z = 1'b1;
-            4'b10??: z = 1'b0;
             4'b1???: z = 1'b0; // expect: sema/duplicate-choice
             default: z = 1'b0;
         endcase
-        // Sets are read as ranges.
+        // Ranges are not compared.
         case (op) inside
             [4'd0:4'd3]: z = 1'b0;
             4'd2: z = 1'b1;
@@ -40,6 +38,111 @@ fn case_items_written_twice() {
 endmodule
 ",
         &["sema/duplicate-choice"],
+    );
+}
+
+#[test]
+fn case_patterns_that_are_never_taken_or_overlap() {
+    check(
+        "module m (input logic [3:0] op, input logic [7:0] w, output logic z, output logic [1:0] g);
+    always_comb begin
+        // A priority encoder: each pattern leaves values to the next.
+        casez (op)
+            4'b???1: g = 2'd0;
+            4'b??1?: g = 2'd1;
+            4'b?1??: g = 2'd2;
+            4'b1???: g = 2'd3;
+            default: g = 2'd0;
+        endcase
+        // A pattern that one before it covers.
+        casez (op)
+            4'b1???: z = 1'b1;
+            4'b10??: z = 1'b0; // expect: sema/duplicate-choice
+            4'hc: z = 1'b0; // expect: sema/duplicate-choice
+            4'b0zz1: z = 1'b1;
+            4'd3: z = 1'b0; // expect: sema/duplicate-choice
+            4'd2: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+        // A pattern that those before it cover together.
+        casez (op)
+            4'b0???: z = 1'b1;
+            4'b10??: z = 1'b0;
+            4'b11??: z = 1'b0;
+            4'b?1?1: z = 1'b1; // expect: sema/duplicate-choice
+            4'b????: z = 1'b1; // expect: sema/duplicate-choice
+        endcase
+        // `x` is a wildcard in a `casex` and in a set, not in a `casez`.
+        casex (op)
+            4'b1xxx: z = 1'b1;
+            4'b1x0z: z = 1'b0; // expect: sema/duplicate-choice
+            default: z = 1'b0;
+        endcase
+        casez (op)
+            4'b1xxx: z = 1'b1;
+            4'b1x0?: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+        case (op) inside
+            4'b1???: z = 1'b1;
+            4'b1x1x: z = 1'b0; // expect: sema/duplicate-choice
+            4'd9: z = 1'b0; // expect: sema/duplicate-choice
+            4'd1, 4'd1: z = 1'b0; // expect: sema/duplicate-choice
+            default: z = 1'b0;
+        endcase
+        // Other sizes and names are not compared; a short literal is
+        // extended.
+        casez (w)
+            8'b1: z = 1'b1;
+            8'b0000_0001: z = 1'b0; // expect: sema/duplicate-choice
+            8'b?1: z = 1'b1;
+            8'b1111_1111: z = 1'b0; // expect: sema/duplicate-choice
+            4'b1???: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+        // The items of a `unique` case may not share a value.
+        unique casez (op)
+            4'b1??0: z = 1'b1;
+            4'b?1?0: z = 1'b0; // expect: sema/duplicate-choice
+            4'b0001: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+        priority casez (op)
+            4'b1??0: z = 1'b1;
+            4'b?1?0: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+    end
+endmodule
+",
+        &["sema/duplicate-choice"],
+    );
+    assert_eq!(
+        messages(
+            "module m (input logic [3:0] op, output logic z);
+    always_comb begin
+        casez (op)
+            4'b1???: z = 1'b1;
+            4'b0???: z = 1'b1;
+            4'b10??: z = 1'b0;
+            4'b?11?: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+        unique case (op) inside
+            4'b1??0: z = 1'b1;
+            4'b?1?0: z = 1'b0;
+            default: z = 1'b0;
+        endcase
+    end
+endmodule
+",
+            &["sema/duplicate-choice"]
+        ),
+        [
+            "`4'b10??` is never taken: `4'b1???` at line 4 matches every value it does",
+            "`4'b?11?` is never taken: the items before it match every value it does",
+            "`4'b?1?0` and `4'b1??0` at line 11 both match `4'hc`: no two items of a `unique` case may match one value"
+        ]
     );
     assert_eq!(
         messages(
@@ -266,6 +369,21 @@ fn loops_that_never_end() {
         $finish;
     end
     initial while (!done) #1;
+    initial begin
+        do begin // expect: sema/infinite-loop
+            done = 1'b0;
+        end while (1);
+        for (;;) begin // expect: sema/infinite-loop
+            done = 1'b1;
+        end
+        for (;1;) done = 1'b1; // expect: sema/infinite-loop
+        for (;;) begin
+            if (done) break;
+        end
+        do #1; while (1);
+        do done = 1'b1; while (!clk);
+        for (int i = 0; i < 4; i++) done = 1'b1;
+    end
     always begin // expect: sema/infinite-loop
         done = 1'b1;
     end
@@ -304,6 +422,33 @@ endmodule
         fixed(text, "verilog/empty-statement"),
         text.replace("y = a;;", "y = a;")
     );
+    // A `;` alone on its line goes with the line, another with the spaces
+    // before it.
+    let fix = |text: &str| fixed(text, "verilog/empty-statement");
+    assert_eq!(
+        fix(
+            "module m (input logic a, output logic y);\n    always_comb begin\n        y = a;\n        ;\n    end\nendmodule\n"
+        ),
+        "module m (input logic a, output logic y);\n    always_comb begin\n        y = a;\n    end\nendmodule\n"
+    );
+    assert_eq!(
+        fix(
+            "module m (input logic a, output logic y);\r\n    always_comb begin\r\n        y = a;\r\n\t;  \r\n    end\r\nendmodule\r\n"
+        ),
+        "module m (input logic a, output logic y);\r\n    always_comb begin\r\n        y = a;\r\n    end\r\nendmodule\r\n"
+    );
+    assert_eq!(
+        fix(
+            "module m (input logic a, output logic y);\n    always_comb begin : b ; y = a; end\nendmodule\n"
+        ),
+        "module m (input logic a, output logic y);\n    always_comb begin : b y = a; end\nendmodule\n"
+    );
+    assert_eq!(
+        fix(
+            "module m (input logic a, output logic y);\n    always_comb begin\n        y = a; /* c */ ; // d\n    end\nendmodule\n"
+        ),
+        "module m (input logic a, output logic y);\n    always_comb begin\n        y = a; /* c */ // d\n    end\nendmodule\n"
+    );
 }
 
 #[test]
@@ -318,8 +463,13 @@ fn initial_and_reset_values_that_differ() {
     logic [7:0] c = START;
     logic [7:0] e = 8'd1;
     logic [7:0] f = 8'd1;
+    // The bits of a negative value are not worked out.
+    logic [3:0] n = -4'sd1;
+    logic signed [3:0] k = -1;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            n <= 4'hF;
+            k <= -4'sd1;
             a <= 8'h00; // expect: sema/init-reset-mismatch
             b <= '0;
             c <= 8'd16;
@@ -328,6 +478,8 @@ fn initial_and_reset_values_that_differ() {
             a <= d;
             b <= a;
             c <= b;
+            n <= d[3:0];
+            k <= d[7:4];
             state <= IDLE;
         end
     end
@@ -339,7 +491,7 @@ fn initial_and_reset_values_that_differ() {
     always_ff @(posedge clk) begin
         if (resetn) f <= d;
     end
-    assign q = a ^ b ^ c ^ e ^ f ^ {6'd0, state};
+    assign q = a ^ b ^ c ^ e ^ f ^ {6'd0, state} ^ {n, k};
 endmodule
 ",
         &["sema/init-reset-mismatch"],

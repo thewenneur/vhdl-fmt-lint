@@ -5,18 +5,18 @@
 //!
 //! All of it is by name within one module: which clock registers a
 //! signal, and which signals a continuous assignment or a combinational
-//! block makes a signal from. Only whole signals are followed (`a`, not
-//! `a[0]` or `a.b`), so that the bits of a vector are not taken for one
-//! another, and a module where a macro may declare or drive anything is
-//! left alone.
+//! block makes a signal from. Whole signals are followed (`a`, not
+//! `a.b`), and for loops also the bits selected with a constant (`a[0]`),
+//! so that the bits of a vector are not taken for one another, and a
+//! module where a macro may declare or drive anything is left alone.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::{codes, extra_codes};
-use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange, TextSize};
+use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use super::procedures::{self, Model, Procedure};
-use super::scope::{self, Kind, Use, ident, tokens};
-use super::{Unit, names, reads_in, trimmed_range, width};
+use super::scope::{self, Kind, ident, tokens};
+use super::{Unit, names, reads_in, trimmed_range, uses_in, width};
 use crate::Finding;
 
 /// A clocked block whose clock is known.
@@ -571,14 +571,6 @@ fn internal_tristates(module: &Module, procedures: &[Procedure], out: &mut Vec<F
     }
 }
 
-/// Whether a read is of the whole signal: not `a[0]` or `a.b`.
-fn whole(read: &Use) -> bool {
-    !read.node.parent().is_some_and(|p| {
-        matches!(p.kind(), K::INDEX_EXPR | K::FIELD_EXPR)
-            && p.first_child().as_ref() == Some(&read.node)
-    })
-}
-
 /// Whether a statement is in an `if` or `case` generate, whose
 /// alternatives never coexist.
 fn conditional(node: &SyntaxNode) -> bool {
@@ -586,20 +578,310 @@ fn conditional(node: &SyntaxNode) -> bool {
         .any(|a| matches!(a.kind(), K::GENERATE_IF | K::GENERATE_CASE))
 }
 
-/// The names a value reads, each with where.
-type Reads<'u> = Vec<(&'u str, TextSize)>;
+/// What a reference reads or writes of a signal: all of it (`a`), or one
+/// bit or element (`a[3]`). `None` for anything else (`a[i]`, `a[7:4]`,
+/// `a[1][2]`, `a.b`), which is not followed: which bits of a value go to
+/// which bits of a part select is not known.
+fn selected(unit: &Unit, name: &SyntaxNode) -> Option<Option<i64>> {
+    let select = |n: &SyntaxNode| {
+        n.parent().filter(|p| {
+            matches!(p.kind(), K::INDEX_EXPR | K::FIELD_EXPR) && p.first_child().as_ref() == Some(n)
+        })
+    };
+    let Some(index) = select(name) else {
+        return Some(None);
+    };
+    let colon = |t: SyntaxToken| matches!(t.kind(), K::COLON | K::PLUS_COLON | K::MINUS_COLON);
+    if index.kind() != K::INDEX_EXPR || select(&index).is_some() || tokens(&index).any(colon) {
+        return None;
+    }
+    let bit = width::constant(unit, &index.children().nth(1)?, 0)?.as_constant()?;
+    Some(Some(bit))
+}
 
-/// What feeds each signal, and the first assignment that makes it.
+/// What feeds what: a graph whose nodes are the signals, the bits of them
+/// that are assigned or read alone, and the values the blocks make on the
+/// way from one to another.
 #[derive(Default)]
-struct Feeds<'u>(FxHashMap<&'u str, (TextRange, Vec<&'u str>)>);
+struct Feeds<'u> {
+    ids: FxHashMap<(&'u str, Option<i64>), usize>,
+    /// The signal or bit of a node; `None` for a value on the way.
+    names: Vec<Option<(&'u str, Option<i64>)>>,
+    /// The first assignment of a signal or bit.
+    at: Vec<Option<TextRange>>,
+    /// The nodes each node is made from.
+    from: Vec<Vec<usize>>,
+    /// The node of what is assigned to each signal as a whole.
+    whole: FxHashMap<&'u str, usize>,
+}
 
 impl<'u> Feeds<'u> {
-    fn add(&mut self, target: &'u str, at: TextRange, from: impl Iterator<Item = &'u str>) {
-        let entry = self.0.entry(target).or_insert((at, Vec::new()));
-        if at.start() < entry.0.start() {
-            entry.0 = at;
+    /// A value made from `from` on the way from a signal to another.
+    fn value(&mut self, from: Vec<usize>) -> usize {
+        self.names.push(None);
+        self.at.push(None);
+        self.from.push(from);
+        self.from.len() - 1
+    }
+
+    /// The node of a signal, or of one bit of it.
+    fn node(&mut self, name: &'u str, bit: Option<i64>) -> usize {
+        if let Some(id) = self.ids.get(&(name, bit)) {
+            return *id;
         }
-        entry.1.extend(from.filter(|source| *source != target));
+        let id = self.value(Vec::new());
+        self.names[id] = Some((name, bit));
+        self.ids.insert((name, bit), id);
+        id
+    }
+
+    /// An assignment at `at` of the value `from` to a signal or to one
+    /// bit of it. A bit is not made from what the signal is assigned as a
+    /// whole: `assign y = {x[0], a}; assign x = y;` is no loop.
+    fn drive(&mut self, name: &'u str, bit: Option<i64>, at: TextRange, from: usize) {
+        let signal = self.node(name, None);
+        let target = match bit {
+            Some(_) => self.node(name, bit),
+            None => match self.whole.get(name) {
+                Some(whole) => *whole,
+                None => {
+                    let whole = self.value(Vec::new());
+                    self.whole.insert(name, whole);
+                    self.from[signal].push(whole);
+                    whole
+                }
+            },
+        };
+        if bit.is_some() && self.at[target].is_none() {
+            self.from[signal].push(target);
+        }
+        self.from[target].push(from);
+        for node in [signal, target] {
+            if self.at[node].is_none_or(|first| at.start() < first.start()) {
+                self.at[node] = Some(at);
+            }
+        }
+    }
+}
+
+/// What a combinational block has assigned of a signal where the walk
+/// through it is: all of it, one bit, or (`Seen`) what a read of all of
+/// it sees, which is all of it and the bits assigned since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Slot {
+    Whole,
+    Seen,
+    Bit(i64),
+}
+
+type Key<'u> = (&'u str, Slot);
+
+/// The node of a value a block assigned, and for a bit the value of the
+/// whole signal when it was assigned: an assignment to the whole signal
+/// since replaces the bit.
+type Made = (usize, Option<usize>);
+
+/// The walk through a combinational block. A signal the block assigns is
+/// an intermediate value in it: a read after the assignment is of the
+/// value assigned, not of the signal, so `x = a; x = x ^ b;` is no loop.
+struct Block<'f, 'm, 'u, 'a> {
+    module: &'m Module<'u, 'a>,
+    feeds: &'f mut Feeds<'u>,
+    /// The signals the block writes, wholly or not.
+    written: FxHashSet<&'u str>,
+    /// The value of each signal and bit where the walk is.
+    current: FxHashMap<Key<'u>, Made>,
+    /// What `current` had before each change, to leave a branch.
+    log: Vec<(Key<'u>, Option<Made>)>,
+    /// The first assignment to each signal and bit.
+    first: FxHashMap<Key<'u>, TextRange>,
+}
+
+impl<'u> Block<'_, '_, 'u, '_> {
+    fn declared(&self, name: &str) -> Option<&'u str> {
+        let unit: &'u Unit = self.module.unit;
+        (unit.scope.by_name.get_key_value(name)).map(|(n, _)| n.as_str())
+    }
+
+    fn whole(&self, name: &'u str) -> Option<usize> {
+        self.current.get(&(name, Slot::Whole)).map(|v| v.0)
+    }
+
+    fn set(&mut self, key: Key<'u>, value: usize) {
+        let whole = matches!(key.1, Slot::Bit(_))
+            .then(|| self.whole(key.0))
+            .flatten();
+        let old = self.current.insert(key, (value, whole));
+        self.log.push((key, old));
+    }
+
+    /// The node a read of a signal or bit is of, if it is followed.
+    fn read(&mut self, name: &'u str, bit: Option<i64>) -> Option<usize> {
+        let slot = bit.map_or(Slot::Seen, Slot::Bit);
+        match self.current.get(&(name, slot)) {
+            Some((value, whole)) if bit.is_none() || *whole == self.whole(name) => Some(*value),
+            // Assigned in part, in another branch or later: the value of
+            // an earlier run of the block, which a latch keeps.
+            _ if self.written.contains(name) => None,
+            _ => Some(self.feeds.node(name, bit)),
+        }
+    }
+
+    /// The nodes of what the code in `range` reads.
+    fn reads(&mut self, range: TextRange, out: &mut Vec<usize>) {
+        let unit: &'u Unit = self.module.unit;
+        for u in reads_in(&unit.uses, range) {
+            if self.module.signal(&u.name, &u.node)
+                && let Some(bit) = selected(unit, &u.node)
+                && let Some(node) = self.read(&u.name, bit)
+            {
+                out.push(node);
+            }
+        }
+    }
+
+    /// A value made from what the code in `range` reads and from
+    /// `condition`, the conditions it is under.
+    fn value(&mut self, range: TextRange, condition: Option<usize>) -> Vec<usize> {
+        let mut from: Vec<usize> = condition.into_iter().collect();
+        self.reads(range, &mut from);
+        from
+    }
+
+    fn walk(&mut self, statement: &SyntaxNode, condition: Option<usize>) {
+        match statement.kind() {
+            K::IF_STMT => {
+                // `if ... else if ...` is one choice among its branches.
+                let mut branches = Vec::new();
+                let mut condition = condition;
+                let mut node = statement.clone();
+                while let Some((tested, then, otherwise)) = procedures::if_parts(&node) {
+                    let from = self.value(tested.text_range(), condition);
+                    condition = Some(self.feeds.value(from));
+                    branches.push((then, condition));
+                    match otherwise {
+                        Some(next) if next.kind() == K::IF_STMT => node = next,
+                        last => {
+                            branches.push((last, condition));
+                            break;
+                        }
+                    }
+                }
+                self.branches(branches);
+            }
+            K::CASE_STMT => {
+                let mut from: Vec<usize> = condition.into_iter().collect();
+                let mut statements = Vec::new();
+                for part in statement.children().filter(|n| n.kind() != K::LABEL) {
+                    if part.kind() != K::CASE_ITEM {
+                        self.reads(part.text_range(), &mut from);
+                        continue;
+                    }
+                    let (labels, statement) = procedures::case_item(&part);
+                    for label in labels {
+                        self.reads(label.text_range(), &mut from);
+                    }
+                    statements.push(statement);
+                }
+                if !procedures::has_default(statement) {
+                    statements.push(None);
+                }
+                let condition = Some(self.feeds.value(from));
+                self.branches(statements.into_iter().map(|s| (s, condition)).collect());
+            }
+            K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN | K::COMPOUND_ASSIGN => {
+                let Some(value) = value_of(statement) else {
+                    return;
+                };
+                let mut from = self.value(value.text_range(), condition);
+                let unit: &'u Unit = self.module.unit;
+                let mut targets = Vec::new();
+                for (target, _) in procedures::assignment_targets(statement) {
+                    let name = scope::ref_name(&target).map(|t| ident(&t));
+                    if let Some(name) = name.and_then(|n| self.declared(&n))
+                        && self.module.signal(name, &target)
+                        && let Some(bit) = selected(unit, &target)
+                    {
+                        // `x ^= a` reads `x`.
+                        if statement.kind() == K::COMPOUND_ASSIGN {
+                            from.extend(self.read(name, bit));
+                        }
+                        targets.push((name, bit));
+                    }
+                }
+                let value = self.feeds.value(from);
+                let at = trimmed_range(statement);
+                for (name, bit) in targets {
+                    let slot = bit.map_or(Slot::Whole, Slot::Bit);
+                    self.first.entry((name, slot)).or_insert(at);
+                    self.set((name, slot), value);
+                    // The other bits of a signal assigned bit by bit are
+                    // what something else makes them.
+                    let seen = match (bit, self.current.get(&(name, Slot::Seen))) {
+                        (Some(_), Some((seen, _))) => self.feeds.value(vec![*seen, value]),
+                        (Some(_), None) => {
+                            let signal = self.feeds.node(name, None);
+                            self.feeds.value(vec![signal, value])
+                        }
+                        (None, _) => value,
+                    };
+                    self.set((name, Slot::Seen), seen);
+                }
+            }
+            // A loop is walked once: what it reads of an earlier turn is
+            // the value of an earlier run of the block.
+            _ => {
+                for child in statement.children() {
+                    if procedures::is_statement(child.kind()) {
+                        self.walk(&child, condition);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Walks branches of which one runs, each from what `current` is
+    /// now, and leaves in `current` what they make together.
+    fn branches(&mut self, branches: Vec<(Option<SyntaxNode>, Option<usize>)>) {
+        let mark = self.log.len();
+        let mut made: FxHashMap<Key<'u>, Vec<usize>> = FxHashMap::default();
+        for (statement, condition) in &branches {
+            if let Some(statement) = statement {
+                self.walk(statement, *condition);
+            }
+            let mut changed: Vec<Key<'u>> = self.log[mark..].iter().map(|(key, _)| *key).collect();
+            changed.sort_unstable();
+            changed.dedup();
+            for key in changed {
+                let (value, whole) = self.current[&key];
+                // A bit the branch then assigned over is gone.
+                if !matches!(key.1, Slot::Bit(_)) || whole == self.whole(key.0) {
+                    made.entry(key).or_default().push(value);
+                }
+            }
+            for (key, old) in self.log.drain(mark..).rev() {
+                match old {
+                    Some(old) => self.current.insert(key, old),
+                    None => self.current.remove(&key),
+                };
+            }
+        }
+        // The bits last: each is of the whole signal the branches leave.
+        let mut made: Vec<(Key<'u>, Vec<usize>)> = made.into_iter().collect();
+        made.sort_unstable_by_key(|(key, _)| (key.1, key.0));
+        for (key, mut values) in made {
+            // A branch that does not assign it leaves it as it was.
+            if values.len() < branches.len()
+                && let Some((before, _)) = self.current.get(&key)
+            {
+                values.push(*before);
+            }
+            let value = match values.as_slice() {
+                [only] => *only,
+                _ => self.feeds.value(values),
+            };
+            self.set(key, value);
+        }
     }
 }
 
@@ -611,24 +893,61 @@ fn combinational_loops<'u>(
     out: &mut Vec<Finding>,
 ) {
     let unit: &'u Unit = module.unit;
-    // The whole signals read in `range`, and where.
-    let reads = |range: TextRange| {
-        reads_in(&unit.uses, range)
-            .filter(|u| whole(u) && module.signal(&u.name, &u.node))
-            .map(|u| (u.name.as_str(), u.range.start()))
-    };
-    // The name as the scope keeps it.
-    let declared = |name: &str| (unit.scope.by_name.get_key_value(name)).map(|(n, _)| n.as_str());
     let mut feeds = Feeds::default();
-    for (name, (value, assign)) in &module.assigned {
+    let mut block = Block {
+        module,
+        feeds: &mut feeds,
+        written: FxHashSet::default(),
+        current: FxHashMap::default(),
+        log: Vec::new(),
+        first: FxHashMap::default(),
+    };
+    // What a continuous assignment or the declaration of a net gives.
+    let assign = |block: &mut Block<'_, '_, 'u, '_>,
+                  targets: &[(&'u str, Option<i64>)],
+                  value: &SyntaxNode,
+                  assign: &SyntaxNode| {
         // A delay makes a clock generator: `assign #5 clk = ~clk;`.
         if conditional(assign) || assign.children().any(|n| n.kind() == K::DELAY) {
+            return;
+        }
+        let from = block.value(value.text_range(), None);
+        let from = block.feeds.value(from);
+        for (name, bit) in targets {
+            if (unit.decl(name)).is_some_and(|d| d.is_signal() && d.is_static()) {
+                (block.feeds).drive(name, *bit, trimmed_range(assign), from);
+            }
+        }
+    };
+    // `assign a = b;`, `assign {a, b[0]} = c;`.
+    for expr in &unit.sites {
+        let mut parts = expr.children();
+        let (K::ASSIGN_EXPR, Some(target), Some(value), Some(parent)) =
+            (expr.kind(), parts.next(), parts.next(), expr.parent())
+        else {
+            continue;
+        };
+        if parent.kind() != K::CONTINUOUS_ASSIGN {
             continue;
         }
-        let signal = (unit.decl(name)).is_some_and(|d| d.is_signal() && d.is_static());
-        if let Some(name) = declared(name).filter(|_| signal) {
-            let sources = reads(value.text_range()).map(|(source, _)| source);
-            feeds.add(name, trimmed_range(assign), sources);
+        let mut written = Vec::new();
+        scope::targets(&target, &mut written);
+        let targets: Vec<(&str, Option<i64>)> = (written.iter())
+            .filter_map(|(target, _)| {
+                let name = block.declared(&ident(&scope::ref_name(target)?))?;
+                Some((name, selected(unit, target)?))
+            })
+            .collect();
+        assign(&mut block, &targets, &value, &parent);
+    }
+    // `wire a = b;`.
+    for decl in &unit.scope.decls {
+        if decl.kind == Kind::Net
+            && decl.init
+            && let Some(value) = decl.node.children().find(|n| n.kind() != K::NAME)
+        {
+            let net = decl.node.parent().unwrap_or_else(|| decl.node.clone());
+            assign(&mut block, &[(decl.name.as_str(), None)], &value, &net);
         }
     }
     for procedure in procedures {
@@ -638,114 +957,98 @@ fn combinational_loops<'u>(
         if conditional(&procedure.node) {
             continue;
         }
-        // The assignments of the block to whole signals, each with what
-        // its value and the conditions it is under read.
-        let mut assigned: Vec<(&str, TextRange, Reads)> = Vec::new();
-        let mut by_target: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
-        for site in unit.sites_in(body.text_range()) {
-            let Some(value) = value_of(site) else {
-                continue;
-            };
-            for (target, written_whole) in procedures::assignment_targets(site) {
-                let name = scope::ref_name(&target).map(|t| ident(&t));
-                let Some(name) = name.as_deref().and_then(declared) else {
-                    continue;
-                };
-                if !written_whole || !module.signal(name, &target) {
-                    continue;
-                }
-                let mut read: Reads = reads(value.text_range()).collect();
-                for above in site.ancestors().take_while(|a| a != body) {
-                    let condition = match above.kind() {
-                        K::IF_STMT => procedures::if_parts(&above).map(|(c, ..)| c),
-                        K::CASE_STMT => procedures::case_selector(&above),
-                        _ => None,
-                    };
-                    read.extend(condition.iter().flat_map(|c| reads(c.text_range())));
-                }
-                by_target.entry(name).or_default().push(assigned.len());
-                assigned.push((name, trimmed_range(site), read));
-            }
-        }
-        // A signal the block assigns is an intermediate value in it: what
-        // reads it depends on what the assignments before the read made
-        // it from. The walk back is bounded.
-        let written: FxHashSet<&str> = (unit.uses.iter())
-            .filter(|u| body.text_range().contains_range(u.range) && u.access.writes())
+        block.written = uses_in(&unit.uses, body.text_range())
+            .filter(|u| u.access.writes())
             .map(|u| u.name.as_str())
             .collect();
-        for (index, (target, at, _)) in assigned.iter().enumerate() {
-            let mut outside = Vec::new();
-            let mut seen: FxHashSet<usize> = FxHashSet::default();
-            let mut pending = vec![index];
-            while let Some(assignment) = pending.pop() {
-                for (source, read_at) in &assigned[assignment].2 {
-                    if !written.contains(source) {
-                        outside.push(*source);
-                        continue;
-                    }
-                    for earlier in by_target.get(source).into_iter().flatten() {
-                        let made = assigned[*earlier].1.start();
-                        // Not one of another branch of the `if` or
-                        // `case` the read is in: only one of them runs.
-                        let before = made < *read_at && {
-                            let both = body.covering_element(TextRange::new(made, *read_at));
-                            !matches!(both.kind(), K::IF_STMT | K::CASE_STMT)
-                        };
-                        if before && seen.len() < 256 && seen.insert(*earlier) {
-                            pending.push(*earlier);
-                        }
-                    }
-                }
-            }
-            feeds.add(target, *at, outside.into_iter());
+        block.walk(body, None);
+        let mut made: Vec<(Key<'u>, Made)> = block
+            .current
+            .iter()
+            .map(|(key, value)| (*key, *value))
+            .collect();
+        made.sort_unstable_by_key(|(key, _)| *key);
+        for ((name, slot), (value, whole)) in made {
+            let bit = match slot {
+                Slot::Whole => None,
+                // Not a bit the block then assigned over.
+                Slot::Bit(bit) if whole == block.whole(name) => Some(bit),
+                _ => continue,
+            };
+            (block.feeds).drive(name, bit, block.first[&(name, slot)], value);
         }
+        block.current.clear();
+        block.log.clear();
+        block.first.clear();
     }
     // A depth-first walk from each signal, in the order of the
-    // assignments: a signal met again on the way closes a loop.
-    let feeds = feeds.0;
-    let mut order: Vec<&str> = feeds.keys().copied().collect();
-    order.sort_by_key(|name| feeds[name].0.start());
-    let mut done: FxHashSet<&str> = FxHashSet::default();
+    // assignments: a node met again on the way closes a loop.
+    let mut order: Vec<usize> = (0..feeds.from.len())
+        .filter(|node| feeds.at[*node].is_some())
+        .collect();
+    order.sort_by_key(|node| feeds.at[*node].map(|at| at.start()));
+    // Whether each node is new, on the way or done.
+    let mut state = vec![0u8; feeds.from.len()];
     for start in order {
-        if done.contains(start) {
+        if state[start] != 0 {
             continue;
         }
-        let mut path: Vec<(&str, usize)> = vec![(start, 0)];
-        while let Some((name, next)) = path.last_mut() {
-            let name = *name;
-            let source = feeds.get(name).and_then(|(_, sources)| sources.get(*next));
-            *next += 1;
-            let Some(source) = source.copied() else {
-                done.insert(name);
+        state[start] = 1;
+        let mut path: Vec<(usize, usize)> = vec![(start, 0)];
+        while let Some((node, next)) = path.last_mut() {
+            let node = *node;
+            let Some(source) = feeds.from[node].get(*next).copied() else {
+                state[node] = 2;
                 path.pop();
                 continue;
             };
-            let Some(first) = path.iter().position(|(n, _)| *n == source) else {
-                if !done.contains(source) {
+            *next += 1;
+            match state[source] {
+                0 => {
+                    state[source] = 1;
                     path.push((source, 0));
+                    continue;
                 }
-                continue;
-            };
+                // On the way: a loop.
+                1 => {}
+                _ => continue,
+            }
+            let first = path.iter().rposition(|(n, _)| *n == source).unwrap_or(0);
             // `path` goes from a signal to what feeds it: the loop is told
             // the way the values go, from its first assignment.
-            let mut cycle: Vec<&str> = path[first..].iter().rev().map(|(n, _)| *n).collect();
+            let mut cycle: Vec<usize> = (path[first..].iter().rev())
+                .map(|(n, _)| *n)
+                .filter(|n| feeds.names[*n].is_some())
+                .collect();
             let earliest = (0..cycle.len())
-                .min_by_key(|i| feeds[cycle[*i]].0.start())
-                .unwrap_or(0);
-            cycle.rotate_left(earliest);
-            let mut names: Vec<String> = cycle.iter().map(|n| format!("`{n}`")).collect();
-            names.push(names[0].clone());
-            out.push(Finding::new(
-                codes::COMBINATIONAL_LOOP,
-                feeds[cycle[0]].0,
-                format!(
-                    "combinational loop with no register on the way: {}",
-                    names.join(" -> ")
-                ),
-            ));
+                .filter(|i| feeds.at[cycle[*i]].is_some())
+                .min_by_key(|i| feeds.at[cycle[*i]].map(|at| at.start()));
             // One finding for a loop: its signals are not walked again.
-            done.extend(path.drain(..).map(|(n, _)| n));
+            for (n, _) in path.drain(..) {
+                state[n] = 2;
+            }
+            let Some(earliest) = earliest else {
+                continue;
+            };
+            cycle.rotate_left(earliest);
+            let mut names: Vec<String> = (cycle.iter())
+                .filter_map(|n| feeds.names[*n])
+                .map(|(name, bit)| match bit {
+                    Some(bit) => format!("`{name}[{bit}]`"),
+                    None => format!("`{name}`"),
+                })
+                .collect();
+            names.push(names[0].clone());
+            if let Some(at) = feeds.at[cycle[0]] {
+                out.push(Finding::new(
+                    codes::COMBINATIONAL_LOOP,
+                    at,
+                    format!(
+                        "combinational loop with no register on the way: {}",
+                        names.join(" -> ")
+                    ),
+                ));
+            }
         }
     }
 }

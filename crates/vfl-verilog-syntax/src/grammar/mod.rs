@@ -74,6 +74,9 @@ pub(crate) enum Entry {
 pub(crate) const CLASS_ITEM_WORDS: [&str; 5] =
     ["rand", "randc", "constraint", "local", "protected"];
 
+/// How the error of an end label that names another construct starts.
+pub(crate) const LABEL_MISMATCH: &str = "end label `";
+
 impl<'t> Parser<'t> {
     /// The whole text, as `entry`, in a `SOURCE_FILE` node.
     pub(crate) fn file(&mut self, entry: Entry) {
@@ -210,7 +213,7 @@ impl<'t> Parser<'t> {
             if let (Some(open), Some(name)) = (open, name)
                 && open.trim_start_matches('\\') != name.trim_start_matches('\\')
             {
-                self.error_here(format!("end label `{name}` does not match `{open}`"));
+                self.error_here(format!("{LABEL_MISMATCH}{name}` does not match `{open}`"));
             }
             self.bump_name_token();
         } else {

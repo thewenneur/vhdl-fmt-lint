@@ -460,6 +460,18 @@ fn listed_signals(unit: &Unit, procedure: &Procedure, out: &mut Vec<Finding>) {
     if procedure.keyword.kind() != K::ALWAYS_KW || !(listed || systemverilog) {
         return;
     }
+    // A block that waits is not combinational logic, and `always_comb`
+    // may not wait; one that makes a latch on purpose is `always_latch`.
+    let waits = procedure.node.descendants().any(|n| match n.kind() {
+        K::DELAY | K::WAIT_STMT => true,
+        K::EVENT_CONTROL => n != *event,
+        _ => false,
+    });
+    let latch =
+        || (procedure.body.as_ref()).is_some_and(|b| procedures::infers_latch(unit, procedure, b));
+    if waits || systemverilog && latch() {
+        return;
+    }
     let whole = procedure.keyword.text_range().cover(event.text_range());
     let (message, title, edit) = match (listed, systemverilog) {
         (true, true) => (

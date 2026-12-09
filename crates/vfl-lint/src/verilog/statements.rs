@@ -60,8 +60,8 @@ pub fn check(
         K::DELAY => delays && rtl.ports,
         K::NULL_STMT => empty,
         K::FOREVER_STMT => endless,
-        K::WHILE_STMT => endless || (loops && rtl.ports),
-        K::FOR_STMT | K::DO_WHILE_STMT | K::REPEAT_STMT => loops && rtl.ports,
+        K::WHILE_STMT | K::FOR_STMT | K::DO_WHILE_STMT => endless || (loops && rtl.ports),
+        K::REPEAT_STMT => loops && rtl.ports,
         _ => false,
     };
     for node in descendants_where(&unit.node, wanted) {
@@ -154,6 +154,113 @@ fn unknown_digits(literal: &SyntaxNode) -> (bool, bool) {
     )
 }
 
+/// The values a sized literal matches as an item of a `casez`, a `casex`
+/// or a `case ... inside`: the bits it tests and what they must be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pattern {
+    size: u32,
+    tested: u64,
+    value: u64,
+}
+
+impl Pattern {
+    /// `x` says whether an `x` digit matches anything, as `z` and `?` do.
+    /// `None` for a literal that is not a pattern of at most 64 bits, or
+    /// that has an `x` that matches nothing.
+    fn new(label: &SyntaxNode, x: bool) -> Option<Pattern> {
+        let token = tokens(label)
+            .next()
+            .filter(|t| t.kind() == K::BASED_NUMBER)?;
+        let text: String = (token.text().chars())
+            .filter(|c| !c.is_whitespace() && *c != '_')
+            .collect();
+        let (size, rest) = text.split_once('\'')?;
+        let size: u32 = size.parse().ok().filter(|s| (1..=64).contains(s))?;
+        let mask = u64::MAX >> (64 - size);
+        let rest = rest.trim_start_matches(['s', 'S']);
+        let digits = rest.get(1..)?;
+        let bits = match rest.chars().next()?.to_ascii_lowercase() {
+            'b' => 1,
+            'o' => 3,
+            'h' => 4,
+            'd' => {
+                let value: u64 = digits.parse().ok()?;
+                return Some(Pattern {
+                    size,
+                    tested: mask,
+                    value: value & mask,
+                });
+            }
+            _ => return None,
+        };
+        let (mut tested, mut value, mut length) = (0u64, 0u64, 0u32);
+        for digit in digits.chars() {
+            let any = match digit {
+                'z' | 'Z' | '?' => true,
+                'x' | 'X' if x => true,
+                _ => false,
+            };
+            let digit = if any {
+                0
+            } else {
+                u64::from(digit.to_digit(1 << bits)?)
+            };
+            length += bits;
+            if length > 64 {
+                return None;
+            }
+            tested = tested << bits | if any { 0 } else { (1 << bits) - 1 };
+            value = value << bits | digit;
+        }
+        // A literal shorter than its size is extended with zeros, or
+        // with its first digit when that matches anything.
+        let first = digits.chars().next()?;
+        if length < 64 && first.is_ascii_hexdigit() {
+            tested |= u64::MAX << length;
+        }
+        Some(Pattern {
+            size,
+            tested: tested & mask,
+            value: value & tested & mask,
+        })
+    }
+
+    /// Whether it matches every value `other` does.
+    fn covers(&self, other: &Pattern) -> bool {
+        self.tested & !other.tested == 0 && (self.value ^ other.value) & self.tested == 0
+    }
+
+    /// A value both match.
+    fn shared(&self, other: &Pattern) -> Option<u64> {
+        ((self.value ^ other.value) & self.tested & other.tested == 0)
+            .then_some(self.value | other.value)
+    }
+
+    /// Whether `earlier` together match every value it does. `budget`
+    /// bounds the work: when it runs out the answer is no.
+    fn covered(&self, earlier: &[Pattern], budget: &mut u32) -> bool {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let Some(other) = earlier.iter().find(|p| p.shared(self).is_some()) else {
+            return false;
+        };
+        // A bit `other` tests and this does not: both of its values.
+        let free = other.tested & !self.tested;
+        let bit = free & free.wrapping_neg();
+        free == 0
+            || [0, bit].iter().all(|set| {
+                let half = Pattern {
+                    tested: self.tested | bit,
+                    value: self.value | set,
+                    ..*self
+                };
+                half.covered(earlier, budget)
+            })
+    }
+}
+
 /// The items of a `case`: one written twice, `casex`, and `x` or `z` in
 /// an item that takes them as values.
 fn case_items(
@@ -177,30 +284,92 @@ fn case_items(
              selects an item in simulation: use `casez` with `?`, or `case ... inside`",
         ));
     }
-    // `case ... inside` and `case ... matches` read their items otherwise.
-    if has_token(case, K::INSIDE_KW) || has_token(case, K::MATCHES_KW) {
+    // `case ... matches` reads its items otherwise.
+    if has_token(case, K::MATCHES_KW) {
         return;
     }
+    // Whether the items are patterns, and `x` in one matches anything.
+    let inside = has_token(case, K::INSIDE_KW);
+    let wildcards = match keyword.kind() {
+        _ if inside => Some(true),
+        K::CASEX_KW => Some(true),
+        K::CASEZ_KW => Some(false),
+        _ => None,
+    };
+    let unique = tokens(case).any(|t| matches!(t.kind(), K::UNIQUE_KW | K::UNIQUE0_KW));
+    let line = |range: TextRange| unit.ctx.line(range.start());
     let mut seen: FxHashMap<String, TextRange> = FxHashMap::default();
+    let mut patterns: Vec<(Pattern, SyntaxNode)> = Vec::new();
     let items = case.children().filter(|n| n.kind() == K::CASE_ITEM);
     for label in items.flat_map(|item| procedures::case_item(&item).0) {
         let text = label.text().to_string();
-        if duplicates && let Some(key) = item_key(&label) {
+        let mut twice = false;
+        if duplicates
+            && !inside
+            && let Some(key) = item_key(&label)
+        {
             match seen.get(&key) {
-                Some(first) => out.push(Finding::new(
-                    codes::DUPLICATE_CHOICE,
-                    label.text_range(),
-                    format!(
-                        "`{text}` is already an item of this `{}`, at line {}: the first one is \
-                         taken and this one never is",
-                        keyword.text(),
-                        unit.ctx.line(first.start())
-                    ),
-                )),
+                Some(first) => {
+                    twice = true;
+                    out.push(Finding::new(
+                        codes::DUPLICATE_CHOICE,
+                        label.text_range(),
+                        format!(
+                            "`{text}` is already an item of this `{}`, at line {}: the first one \
+                             is taken and this one never is",
+                            keyword.text(),
+                            line(*first)
+                        ),
+                    ));
+                }
                 None => {
                     seen.insert(key, label.text_range());
                 }
             }
+        }
+        // A pattern the patterns before it leave nothing to, and in a
+        // `unique` case one that shares a value with another.
+        if duplicates
+            && !twice
+            && let Some(x) = wildcards
+            && let Some(pattern) = Pattern::new(&label, x)
+            && patterns.len() < 256
+        {
+            let same: Vec<&(Pattern, SyntaxNode)> = (patterns.iter())
+                .filter(|(p, _)| p.size == pattern.size)
+                .collect();
+            let earlier: Vec<Pattern> = same.iter().map(|(p, _)| *p).collect();
+            let message = if let Some((_, by)) = same.iter().find(|(p, _)| p.covers(&pattern)) {
+                Some(format!(
+                    "`{text}` is never taken: `{}` at line {} matches every value it does",
+                    by.text(),
+                    line(by.text_range())
+                ))
+            } else if pattern.covered(&earlier, &mut 256) {
+                Some(format!(
+                    "`{text}` is never taken: the items before it match every value it does"
+                ))
+            } else {
+                let shared = same
+                    .iter()
+                    .find_map(|(p, other)| Some((p.shared(&pattern)?, other)));
+                shared.filter(|_| unique).map(|(value, other)| {
+                    format!(
+                        "`{text}` and `{}` at line {} both match `{}'h{value:x}`: no two items of \
+                         a `unique` case may match one value",
+                        other.text(),
+                        line(other.text_range()),
+                        pattern.size
+                    )
+                })
+            };
+            out.extend(
+                message.map(|m| Finding::new(codes::DUPLICATE_CHOICE, label.text_range(), m)),
+            );
+            patterns.push((pattern, label.clone()));
+        }
+        if inside {
+            continue;
         }
         if !dont_care || label.kind() != K::LITERAL {
             continue;
@@ -321,18 +490,38 @@ fn waits(node: &SyntaxNode) -> bool {
     })
 }
 
-/// `forever` or `while (1)` with nothing that waits or leaves.
+/// `forever`, `while (1)`, `do ... while (1)` or `for (;;)` with nothing
+/// that waits or leaves.
 fn endless_loop(node: &SyntaxNode, out: &mut Vec<Finding>) {
-    let forever = node.kind() == K::FOREVER_STMT;
-    let always = || {
-        let condition = node
-            .children()
-            .find(|n| !procedures::is_statement(n.kind()));
-        condition.is_some_and(|c| {
-            c.kind() == K::LITERAL && width::literal_value(&c).is_some_and(|v| v != 0)
+    // The condition, when the loop has one: in a `for`, what is between
+    // its two `;`.
+    let condition = || {
+        let between = (node.kind() == K::FOR_STMT).then(|| {
+            let mut semicolons = tokens(node).filter(|t| t.kind() == K::SEMI);
+            let first = semicolons.next().map(|t| t.text_range().end());
+            let second = semicolons.next().map(|t| t.text_range().start());
+            first.zip(second)
+        });
+        node.children().find(|n| match between {
+            Some(Some((first, second))) => {
+                first <= n.text_range().start() && n.text_range().end() <= second
+            }
+            Some(None) => false,
+            None => !procedures::is_statement(n.kind()),
         })
     };
-    if !(forever || node.kind() == K::WHILE_STMT && always()) || waits(node) {
+    let always = match node.kind() {
+        K::FOREVER_STMT => true,
+        K::WHILE_STMT | K::DO_WHILE_STMT | K::FOR_STMT => match condition() {
+            Some(c) => c.kind() == K::LITERAL && width::literal_value(&c).is_some_and(|v| v != 0),
+            None => {
+                node.kind() == K::FOR_STMT
+                    && tokens(node).filter(|t| t.kind() == K::SEMI).count() == 2
+            }
+        },
+        _ => false,
+    };
+    if !always || waits(node) {
         return;
     }
     let Some(keyword) = tokens(node).find(|t| t.kind().is_keyword()) else {
@@ -344,7 +533,7 @@ fn endless_loop(node: &SyntaxNode, out: &mut Vec<Finding>) {
         format!(
             "this `{}` loop has no delay, event control, `wait`, `break`, `return` or `disable`: \
              it never ends, and the simulation never advances",
-            if forever { "forever" } else { "while" }
+            keyword.text()
         ),
     ));
 }
@@ -382,8 +571,8 @@ fn loop_bounds(rtl: &Rtl, node: &SyntaxNode, out: &mut Vec<Finding>) {
         TextRange::new(node.text_range().start(), body.text_range().start())
     };
     // What the loop itself writes is its index.
-    let written: FxHashSet<&str> = (unit.uses.iter())
-        .filter(|u| node.text_range().contains_range(u.range) && u.access.writes())
+    let written: FxHashSet<&str> = super::uses_in(&unit.uses, node.text_range())
+        .filter(|u| u.access.writes())
         .map(|u| u.name.as_str())
         .collect();
     let signal = super::reads_in(&unit.uses, header).find(|u| {
@@ -428,22 +617,37 @@ fn empty_statement(unit: &Unit, node: &SyntaxNode, out: &mut Vec<Finding>) {
                     .contains_char('`')
         })
     };
+    let range = super::trimmed_range(node);
     if before.is_none_or(|t| {
-        let between = TextRange::new(t.text_range().start(), node.text_range().end());
+        let between = TextRange::new(t.text_range().start(), range.end());
         made(between) || t.parent().is_some_and(|p| scope::is_macro(p.kind()))
     }) {
         return;
     }
+    // With the spaces before it, and with its line when it has one to
+    // itself.
+    let text = unit.ctx.text;
+    let blank = |c: char| c == ' ' || c == '\t';
+    let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+    let start = text[..start].trim_end_matches(blank).len();
+    let rest = text[end..].trim_start_matches(blank);
+    let line = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'));
+    let remove = match line {
+        Some(next) if start == 0 || text[..start].ends_with('\n') => start..text.len() - next.len(),
+        _ => start..end,
+    };
     out.push(
         Finding::new(
             EMPTY_STATEMENT,
-            node.text_range(),
+            range,
             "a `;` on its own is an empty statement",
         )
         .with_fix(Fix {
             title: "Remove the `;`".into(),
             edits: vec![Edit {
-                range: node.text_range(),
+                range: TextRange::new((remove.start as u32).into(), (remove.end as u32).into()),
                 text: String::new(),
             }],
             safe: true,
@@ -529,8 +733,9 @@ fn value_key(unit: &Unit, expr: &SyntaxNode) -> Option<Result<i64, String>> {
     if expr.kind() == K::LITERAL && expr.text() == "'0" {
         return Some(Ok(0));
     }
+    // The bits of a negative value depend on a width: `-4'sd1` is `4'hF`.
     if let Some(value) = width::constant(unit, expr, 0).and_then(|v| v.as_constant()) {
-        return Some(Ok(value));
+        return (value >= 0).then_some(Ok(value));
     }
     let name = (expr.kind() == K::NAME_REF && scope::is_simple_ref(expr))
         .then(|| scope::ref_name(expr))

@@ -177,6 +177,32 @@ endmodule
 }
 
 #[test]
+fn widths_of_instance_arrays_and_of_instances_a_defparam_names() {
+    let sized = "module sized #(parameter int W = 4) (input logic [W-1:0] d, input logic [7:0] k, output logic [W-1:0] q);
+    assign q = d ^ k[W-1:0];
+endmodule
+";
+    let top = "module top #(parameter int N = 4) (input logic [7:0] a, input logic [31:0] ds, input logic [11:0] odd, output logic [7:0] y, output logic [31:0] qs, output logic [8*N-1:0] qn, output logic [3:0] q4);
+    // Each instance takes eight bits, or all of what every one is given.
+    sized #(.W(8)) u_each [3:0] (.d(ds), .k(a), .q(qs));
+    sized #(.W(8)) u_same [3:0] (.d(a), .k(ds), .q(y));
+    sized #(.W(8)) u_odd [3:0] (.d(odd), .k(a), .q(qs)); // expect: sema/width-mismatch
+    sized #(.W(8)) u_two [1:0][1:0] (.d(ds), .k(a), .q(qs));
+    // As many instances as a parameter says.
+    sized #(.W(8)) u_many [N-1:0] (.d(ds), .k(a), .q(qn));
+    // `defparam` gives the width the connections have.
+    sized u_set (.d(a), .k(a), .q(y));
+    defparam u_set.W = 8;
+    sized u_default (.d(a), .k(a), .q(q4)); // expect: sema/width-mismatch
+endmodule
+";
+    check_files(
+        &[("sized.sv", sized), ("top.sv", top)],
+        &["sema/width-mismatch"],
+    );
+}
+
+#[test]
 fn width_message_names_the_port() {
     let top = "module top (input logic [3:0] n, input logic e, output logic [7:0] y);
     leaf u (.a(n), .en(e), .y(y));

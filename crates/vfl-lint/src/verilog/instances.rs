@@ -2,7 +2,7 @@
 //! parameters that do not exist, inputs left unconnected, and widths that
 //! differ from the port's.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::{Edit, Fix, ForeignModule, Mode, codes};
 use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
@@ -130,7 +130,13 @@ const UNCONNECTED: &str = "verilog/unconnected-input";
 
 /// The headers of the modules a unit instantiates whose ports have
 /// widths set by parameters, parsed when a connection first needs one.
-type Headers<'a> = FxHashMap<String, Option<width::Header<'a>>>;
+#[derive(Default)]
+struct Headers<'a> {
+    parsed: FxHashMap<String, Option<width::Header<'a>>>,
+    /// The names the `defparam`s of the unit have: an instance one of
+    /// them names has parameter values its `#(...)` does not show.
+    defparams: FxHashSet<String>,
+}
 
 /// Gives the header of `module` the parameter values of the instance
 /// `instance`, each worked out in the unit that holds the instance.
@@ -140,7 +146,10 @@ fn give<'a>(
     module: &ForeignModule,
     instance: &SyntaxNode,
 ) -> Option<()> {
-    let header = headers
+    if scope::name_token(instance).is_some_and(|n| headers.defparams.contains(&ident(&n))) {
+        return None;
+    }
+    let header = (headers.parsed)
         .entry(module.name.clone())
         .or_insert_with(|| width::Header::new(unit.ctx, module))
         .as_mut()?;
@@ -165,6 +174,11 @@ fn give<'a>(
 pub fn check<'a>(unit: &Unit<'a>, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let project = unit.ctx.project;
     let mut headers = Headers::default();
+    if enabled(codes::WIDTH_MISMATCH) {
+        let defparam = |u: &&scope::Use| u.node.kind() == K::DEFPARAM_DECL;
+        let names = unit.uses.iter().filter(defparam).map(|u| u.name.clone());
+        headers.defparams.extend(names);
+    }
     for instantiation in descendants_where(&unit.node, |k| k == K::INSTANTIATION) {
         // Gates and primitives are positional by definition.
         let Some(type_ref) = instantiation
@@ -369,7 +383,7 @@ fn ports<'a>(
                     None if !target.vhdl && port.declaration.contains('[') => {
                         let header = *given
                             .get_or_insert_with(|| give(unit, headers, module, instance).is_some());
-                        (headers.get(&module.name).filter(|_| header))
+                        (headers.parsed.get(&module.name).filter(|_| header))
                             .and_then(Option::as_ref)
                             .and_then(|h| h.port_width(&port.name))
                     }
@@ -379,12 +393,25 @@ fn ports<'a>(
                     continue;
                 };
                 // An input takes the value; an output gives it.
-                let found = if port.mode == Some(Mode::Out) {
-                    width::mismatch(&value, &port_width, false).map(|(v, p)| (p, v))
-                } else {
-                    width::mismatch(&port_width, &value, arithmetic)
+                let found = |port_width: &width::Linear| {
+                    if port.mode == Some(Mode::Out) {
+                        width::mismatch(&value, port_width, false).map(|(v, p)| (p, v))
+                    } else {
+                        width::mismatch(port_width, &value, arithmetic)
+                    }
                 };
-                if let Some((p, v)) = found {
+                // `sub u [3:0] (.d(x))`: each instance takes all of `x`,
+                // or `x` has the bits of the four ports one after another.
+                let mut dimensions = instance.children().filter(|n| n.kind() == K::DIMENSION);
+                let count = dimensions.try_fold(1i64, |count, dimension| {
+                    width::elements(unit, &dimension)?.checked_mul(count)
+                });
+                let together = match count {
+                    Some(1) => true,
+                    Some(count) => found(&port_width.scale(count)).is_some(),
+                    None => continue,
+                };
+                if let Some((p, v)) = found(&port_width).filter(|_| together) {
                     out.push(Finding::new(
                         codes::WIDTH_MISMATCH,
                         c.node.text_range(),

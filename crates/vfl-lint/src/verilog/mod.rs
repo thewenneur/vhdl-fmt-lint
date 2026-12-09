@@ -1013,11 +1013,15 @@ fn trimmed_range(node: &SyntaxNode) -> TextRange {
     first.text_range().cover(last.text_range())
 }
 
-/// The uses within `range` that read.
-fn reads_in(uses: &[Use], range: TextRange) -> impl Iterator<Item = &Use> {
+/// The uses within `range`.
+fn uses_in(uses: &[Use], range: TextRange) -> impl Iterator<Item = &Use> {
     let start = uses.partition_point(|u| u.range.start() < range.start());
     uses[start..]
         .iter()
         .take_while(move |u| u.range.end() <= range.end())
-        .filter(|u| u.access != Access::Write)
+}
+
+/// The uses within `range` that read.
+fn reads_in(uses: &[Use], range: TextRange) -> impl Iterator<Item = &Use> {
+    uses_in(uses, range).filter(|u| u.access != Access::Write)
 }
