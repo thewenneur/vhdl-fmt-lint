@@ -816,3 +816,11 @@ fn a_number_with_a_macro_for_its_size_or_digits_stays_joined() {
     let text = "module m;\n  assign a = `W'd1;\n  assign b = 8'h`VALUE;\nendmodule\n";
     assert_eq!(fmt(text), text);
 }
+
+#[test]
+fn a_macro_stays_apart_from_the_next_token() {
+    // Found by the format_verilog fuzz target: `` `OP x `` became `` `OPx ``.
+    let source = "`define OP -\nmodule m;\n  assign d = `OP x;\n  assign e = 3 `OP 4;\nendmodule\n";
+    let out = vfl_fmt::format_verilog(source, &Default::default(), &Default::default()).unwrap();
+    assert!(out.contains("`OP x") && out.contains("3 `OP 4"), "{out}");
+}

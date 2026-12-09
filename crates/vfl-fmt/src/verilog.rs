@@ -973,6 +973,14 @@ fn space_between(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &FormatConfi
     if prev.kind == ESC_IDENT {
         return true;
     }
+    // A macro written apart from what follows or precedes it, which would
+    // read as another macro or as a call once joined: `` `OP x ``.
+    if (matches!(prev.kind, MACRO_REF | MACRO_CALL) || matches!(cur.kind, MACRO_REF | MACRO_CALL))
+        && spaced_in_source(prev, cur)
+        && joined_lexes_differently(prev, cur)
+    {
+        return true;
+    }
     // Operators written apart that would read as one: `- -a`, `~ &b`.
     if spaced_in_source(prev, cur) && would_join(prev, cur) {
         return true;
