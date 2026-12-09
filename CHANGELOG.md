@@ -8,12 +8,16 @@
   package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field a `struct` or
   `union` does not have, a name an interface or the modport of a port does not have, and a
   name a labelled generate block does not declare. `sema/no-matching-overload` reports a
-  call of a function or task with too few or too many arguments.
+  call of a function or task with too few or too many arguments. The type of a value is
+  followed through `import pkg::type_t;`, the packages a package exports (`export *::*;`)
+  and the files the unit includes.
 - **Verilog instances are checked against the whole project**: `verilog/unknown-module`
   (`info`, `warn` in `strict`) reports an instance of a module no file declares,
   `sema/duplicate-unit` two modules or packages with one name, and `sema/unresolved-name`
   more ports or parameter values connected by position than the module has. A Verilog
-  instance of a VHDL entity is checked against the entity's ports and generics.
+  instance of a VHDL entity is checked against the entity's ports and generics; one that
+  names none of them is taken to be of another module of the name, and reported as such.
+  The usual Xilinx, Intel and Lattice primitives are known by name.
 - **More Verilog driver checks**: `verilog/multiple-drivers` also reports a `wire` or
   output port with two continuous drivers, and drivers of overlapping bit ranges;
   `sema/read-only-target` reports an assignment to an input port, a parameter, or a net in
@@ -27,7 +31,8 @@
   `vfl rules --explain` prints what a shared rule reports there.
 - **`/* vfl-ignore rule */`** silences findings in Verilog files like the `//` form. With
   the new `[verilog] verilator_pragmas = true`, `// verilator lint_off CODE` ...
-  `lint_on CODE` silence the matching vfl rules between them.
+  `lint_on CODE` silence the matching vfl rules between them, and `lint_save` and
+  `lint_restore` are followed.
 - **Naming conventions for more Verilog declarations**: `naming/interface`,
   `naming/enum-member`, `naming/genvar`, `naming/modport` and `naming/macro`.
 
@@ -37,6 +42,9 @@
   conventions for the ports of a module (`naming/port`, `naming/input-port`).
 - **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL
   entity that a Verilog instance connects to something else is no longer reported.
+- **Linting a Verilog file walks its tree fewer times**: the `` `default_nettype ``
+  directives are read once for a file, not for each of its modules, and the rules share one
+  walk for assignments, calls and selected names.
 - **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
   instantiate it.** The rename is refused, with the place, where it cannot be written:
   a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain

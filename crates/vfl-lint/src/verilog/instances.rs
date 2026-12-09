@@ -3,6 +3,7 @@
 //! differ from the port's.
 
 use vfl_sema::{Edit, Fix, Mode, codes};
+use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::scope::{self, Access, has_token, ident};
@@ -37,10 +38,18 @@ fn connections(list: &SyntaxNode) -> Vec<Connection> {
 /// `INSTANTIATION`.
 fn module_of<'p>(project: &'p Project, node: &SyntaxNode) -> Option<Target<'p>> {
     let instantiation = node.ancestors().find(|n| n.kind() == K::INSTANTIATION)?;
+    resolve(project, &instantiation).ok()
+}
+
+/// The module `instantiation` names, when the project has it. The error
+/// says whether the project has a VHDL entity of the name that the
+/// instance cannot be one of.
+fn resolve<'p>(project: &'p Project, instantiation: &SyntaxNode) -> Result<Target<'p>, bool> {
     let module = instantiation
         .first_child()
-        .filter(|n| n.kind() == K::NAME_REF && scope::is_simple_ref(n))?;
-    let target = project.module(&ident(&scope::ref_name(&module)?))?;
+        .filter(|n| n.kind() == K::NAME_REF && scope::is_simple_ref(n));
+    let name = module.as_ref().and_then(scope::ref_name).ok_or(false)?;
+    let target = project.module(&ident(&name)).ok_or(false)?;
     // An entity that has none of the ports and generics the instance names
     // is another module of the name, in a file the project does not have.
     let mut named = (instantiation.children())
@@ -56,7 +65,7 @@ fn module_of<'p>(project: &'p Project, node: &SyntaxNode) -> Option<Target<'p>> 
             true => target.has_parameter(&name),
             false => target.port(&name).is_some(),
         });
-    (!stranger).then_some(target)
+    if stranger { Err(true) } else { Ok(target) }
 }
 
 fn access(mode: Option<Mode>) -> Access {
@@ -120,11 +129,7 @@ const UNCONNECTED: &str = "verilog/unconnected-input";
 
 pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     let project = unit.ctx.project;
-    for instantiation in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::INSTANTIATION)
-    {
+    for instantiation in descendants_where(&unit.node, |k| k == K::INSTANTIATION) {
         // Gates and primitives are positional by definition.
         let Some(type_ref) = instantiation
             .first_child()
@@ -135,10 +140,11 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
         let Some(name) = scope::ref_name(&type_ref) else {
             continue;
         };
-        let module = module_of(project, &instantiation);
+        let module = resolve(project, &instantiation);
         if enabled(UNKNOWN) {
-            unknown(unit, &name, out);
+            unknown(unit, &name, matches!(module, Err(true)), out);
         }
+        let module = module.ok();
         let lists = instantiation
             .children()
             .filter(|n| n.kind() == K::PARAM_VALUES || n.kind() == K::INSTANCE);
@@ -188,10 +194,15 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
 /// a macro, may declare it.
 const UNKNOWN: &str = "verilog/unknown-module";
 
-fn unknown(unit: &Unit, name: &vfl_verilog_syntax::SyntaxToken, out: &mut Vec<Finding>) {
+fn unknown(
+    unit: &Unit,
+    name: &vfl_verilog_syntax::SyntaxToken,
+    stranger: bool,
+    out: &mut Vec<Finding>,
+) {
     let ctx = unit.ctx;
     let module = ident(name);
-    let declared = ctx.project.instantiable(&module)
+    let declared = (ctx.project.instantiable(&module) && !stranger)
         || unit.scope.by_name.contains_key(&module)
         || unit.scope.hidden.contains(&module)
         || vfl_sema::vendor_primitive(&module);
@@ -205,10 +216,17 @@ fn unknown(unit: &Unit, name: &vfl_verilog_syntax::SyntaxToken, out: &mut Vec<Fi
     if declared || open() {
         return;
     }
+    // A typo in the only name an instance of the entity writes looks the
+    // same, so the entity is named.
+    let entity = if stranger {
+        ": the VHDL entity of that name has none of the ports and parameters the instance names"
+    } else {
+        ""
+    };
     out.push(Finding::new(
         UNKNOWN,
         name.text_range(),
-        format!("no file of the project declares the module `{module}`"),
+        format!("no file of the project declares the module `{module}`{entity}"),
     ));
 }
 

@@ -1149,7 +1149,9 @@ comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board
 With `verilator_pragmas = true` under [`[verilog]`](#verilog), the lines from a
 `// verilator lint_off CODE` (or `/* verilator lint_off CODE */`) to the matching
 `lint_on CODE`, or to the end of the file without one, are silenced for the rules that
-report what the Verilator message does. It is off by default, so that comments written for
+report what the Verilator message does. `// verilator lint_save` keeps what is switched off
+at that line and `// verilator lint_restore` brings it back, ending every `lint_off` since.
+It is off by default, so that comments written for
 another tool hide nothing unasked. A code not listed silences nothing.
 
 | Verilator code | Rules silenced |

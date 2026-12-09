@@ -193,20 +193,21 @@ fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRan
     let Symbol::Decls(ids) = symbol else {
         return Ok(Vec::new());
     };
-    // (entity, port or generic, whether it is a generic).
-    let mut wanted: Vec<(&str, Option<(&str, bool)>)> = Vec::new();
+    /// (entity, its unit, port or generic and whether it is a generic).
+    type Wanted<'a> = (&'a str, u32, Option<(&'a str, bool)>);
+    let mut wanted: Vec<Wanted> = Vec::new();
     for id in ids {
         let Some(decl) = world.analysis.decl(*id) else {
             continue;
         };
         let entity = |d: &vfl_sema::Decl| d.kind == DeclKind::Entity;
         match decl.kind {
-            DeclKind::Entity => wanted.push((&decl.name, None)),
+            DeclKind::Entity => wanted.push((&decl.name, id.unit, None)),
             DeclKind::Port { .. } | DeclKind::Generic { .. } => {
                 let parent = decl.parent.and_then(|p| world.analysis.decl(p));
                 if let Some(parent) = parent.filter(|p| entity(p)) {
                     let generic = matches!(decl.kind, DeclKind::Generic { .. });
-                    wanted.push((&parent.name, Some((&decl.name, generic))));
+                    wanted.push((&parent.name, id.unit, Some((&decl.name, generic))));
                 }
             }
             _ => {}
@@ -214,7 +215,7 @@ fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRan
     }
     let verilog = &world.project.verilog;
     let mut out = Vec::new();
-    for (entity, object) in wanted {
+    for (entity, unit, object) in wanted {
         // A Verilog module of the name is what the instances name.
         if (verilog.iter()).any(|f| f.modules.iter().any(|m| foreign_key(&m.name) == *entity)) {
             continue;
@@ -247,6 +248,27 @@ fn verilog_ranges(world: &World, symbol: &Symbol) -> Result<Vec<(FileId, TextRan
                 let Some(module) = module else {
                     continue;
                 };
+                // An instance that names none of the entity's ports and
+                // generics is of another module of the name.
+                let named: Vec<(bool, String)> = (instantiation.children())
+                    .filter(|n| matches!(n.kind(), K::PARAM_VALUES | K::INSTANCE))
+                    .flat_map(|list| {
+                        let parameter = list.kind() == K::PARAM_VALUES;
+                        let connections = list.children().filter(|n| n.kind() == K::CONNECTION);
+                        connections.filter_map(move |c| {
+                            let dot = c.children_with_tokens().any(|e| e.kind() == K::DOT);
+                            let name = c.children().find(|n| n.kind() == K::NAME)?;
+                            Some((
+                                parameter,
+                                name.first_token().filter(|_| dot)?.text().to_owned(),
+                            ))
+                        })
+                    })
+                    .collect();
+                let named = named.iter().map(|(p, n)| (*p, n.as_str()));
+                if !world.analysis.entity_takes(unit, named) {
+                    continue;
+                }
                 let Some((object, generic)) = object else {
                     push(module.text_range())?;
                     continue;

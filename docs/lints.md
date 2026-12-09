@@ -1718,9 +1718,15 @@ missing declaration of a vector goes unnoticed. Not reported under
 An instance names a module that no file of the project declares: no Verilog module,
 interface, program or primitive, and no VHDL entity. Its connections cannot be checked, and
 what it drives or reads is unknown. The cells of the bundled vendor libraries (`IBUF`,
-`FDRE`) are known. Nothing is reported for a name that an included file that is not found,
-a macro or code an `` `ifdef `` leaves out may declare. `info` in `recommended`, as a
-project often leaves the cells of its technology library out of the files vfl reads.
+`FDRE`) are known, and so are the usual Xilinx, Intel and Lattice primitives by name
+(`MMCME4_BASE`, `altsyncram`, `SB_PLL40_CORE`). Nothing is reported for a name that an
+included file that is not found, a macro or code an `` `ifdef `` leaves out may declare.
+`info` in `recommended`, as a project often leaves the cells of its technology library out
+of the files vfl reads.
+
+A VHDL entity of the name does not count when the instance names ports or parameters and
+none of them is one of the entity's: the instance is taken to be of another module of that
+name, and the message says so. A typo in the only port an instance names reads the same.
 
 ```verilog
 fifo_sync u_fifo (.clk(clk));   // no file of the project declares the module `fifo_sync`

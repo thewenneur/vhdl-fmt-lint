@@ -135,6 +135,9 @@ impl Analysis {
         for instance in instances() {
             let key = crate::foreign_key(&instance.module);
             for &unit in entities.get(key.as_str()).into_iter().flatten() {
+                if !self.entity_takes(unit, instance.named()) {
+                    continue;
+                }
                 let inputs: Vec<(DeclId, &str, bool)> = (self.unit_decls(unit).iter().enumerate())
                     .filter_map(|(index, d)| match d.kind {
                         DeclKind::Port { mode, .. } => {

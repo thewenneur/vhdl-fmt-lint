@@ -108,6 +108,91 @@ endmodule
     );
 }
 
+/// `export *::*;` gives what the package uses of those it imports, which
+/// may be what one of them exports in turn.
+#[test]
+fn a_package_gives_what_those_it_imports_export() {
+    check_files(
+        &[
+            PKG,
+            (
+                "outer.sv",
+                "package middle;
+    import pkg::*;
+    export pkg::*;
+    localparam int M = WIDTH;
+endpackage
+package outer;
+    import middle::*;
+    export *::*;
+    localparam int O = WIDTH + M + NOPE; // expect: sema/unresolved-name
+endpackage
+",
+            ),
+            (
+                "m.sv",
+                "`default_nettype none
+module m import outer::*; (input req_t r, output logic [7:0] y);
+    assign y = outer::WIDTH + middle::WIDTH + WIDTH + M + r.data;
+    assign y = outer::NOPE + r.nope; // expect: sema/unresolved-name
+endmodule
+",
+            ),
+        ],
+        NAMES,
+    );
+}
+
+#[test]
+fn types_imported_by_name_and_from_an_included_file() {
+    check_files(
+        &[
+            PKG,
+            (
+                "types.svh",
+                "typedef struct packed { logic v; pkg::req_t req; } included_t;
+",
+            ),
+            (
+                "m.sv",
+                "`default_nettype none
+`include \"types.svh\"
+module m (input included_t i, output logic [7:0] y);
+    import pkg::req_t;
+    import pkg::alias_t;
+    req_t r;
+    alias_t a;
+    assign y = r.data + a.req.data + i.v + i.req.data;
+    assign y = r.dta; // expect: sema/unresolved-name
+    assign y = a.req.dta; // expect: sema/unresolved-name
+    assign y = i.nope + i.req.nope; // expect: sema/unresolved-name
+endmodule
+",
+            ),
+        ],
+        NAMES,
+    );
+}
+
+/// A field is found by name whatever the number of fields, and a field
+/// declared twice is the first.
+#[test]
+fn fields_of_a_long_structure() {
+    let fields: String = (0..300).map(|i| format!(" logic [{i}:0] f{i};")).collect();
+    let text = format!(
+        "`default_nettype none
+module m (output logic [7:0] y);
+    typedef struct packed {{ logic a; }} first_t;
+    typedef struct packed {{ logic b; }} second_t;
+    struct packed {{{fields} first_t f7; second_t f7; }} s;
+    assign y = s.f0 + s.f299 + s.f150 + s.f7;
+    assign y = s.f300; // expect: sema/unresolved-name
+endmodule
+"
+    );
+    check_files(&[("m.sv", &text)], NAMES);
+}
+
 #[test]
 fn fields_of_structures() {
     check_files(

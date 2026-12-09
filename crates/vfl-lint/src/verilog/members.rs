@@ -7,7 +7,11 @@
 //! in full: a type a macro or a file that is not there may declare, a
 //! type parameter or a class is taken to have any member.
 
+use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+
+use rustc_hash::FxHashMap;
 
 use vfl_sema::codes;
 use vfl_syntax::green_walk::ChildTokens;
@@ -28,8 +32,9 @@ pub struct Ty {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum TyKind {
-    /// A structure or union: its fields.
-    Struct(Vec<(String, Ty)>),
+    /// A structure or union: its fields, sorted by name. Shared, as the
+    /// type is copied at each use of a value of it.
+    Struct(Arc<[(String, Ty)]>),
     /// A type known by name, with its package when one is written; or an
     /// interface.
     Named(Option<String>, String),
@@ -128,7 +133,16 @@ fn fields(structure: &SyntaxNode) -> TyKind {
             out.push((ident(&name), ty));
         }
     }
-    TyKind::Struct(out)
+    // A field declared twice keeps its first type.
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|b, a| a.0 == b.0);
+    TyKind::Struct(out.into())
+}
+
+/// The type of `name` in `types`, which are sorted by name.
+fn find<'t>(types: &'t [(String, Ty)], name: &str) -> Option<&'t Ty> {
+    let index = types.binary_search_by(|(n, _)| n.as_str().cmp(name));
+    index.ok().map(|i| &types[i].1)
 }
 
 /// How many arguments a function or task takes: the fewest and the most.
@@ -188,6 +202,8 @@ pub struct Members {
     /// Its functions and tasks, with the arguments each takes.
     routines: Vec<(String, u32, u32)>,
     imports: Vec<String>,
+    /// Whether it has an `export` declaration.
+    reexports: bool,
     /// Whether a macro may declare more.
     open: bool,
     /// The units its types name, and those it imports.
@@ -203,6 +219,7 @@ impl Members {
             interface: unit.kind() == K::INTERFACE_DECL,
             names: scope.decls.iter().map(|d| d.name.clone()).collect(),
             imports: scope.imports.clone(),
+            reexports: unit.children().any(|n| n.kind() == K::PACKAGE_EXPORT),
             open: scope.open,
             ..Members::default()
         };
@@ -257,9 +274,14 @@ impl Members {
         self.open || !self.imports.is_empty()
     }
 
+    /// The packages whose names it gives as its own: those it imports,
+    /// when it has an `export` declaration.
+    pub fn reexported(&self) -> &[String] {
+        if self.reexports { &self.imports } else { &[] }
+    }
+
     fn ty(&self, name: &str) -> Option<&Ty> {
-        let index = self.types.binary_search_by(|(n, _)| n.as_str().cmp(name));
-        index.ok().map(|i| &self.types[i].1)
+        find(&self.types, name)
     }
 
     /// The names of its functions and tasks.
@@ -283,7 +305,7 @@ enum Home<'a> {
 
 /// What a name can be selected in.
 enum Shape<'a> {
-    Struct(Vec<(String, Ty)>, Home<'a>),
+    Struct(Arc<[(String, Ty)]>, Home<'a>),
     Interface(&'a Members, Option<String>),
 }
 
@@ -298,6 +320,9 @@ struct Resolver<'a> {
     unit: &'a Unit<'a>,
     visible: &'a Visible,
     project: &'a Project<'a>,
+    /// The types of the declarations asked for, by where each name is: a
+    /// structure is read from the tree once, not at each use.
+    types: RefCell<FxHashMap<rowan::TextSize, Option<Ty>>>,
 }
 
 impl<'a> Resolver<'a> {
@@ -319,6 +344,25 @@ impl<'a> Resolver<'a> {
         (self.visible.scope.imports.iter()).chain(&self.unit.scope.imports)
     }
 
+    /// The type of a declaration of the unit or of its file.
+    fn ty(&self, decl: &Decl) -> Option<Ty> {
+        let mut types = self.types.borrow_mut();
+        let ty = types.entry(decl.range.start());
+        ty.or_insert_with(|| Ty::of_decl(decl)).clone()
+    }
+
+    /// The type the declarations `decls` of one name give it.
+    fn declared(&self, decls: &[&Decl]) -> Option<(Ty, Home<'a>)> {
+        if let Some(ty) = decls.iter().find_map(|d| self.ty(d)) {
+            return Some((ty, Home::Local));
+        }
+        // `import p::name;`
+        let import = decls.iter().find(|d| d.kind == Kind::Import)?;
+        let package = tokens(&import.node).find(|t| is_ident(t.kind()))?;
+        let package = self.project.members(&ident(&package))?;
+        self.named(&import.name, Home::Unit(package), &import.node)
+    }
+
     /// The type a name used at `at` has: a type's definition, a signal's
     /// type.
     fn local(&self, name: &str, at: &SyntaxNode) -> Option<(Ty, Home<'a>)> {
@@ -329,8 +373,18 @@ impl<'a> Resolver<'a> {
             own
         };
         if !decls.is_empty() {
-            let ty = decls.iter().find_map(|d| Ty::of_decl(d))?;
-            return Some((ty, Home::Local));
+            return self.declared(&decls);
+        }
+        if self.unit.scope.hidden.contains(name) || self.visible.scope.hidden.contains(name) {
+            return None;
+        }
+        // A file the unit includes declares it outside units.
+        for file in self.unit.ctx.includes {
+            if let Some(exports) = self.project.include(file)
+                && exports.file.declares(name)
+            {
+                return self.named(name, Home::Unit(&exports.file), at);
+            }
         }
         if self.hidden(name) {
             return None;
@@ -412,8 +466,8 @@ impl<'a> Resolver<'a> {
         if !blocks.is_empty() {
             return Some(Base::Blocks(blocks));
         }
-        let ty = decls.iter().find_map(|d| Ty::of_decl(d))?;
-        Some(Base::Value(ty, Home::Local))
+        let (ty, home) = self.declared(decls)?;
+        Some(Base::Value(ty, home))
     }
 
     fn base(&self, expr: &SyntaxNode) -> Option<Base<'a>> {
@@ -473,8 +527,7 @@ impl<'a> Resolver<'a> {
                 match self.base(&expr.first_child()?)? {
                     Base::Value(ty, home) => match self.shape(ty, home, expr)? {
                         Shape::Struct(fields, home) => {
-                            let (_, ty) = fields.into_iter().find(|(n, _)| *n == name)?;
-                            Some(Base::Value(ty, home))
+                            Some(Base::Value(find(&fields, &name)?.clone(), home))
                         }
                         Shape::Interface(members, _) => {
                             Some(Base::Value(members.ty(&name)?.clone(), Home::Unit(members)))
@@ -506,12 +559,11 @@ impl<'a> Resolver<'a> {
         let selected = expr.last_child_token(is_ident)?;
         let name = ident(&selected);
         let base = expr.first_child()?;
-        let written = base.text().to_string();
-        let written = written.trim();
+        let written = || base.text().to_string().trim().to_owned();
         match self.base(&base)? {
             Base::Value(ty, home) => match self.shape(ty, home, expr)? {
-                Shape::Struct(fields, _) => (!fields.iter().any(|(n, _)| *n == name))
-                    .then(|| format!("`{written}` has no field `{name}`")),
+                Shape::Struct(fields, _) => (find(&fields, &name).is_none())
+                    .then(|| format!("`{}` has no field `{name}`", written())),
                 Shape::Interface(members, modport) => {
                     if members.open {
                         return None;
@@ -532,7 +584,7 @@ impl<'a> Resolver<'a> {
                 let declared = self.unit.scope.hidden.contains(&name) || self.unit.scope.open || {
                     !self.in_blocks(&blocks, &name).is_empty()
                 };
-                (!declared).then(|| format!("block `{written}` declares no `{name}`"))
+                (!declared).then(|| format!("block `{}` declares no `{name}`", written()))
             }
         }
     }
@@ -602,6 +654,21 @@ impl Ty {
     }
 }
 
+/// Whether `package::item` may name something: the package declares it,
+/// or a package it imports does, which it may export, and so on
+/// (`export *::*;`). A package the project lacks may declare anything.
+fn gives<'p>(project: &'p Project, package: &'p str, item: &str, seen: &mut Vec<&'p str>) -> bool {
+    if seen.contains(&package) {
+        return false;
+    }
+    seen.push(package);
+    let Some(members) = project.members(package) else {
+        return true;
+    };
+    let imports = &members.imports;
+    members.open || members.declares(item) || imports.iter().any(|p| gives(project, p, item, seen))
+}
+
 /// The name selected in a package: `p::x`, when that is all of the name.
 fn package_item(node: &SyntaxNode) -> Option<(String, vfl_verilog_syntax::SyntaxToken)> {
     let parts: Vec<_> = tokens(node).collect();
@@ -634,6 +701,7 @@ pub fn check(
         unit,
         visible,
         project: unit.ctx.project,
+        types: RefCell::default(),
     };
     let project = unit.ctx.project;
     if names {
@@ -652,19 +720,11 @@ pub fn check(
             if unit.scope.by_name.contains_key(&package) || resolver.hidden(&package) {
                 continue;
             }
-            let Some(members) = project.members(&package).filter(|m| !m.interface) else {
+            if project.members(&package).is_none_or(|m| m.interface) {
                 continue;
-            };
+            }
             let item = ident(&name);
-            // `export q::*;` gives the names of the packages it imports.
-            let exported = || {
-                (members.imports.iter()).any(|p| {
-                    project
-                        .members(p)
-                        .is_none_or(|m| m.declares(&item) || m.open)
-                })
-            };
-            if !members.open && !members.declares(&item) && !exported() {
+            if !gives(project, &package, &item, &mut Vec::new()) {
                 out.push(Finding::new(
                     codes::UNRESOLVED_NAME,
                     name.text_range(),
@@ -673,21 +733,10 @@ pub fn check(
             }
         }
     }
-    let mut walk = unit.node.preorder();
-    while let Some(event) = walk.next() {
-        let rowan::WalkEvent::Enter(node) = event else {
-            continue;
-        };
-        let nested = node != unit.node && scope::is_unit(node.kind());
-        if nested || scope::is_opaque(node.kind()) || scope::is_macro(node.kind()) {
-            walk.skip_subtree();
-            continue;
-        }
+    for node in &unit.sites {
         match node.kind() {
-            // `defparam u.P = 1;` names a parameter of an instance.
-            K::DEFPARAM_DECL => walk.skip_subtree(),
             K::FIELD_EXPR if names => {
-                if let Some(message) = resolver.field(&node)
+                if let Some(message) = resolver.field(node)
                     && let Some(name) = node.last_child_token(is_ident)
                 {
                     out.push(Finding::new(

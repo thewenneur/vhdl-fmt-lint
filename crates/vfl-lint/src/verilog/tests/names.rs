@@ -387,6 +387,11 @@ endpackage
     assign w = a;
     assign y = {w[3:0], u} + USED_LP + IDLE;
     initial t_used;
+    // The value of an attribute uses a constant; its name and a string do not.
+    localparam int IN_ATTRIBUTE = 1;
+    localparam int keep = 1; // expect: sema/unused-constant
+    localparam int block = 1; // expect: sema/unused-constant
+    (* keep = IN_ATTRIBUTE, ram_style = \"block\" *) logic kept_unused;
 endmodule
 ",
             ),

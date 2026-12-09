@@ -5,6 +5,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::resets::{ResetUse, consistency, is_reset_name, named_active_low};
 use vfl_sema::{Edit, Fix, codes};
+use vfl_syntax::green_walk::{descendants_where, for_each_token};
 use vfl_verilog_syntax::summary::Direction;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
@@ -116,9 +117,8 @@ impl Procedure {
 
 /// The procedures of a unit, in order.
 pub fn procedures(unit: &Unit) -> Vec<Procedure> {
-    unit.node
-        .descendants()
-        .filter(|n| n.kind() == K::PROCEDURE)
+    descendants_where(&unit.node, |k| k == K::PROCEDURE)
+        .into_iter()
         .filter_map(Procedure::new)
         .collect()
 }
@@ -937,16 +937,56 @@ struct Driver {
     parts: Vec<(Bits, TextRange)>,
 }
 
+/// Whether two of `drivers` surely write a same bit: one pass over their
+/// parts in the order of their lowest bit, as most signals with many
+/// drivers have one for each bit.
+fn any_overlap(drivers: &[Driver]) -> bool {
+    let mut parts: Vec<(i64, i64, usize)> = Vec::new();
+    for (index, driver) in drivers.iter().enumerate() {
+        for (bits, _) in &driver.parts {
+            match bits {
+                Bits::Whole => return true,
+                Bits::Range(low, high) => parts.push((*low, *high, index)),
+                Bits::Part => {}
+            }
+        }
+    }
+    parts.sort_unstable();
+    // The highest bit written so far, and the highest another driver
+    // than that one writes.
+    let mut top: Option<(i64, usize)> = None;
+    let mut next: Option<i64> = None;
+    for (low, high, index) in parts {
+        match top {
+            Some((bit, driver)) if driver != index => {
+                if bit >= low {
+                    return true;
+                }
+                if high >= bit {
+                    (top, next) = (Some((high, index)), Some(bit));
+                } else {
+                    next = next.max(Some(high));
+                }
+            }
+            Some((bit, _)) => {
+                if next.is_some_and(|bit| bit >= low) {
+                    return true;
+                }
+                top = Some((bit.max(high), index));
+            }
+            None => top = Some((high, index)),
+        }
+    }
+    false
+}
+
 /// Whether a value may be high impedance: a driver of a shared net.
 fn tri_state(value: &SyntaxNode) -> bool {
-    value
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .any(|t| {
-            !t.kind().is_trivia()
-                && t.text().contains('\'')
-                && t.text().to_ascii_lowercase().contains('z')
-        })
+    let mut found = false;
+    for_each_token(value, |kind, _, text| {
+        found |= !kind.is_trivia() && text.contains('\'') && text.contains(['z', 'Z']);
+    });
+    found
 }
 
 /// Signals driven by more than one block or continuous assignment: a
@@ -966,7 +1006,8 @@ fn drivers(unit: &Unit, procedures: &[Procedure], out: &mut Vec<Finding>) {
         }
         let part = (Bits::of(unit, target, whole), target.text_range());
         let list = drivers.entry(name).or_default();
-        match list.iter_mut().find(|d| d.node == *driver) {
+        // A driver's targets come one after the other: it is the last.
+        match list.last_mut().filter(|d| d.node == *driver) {
             Some(driver) => driver.parts.push(part),
             None => list.push(Driver {
                 node: driver.clone(),
@@ -982,18 +1023,15 @@ fn drivers(unit: &Unit, procedures: &[Procedure], out: &mut Vec<Finding>) {
         let Some(body) = &procedure.body else {
             continue;
         };
-        for assign in body.descendants() {
-            for (target, whole) in assignment_targets(&assign) {
+        for assign in unit.sites_in(body.text_range()) {
+            for (target, whole) in assignment_targets(assign) {
                 add(&target, whole, &procedure.node, true);
             }
         }
     }
-    for assign in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::CONTINUOUS_ASSIGN)
-    {
-        for expr in assign.children().filter(|n| n.kind() == K::ASSIGN_EXPR) {
+    for expr in unit.sites.iter().filter(|n| n.kind() == K::ASSIGN_EXPR) {
+        let assign = expr.parent().filter(|p| p.kind() == K::CONTINUOUS_ASSIGN);
+        if let Some(assign) = assign {
             let mut targets = Vec::new();
             if let Some(target) = expr.first_child() {
                 scope::targets(&target, &mut targets);
@@ -1062,6 +1100,9 @@ fn drivers(unit: &Unit, procedures: &[Procedure], out: &mut Vec<Finding>) {
             continue;
         }
         list.sort_by_key(|d| d.parts[0].1.start());
+        if !any_overlap(&list) {
+            continue;
+        }
         for (i, driver) in list.iter().enumerate().skip(1) {
             let clash = list[..i].iter().find_map(|earlier| {
                 driver.parts.iter().find_map(|(bits, range)| {
@@ -1094,16 +1135,7 @@ fn drivers(unit: &Unit, procedures: &[Procedure], out: &mut Vec<Finding>) {
 /// Assignments to what cannot be assigned: an input port, a parameter or
 /// a genvar; and assignments in a procedure to a net.
 fn read_only(unit: &Unit, out: &mut Vec<Finding>) {
-    let mut walk = unit.node.preorder();
-    while let Some(event) = walk.next() {
-        let rowan::WalkEvent::Enter(node) = event else {
-            continue;
-        };
-        let nested = node != unit.node && scope::is_unit(node.kind());
-        if nested || scope::is_opaque(node.kind()) || scope::is_macro(node.kind()) {
-            walk.skip_subtree();
-            continue;
-        }
+    for node in &unit.sites {
         let procedural = matches!(
             node.kind(),
             K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN | K::COMPOUND_ASSIGN
@@ -1181,13 +1213,13 @@ fn mixed(unit: &Unit, procedures: &[Procedure], out: &mut Vec<Finding>) {
         let Some(body) = &procedure.body else {
             continue;
         };
-        for assign in body.descendants() {
+        for assign in unit.sites_in(body.text_range()) {
             let kind = match assign.kind() {
                 K::BLOCKING_ASSIGN | K::COMPOUND_ASSIGN => 0,
                 K::NONBLOCKING_ASSIGN => 1,
                 _ => continue,
             };
-            for (target, _) in assignment_targets(&assign) {
+            for (target, _) in assignment_targets(assign) {
                 let Some(name) = scope::ref_name(&target).map(|t| ident(&t)) else {
                     continue;
                 };

@@ -685,6 +685,29 @@ endmodule
     );
 }
 
+/// One driver for each bit, as a register block writes them: none is
+/// reported, and one more for a bit already driven is.
+#[test]
+fn a_driver_for_each_bit() {
+    let assigns: String = (0..200)
+        .map(|i| format!("    assign o[{i}] = a;\n"))
+        .collect();
+    let text = format!(
+        "module m (input logic a, output wire [255:0] o, output logic [3:0] q);
+{assigns}    assign o[255:200] = '0;
+    assign o[100] = ~a; // expect: verilog/multiple-drivers
+    always_comb begin
+        q[3] = a;
+        q[0] = a;
+    end
+    always_comb q[2:1] = '0;
+    always_comb q[3:3] = ~a; // expect: verilog/multiple-drivers
+endmodule
+"
+    );
+    check(&text, DRIVERS);
+}
+
 #[test]
 fn a_local_of_the_name_of_a_signal_is_not_a_driver() {
     check(

@@ -309,6 +309,10 @@ end entity;
     ENT u_ent ();
     nested u_nested ();
     IBUFDS u_buf (.I(a[0]), .IB(a[1]), .O(y[2]));
+    // Vendor primitives known by name only.
+    IBUFDS_GTE4 u_gt (.I(a[0]), .IB(a[1]), .O(y[3]));
+    SB_SPRAM256KA u_ram (.CLOCK(e));
+    altsyncram u_alt (.clock0(e));
     module nested;
     endmodule
 endmodule
@@ -422,13 +426,40 @@ fn instances_of_vhdl_entities_are_checked_as_those_of_modules() {
     ent u_bit (.clk(d), .d(d), .q(w)); // expect: sema/width-mismatch
     ent u_pos (clk, d, , w); // expect: style/positional-association
     ent u_more (clk, d, , w, clk); // expect: style/positional-association, sema/unresolved-name
-    // None of its names is the entity's: a module of a file the project lacks.
-    ent #(.DEPTH(2)) u_other (.clock(clk), .data(d));
 endmodule
 ",
             ),
         ],
         RULES,
+    );
+}
+
+/// An instance that names none of the ports and generics of the entity is
+/// of another module of the name, in a file the project lacks: nothing of
+/// it is checked against the entity, and the module is reported as not
+/// declared, so that a typo in the only name written is not silent.
+#[test]
+fn an_instance_that_names_nothing_of_the_entity_is_of_an_unknown_module() {
+    let files = [
+        ("ent.vhd", ENTITY),
+        (
+            "top.sv",
+            "module top (input logic clk, input logic [7:0] d, output logic [7:0] q);
+    ent #(.DEPTH(2)) u_other (.clock(clk), .data(d)); // expect: verilog/unknown-module
+    ent u_typo (.clkk(clk)); // expect: verilog/unknown-module
+    ent u_one (.clk(clk), .dd(d), .q(q)); // expect: sema/unresolved-name
+    ent u_none ();
+endmodule
+",
+        ),
+    ];
+    let rules = ["sema/unresolved-name", "verilog/unknown-module"];
+    check_files(&files, &rules);
+    let found = lint_with(&files, &rules, "");
+    assert_eq!(
+        found[0].0.message,
+        "no file of the project declares the module `ent`: the VHDL entity of that name has \
+         none of the ports and parameters the instance names"
     );
 }
 
@@ -529,4 +560,8 @@ end architecture;
         findings(&module(".en(1'b0), .d(d), .q(q)")),
         Vec::<String>::new()
     );
+    // An instance that names nothing of the entity is of another module.
+    let other = findings(&module(".enable(1'b0), .data(d)"));
+    assert_eq!(other.len(), 1, "{other:?}");
+    assert!(other[0].starts_with("every instance (2) ties"), "{other:?}");
 }

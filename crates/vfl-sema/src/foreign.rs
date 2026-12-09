@@ -54,9 +54,22 @@ pub struct ForeignInstance {
     /// the port is tied to, as VHDL writes it when a bit (`'1'`), and
     /// `None` for anything else.
     pub connections: Vec<(String, Option<String>)>,
+    /// The parameters it sets by name.
+    pub parameters: Vec<String>,
 }
 
 impl ForeignInstance {
+    /// The ports and parameters it names: `(whether a parameter, name)`.
+    pub fn named(&self) -> impl Iterator<Item = (bool, &str)> {
+        let ports = (self.connections.iter())
+            .map(|(port, _)| port.as_str())
+            .filter(|port| !matches!(*port, "" | "*"));
+        let parameters = self.parameters.iter().map(String::as_str);
+        parameters
+            .map(|p| (true, p))
+            .chain(ports.map(|p| (false, p)))
+    }
+
     /// The constant a connected expression of Verilog is, if it is a
     /// literal: `1'b1` is `'1'`, as VHDL ties a port to it.
     pub fn constant(expression: &str) -> Option<String> {
@@ -176,6 +189,29 @@ pub(crate) fn module_result(file: FileId, unit: UnitId, module: &ForeignModule) 
 }
 
 impl Analysis {
+    /// Whether an instance in another language that names these ports
+    /// and parameters (`(whether a parameter, name)`) can be one of the
+    /// entity `unit`: it names none, or one of them is the entity's. An
+    /// entity that has none of them is another unit of the name, in a
+    /// file the project does not have.
+    pub fn entity_takes<'n>(
+        &self,
+        unit: UnitId,
+        named: impl Iterator<Item = (bool, &'n str)>,
+    ) -> bool {
+        let entity = Some(DeclId { unit, index: 0 });
+        let has = |(parameter, name): (bool, &str)| {
+            let key = foreign_key(name);
+            self.unit_decls(unit).iter().any(|d| {
+                d.parent == entity
+                    && d.name == key
+                    && parameter != matches!(d.kind, DeclKind::Port { .. })
+            })
+        };
+        let mut named = named.peekable();
+        named.peek().is_none() || named.any(has)
+    }
+
     /// The VHDL entity `unit` as a module of another language sees it:
     /// its generics and ports, in order. A scalar port of a bit type is
     /// one bit wide; the width of a vector is known when its bounds are

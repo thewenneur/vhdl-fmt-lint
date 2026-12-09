@@ -1196,6 +1196,33 @@ fn rename_reaches_verilog_instances_of_a_vhdl_entity() {
     assert!(error.contains("is not a name there"), "{error}");
 }
 
+/// An instance that names none of the entity's ports and generics is of
+/// another module of the name: renaming the entity leaves it alone.
+#[test]
+fn rename_leaves_verilog_instances_of_another_module_of_the_name() {
+    const USER: &str = "module user (input logic clk, input logic a, output logic y);
+  leaf u_a (.clk(clk), .d(a), .q(y));
+  leaf #(.DEPTH(2)) u_other (.clock(clk), .data(a));
+endmodule
+";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    std::fs::write(dir.path().join("leaf.vhd"), VHDL_LEAF).unwrap();
+    std::fs::write(dir.path().join("user.sv"), USER).unwrap();
+    let leaf = url(&dir.path().join("leaf.vhd"));
+    let user = url(&dir.path().join("user.sv"));
+    let mut client = Client::start(dir.path());
+
+    let edit = rename(
+        &mut client,
+        find(&leaf, VHDL_LEAF, "leaf is", 0, 0),
+        "stage",
+    );
+    let renamed = apply(USER, &edit, &user);
+    assert!(renamed.contains("  stage u_a"), "{renamed}");
+    assert!(renamed.contains("  leaf #(.DEPTH(2)) u_other"), "{renamed}");
+}
+
 /// Found by fuzzing: a word start after a multi-byte character.
 #[test]
 fn completion_after_a_non_ascii_character() {

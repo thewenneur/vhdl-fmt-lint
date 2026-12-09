@@ -162,10 +162,16 @@ pub const VENDOR_LIBRARIES: &[&str] = &[
 ];
 
 /// Whether `name` is a primitive the bundled vendor stubs declare
-/// (`IBUFDS`, `altsyncram`): a design instantiates it without its source.
+/// (`IBUFDS`, `altsyncram`), or one of the vendor primitives known by
+/// name only (`stdlib/vendor/primitives.txt`): a design instantiates it
+/// without its source.
 pub fn vendor_primitive(name: &str) -> bool {
     static NAMES: std::sync::OnceLock<rustc_hash::FxHashSet<String>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(|| {
+        let listed = include_str!("../stdlib/vendor/primitives.txt")
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_ascii_lowercase);
         (VENDOR.iter())
             .flat_map(|(_, _, text)| text.lines())
             .filter_map(|line| {
@@ -173,6 +179,7 @@ pub fn vendor_primitive(name: &str) -> bool {
                 (words.next()?.eq_ignore_ascii_case("component"))
                     .then(|| words.next().map(str::to_ascii_lowercase))?
             })
+            .chain(listed)
             .collect()
     });
     names.contains(&name.to_ascii_lowercase())

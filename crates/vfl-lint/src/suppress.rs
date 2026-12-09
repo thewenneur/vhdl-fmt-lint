@@ -7,7 +7,8 @@
 //! Verilog files write them in `//` and `/* */` comments. With
 //! `verilator_pragmas` of `[verilog]`, the lines from a
 //! `// verilator lint_off CODE` to its `lint_on` are silenced for the rules
-//! that report what the Verilator message does.
+//! that report what the Verilator message does; `lint_save` and
+//! `lint_restore` keep and bring back what is switched off.
 //!
 //! Without rule ids every rule is silenced. A category (`naming`) silences
 //! all its rules.
@@ -36,8 +37,8 @@ impl Suppressions {
     }
 
     /// The suppressions of a Verilog file: `// vfl-ignore rule` and
-    /// `/* vfl-ignore rule */`; with `pragmas`, Verilator's `lint_off` and
-    /// `lint_on` too.
+    /// `/* vfl-ignore rule */`; with `pragmas`, Verilator's `lint_off`,
+    /// `lint_on`, `lint_save` and `lint_restore` too.
     pub fn verilog(
         root: &vfl_verilog_syntax::SyntaxNode,
         text: &str,
@@ -46,8 +47,7 @@ impl Suppressions {
     ) -> Self {
         use vfl_verilog_syntax::SyntaxKind as K;
         let mut comments = Vec::new();
-        // (line, whether it switches off, code).
-        let mut switches = Vec::new();
+        let mut switches: Vec<(u32, Switch)> = Vec::new();
         for_each_token(root, |kind, range, text| {
             let body = match kind {
                 K::LINE_COMMENT => text.trim_start_matches('/'),
@@ -62,22 +62,44 @@ impl Suppressions {
             if words.next() != Some("verilator") {
                 return;
             }
-            let off = match words.next() {
-                Some("lint_off") => true,
-                Some("lint_on") => false,
-                _ => return,
-            };
             let line = index.line(range.start());
-            switches.extend(words.map(|code| (line, off, code.to_owned())));
+            match words.next() {
+                Some("lint_off") => {
+                    switches.extend(words.map(|code| (line, Switch::Off(code.to_owned()))));
+                }
+                Some("lint_on") => {
+                    switches.extend(words.map(|code| (line, Switch::On(code.to_owned()))));
+                }
+                Some("lint_save") => switches.push((line, Switch::Save)),
+                Some("lint_restore") => switches.push((line, Switch::Restore)),
+                _ => {}
+            }
         });
         let mut out = Self::from_comments(comments.into_iter(), text, index, "//");
         let mut open: Vec<(u32, String)> = Vec::new();
-        for (line, off, code) in switches {
-            if off {
-                open.push((line, code));
-            } else if let Some(at) = open.iter().rposition(|(_, c)| *c == code) {
-                let (first, code) = open.remove(at);
-                out.regions.push((first, line, verilator_rules(&code)));
+        let mut saved: Vec<Vec<String>> = Vec::new();
+        for (line, switch) in switches {
+            match switch {
+                Switch::Off(code) => open.push((line, code)),
+                Switch::On(code) => {
+                    if let Some(at) = open.iter().rposition(|(_, c)| *c == code) {
+                        let (first, code) = open.remove(at);
+                        out.regions.push((first, line, verilator_rules(&code)));
+                    }
+                }
+                Switch::Save => saved.push(open.iter().map(|(_, c)| c.clone()).collect()),
+                // What was off at the `lint_save` is off again from here,
+                // and nothing else: a restore without a save changes
+                // nothing, as in Verilator.
+                Switch::Restore => {
+                    let Some(saved) = saved.pop() else {
+                        continue;
+                    };
+                    for (first, code) in open.drain(..) {
+                        out.regions.push((first, line, verilator_rules(&code)));
+                    }
+                    open.extend(saved.into_iter().map(|code| (line, code)));
+                }
             }
         }
         // One never switched on again holds to the end of the file.
@@ -155,6 +177,14 @@ impl Suppressions {
                 (*first..=*last).contains(&line) && rules.contains(&rule)
             })
     }
+}
+
+/// A Verilator comment that switches messages.
+enum Switch {
+    Off(String),
+    On(String),
+    Save,
+    Restore,
 }
 
 /// The rules that report what the Verilator message `code` does; none for
@@ -301,6 +331,30 @@ mod tests {
         assert!(!s.suppressed("verilog/default-nettype", 7));
         let s = verilog(text, false);
         assert!(!s.suppressed("sema/width-mismatch", 2));
+    }
+
+    #[test]
+    fn verilator_restore_ends_what_was_switched_off_since_the_save() {
+        let text = "module m;
+                    // verilator lint_off UNUSED
+                    // verilator lint_save
+                    // verilator lint_off WIDTH
+                    assign a = b;
+                    // verilator lint_on UNUSED
+                    // verilator lint_restore
+                    assign c = d;
+                    // verilator lint_restore
+                    wire e;
+                    endmodule
+";
+        let s = verilog(text, true);
+        assert!(s.suppressed("sema/width-mismatch", 4));
+        assert!(!s.suppressed("sema/width-mismatch", 7));
+        // Switched on after the save: off again after the restore, and a
+        // restore with nothing saved changes nothing.
+        assert!(s.suppressed("sema/unused-signal", 4));
+        assert!(s.suppressed("sema/unused-signal", 7));
+        assert!(s.suppressed("sema/unused-signal", 9));
     }
 
     #[test]

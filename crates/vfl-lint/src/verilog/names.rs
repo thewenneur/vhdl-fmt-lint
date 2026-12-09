@@ -4,11 +4,12 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use vfl_sema::{Edit, Fix, codes};
+use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::summary::Direction;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange, TextSize};
 
 use super::scope::{self, Access, Decl, Kind, is_unit};
-use super::{Unit, instances, members, nettype_directives, nettype_none};
+use super::{Unit, instances, members};
 use crate::Finding;
 use crate::naming::Convention;
 
@@ -159,8 +160,7 @@ fn implicit_nets(
     enabled: &impl Fn(&str) -> bool,
     out: &mut Vec<Finding>,
 ) {
-    let directives = nettype_directives(unit.ctx.root);
-    if nettype_none(&directives, unit.node.text_range().start()) {
+    if unit.nettype_none {
         return;
     }
     let mut found: Vec<(String, TextRange)> = Vec::new();
@@ -342,11 +342,7 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
         );
     }
     // `.*` and `.name` connect ports to signals of the same name.
-    for connection in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::CONNECTION)
-    {
+    for connection in descendants_where(&unit.node, |k| k == K::CONNECTION) {
         if scope::has_token(&connection, K::DOT_STAR) {
             match instances::wildcard_ports(unit.ctx.project, &connection) {
                 Some(ports) => {
@@ -532,11 +528,7 @@ const UNUSED_TYPE: &str = "verilog/unused-type";
 /// The imports of the unit that give it nothing it uses.
 fn unused_imports(unit: &Unit, usage: &FxHashMap<&str, Usage>, out: &mut Vec<Finding>) {
     let project = unit.ctx.project;
-    for item in unit
-        .node
-        .descendants()
-        .filter(|n| n.kind() == K::IMPORT_ITEM)
-    {
+    for item in descendants_where(&unit.node, |k| k == K::IMPORT_ITEM) {
         let mut idents = scope::tokens(&item).filter(|t| scope::is_ident(t.kind()));
         let Some(package) = idents.next() else {
             continue;

@@ -358,6 +358,10 @@ fn foreign_module(module: &Module) -> ForeignModule {
                 connections: (i.connections.iter())
                     .map(|(port, value)| (port.clone(), ForeignInstance::constant(value)))
                     .collect(),
+                parameters: (i.parameters.iter())
+                    .filter(|(name, _)| !name.is_empty())
+                    .map(|(name, _)| name.clone())
+                    .collect(),
             })
             .collect(),
     }
