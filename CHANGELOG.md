@@ -4,40 +4,12 @@
 
 ### Added
 
-- **More rules check Verilog and SystemVerilog files** with `[verilog]` `mode = "full"`, at
-  the levels they have for VHDL (the table in [docs/lints.md](docs/lints.md#verilog-and-systemverilog)
-  says what each reports there):
-  - widths and values: `sema/comparison-width`, `sema/index-range` (a bit or part select
-    outside the declared range), `sema/value-range` (`4'hFF`) and `sema/constant-condition`
-    (`if (1'b0)`, an unsigned value compared with zero);
-  - `case` statements: `sema/duplicate-choice` (an item written twice, a `casez`,
-    `casex` or `case ... inside` pattern that the patterns before it leave nothing to, and
-    two items of a `unique` case that match one value), `sema/dont-care-compare` (an `x`
-    or `z` in an item of a plain `case` or compared with `==`) and `style/case-others`;
-  - clocks and resets: `sema/clock-domain-crossing`, `sema/multi-bit-synchronizer`,
-    `sema/gated-clock`, `sema/clock-as-data`, `sema/mixed-clock-edges`, `sema/reset-source`,
-    `sema/init-reset-mismatch`, `sema/combinational-loop` (through `assign`s and
-    combinational blocks, a bit selected with a constant being followed on its own) and
-    `sema/internal-tristate`;
-  - synthesis: `sema/synthesis-delay`, `sema/synthesis-initial-value`,
-    `sema/synthesis-loop` and `sema/infinite-loop`;
-  - structure and style: `sema/hidden-declaration`, `style/one-unit-per-file`,
-    `style/file-header`, `style/magic-number`, `style/process-all` (`always_comb` instead
-    of a list of signals), `style/nesting-depth`, `style/multiple-declarations`,
-    `style/nested-comment`, `style/range-direction`, `style/prohibited` and
-    `style/missing-label` (generate blocks).
-- **`verilog/casex`**, **`verilog/defparam`** and **`verilog/empty-statement`** (a stray
-  `;`, with a fix): off by default, `warn` in the strict preset.
-- **`sema/width-mismatch` checks the ports sized by a parameter** in Verilog instances:
-  the width of `input [W-1:0] d` is computed with the values the instance gives. An
-  instance a `defparam` names is left alone.
-- **More Verilator codes are read with `verilator_pragmas`**: `CASEX`, `CASEOVERLAP`,
-  `CASEWITHX`, `CMPCONST`, `UNSIGNED`, `SELRANGE`, `UNOPTFLAT`, `DEFPARAM`, `STMTDLY`,
-  `ASSIGNDLY`, `INFINITELOOP`, `GENUNNAMED`, `VARHIDDEN` and `ASCRANGE` silence the rules
-  that report the same, and `WIDTH` also silences `sema/comparison-width`.
 
 ### Changed
 
+- **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
+  `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
+  and interfaces apart from entities, and a port of a named type has a *Type* column.
 - **The arguments of a Verilog function or task follow `naming/variable`**, not the
   conventions for the ports of a module (`naming/port`, `naming/input-port`).
 - **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL

@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use rowan::Language;
 use vfl_config::{DocConfig, DocFormat, SpecConfig, SpecSection};
 use vfl_syntax::{LineIndex, SyntaxKind, SyntaxNode, SyntaxToken, identifier_key};
 
@@ -193,6 +194,19 @@ pub struct Anchor {
     pub names: Vec<String>,
     /// The 1-based line of the declaration or statement.
     pub line: u32,
+    /// In a Verilog file, where a process is an `always` block and a
+    /// generic a parameter.
+    pub verilog: bool,
+}
+
+impl Anchor {
+    fn label(&self) -> &'static str {
+        match self.kind {
+            AnchorKind::Process if self.verilog => "Always block",
+            AnchorKind::Generic if self.verilog => "Parameter",
+            kind => kind.label(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -255,94 +269,171 @@ impl SpecItem {
 
 /// The spec comments of `files`, in file order.
 pub(crate) fn collect(files: &[FileInput], config: &DocConfig) -> Vec<SpecItem> {
-    let tags = Tags::new(&config.spec);
+    let syntax = Syntax {
+        whitespace: SyntaxKind::WHITESPACE,
+        line_comment: SyntaxKind::LINE_COMMENT,
+        block_comment: SyntaxKind::BLOCK_COMMENT,
+        trivia: is_trivia,
+        separator: |kind| matches!(kind, SyntaxKind::SEMI | SyntaxKind::COMMA),
+        body: comment_body,
+    };
     let mut items = Vec::new();
     for file in files {
         let lines = LineIndex::new(file.text);
         let line_of = |offset| lines.line_col(file.text, offset).line + 1;
-        let mut reader = Reader::default();
-        // The spec comment being read, and where it ends.
-        let mut current: Option<(SpecItem, SyntaxToken, bool)> = None;
-        let flush = |current: &mut Option<(SpecItem, SyntaxToken, bool)>,
-                     items: &mut Vec<SpecItem>| {
-            if let Some((mut item, last, own_line)) = current.take() {
-                let at = if own_line {
-                    next_code(&last).or_else(|| previous_code(&last))
-                } else {
-                    previous_code(&last)
-                };
-                if let Some(at) = at
-                    && let Some((unit, architecture, anchor)) = anchor_of(&at, &line_of, file)
-                {
-                    item.text = item.text.trim().to_owned();
-                    item.unit = unit;
-                    item.architecture = architecture;
-                    item.anchor = anchor;
-                    items.push(item);
-                }
-            }
-        };
-        for token in file
-            .root
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-        {
-            match token.kind() {
-                SyntaxKind::WHITESPACE => {
-                    if token.text().matches('\n').count() > 1 {
-                        reader.reset();
-                        flush(&mut current, &mut items);
-                    }
-                }
-                SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT => {
-                    let body = comment_body(&token, &config.comment_marker);
-                    let own_line = starts_line(&token);
-                    let block = token.kind() == SyntaxKind::BLOCK_COMMENT;
-                    match reader.next(body, block, own_line, &tags) {
-                        Role::Start(kind, rest) => {
-                            flush(&mut current, &mut items);
-                            let (ids, text) = split_ids(kind, rest);
-                            let item = SpecItem {
-                                kind,
-                                ids,
-                                text,
-                                file: file.path.clone(),
-                                line: line_of(token.text_range().start()),
-                                unit: UnitRef {
-                                    package: false,
-                                    library: String::new(),
-                                    name: String::new(),
-                                },
-                                architecture: None,
-                                anchor: Anchor {
-                                    kind: AnchorKind::Unit,
-                                    names: Vec::new(),
-                                    line: 0,
-                                },
-                            };
-                            current = Some((item, token.clone(), own_line));
-                        }
-                        Role::Continue(line) => {
-                            if let Some((item, last, _)) = &mut current {
-                                if !item.text.is_empty() {
-                                    item.text.push('\n');
-                                }
-                                item.text.push_str(line);
-                                *last = token.clone();
-                            }
-                        }
-                        Role::Other => flush(&mut current, &mut items),
-                    }
-                }
-                _ => {
-                    reader.reset();
-                    flush(&mut current, &mut items);
-                }
-            }
-        }
-        flush(&mut current, &mut items);
+        scan(
+            file.root,
+            &syntax,
+            &file.path,
+            config,
+            &line_of,
+            &|token| anchor_of(token, &line_of, file),
+            &mut items,
+        );
     }
     items
+}
+
+/// How the comments of a language are told from its code.
+pub(crate) struct Syntax<L: Language> {
+    pub whitespace: L::Kind,
+    pub line_comment: L::Kind,
+    pub block_comment: L::Kind,
+    pub trivia: fn(L::Kind) -> bool,
+    /// What ends a declaration or statement before a comment on its line.
+    pub separator: fn(L::Kind) -> bool,
+    /// The text of a comment without its delimiters and the doc marker.
+    pub body: for<'t> fn(&'t rowan::SyntaxToken<L>, &str) -> &'t str,
+}
+
+/// What a spec comment is in and applies to.
+pub(crate) type Place = (UnitRef, Option<String>, Anchor);
+
+/// Adds the spec comments under `root`, a file at `path`, to `items`.
+/// `anchor` gives what the token of code a comment is for is part of.
+pub(crate) fn scan<L: Language>(
+    root: &rowan::SyntaxNode<L>,
+    syntax: &Syntax<L>,
+    path: &str,
+    config: &DocConfig,
+    line_of: &dyn Fn(vfl_syntax::TextSize) -> u32,
+    anchor: &dyn Fn(&rowan::SyntaxToken<L>) -> Option<Place>,
+    items: &mut Vec<SpecItem>,
+) {
+    let tags = Tags::new(&config.spec);
+    let mut reader = Reader::default();
+    // The spec comment being read, and where it ends.
+    let mut current: Option<(SpecItem, rowan::SyntaxToken<L>, bool)> = None;
+    let flush = |current: &mut Option<(SpecItem, rowan::SyntaxToken<L>, bool)>,
+                 items: &mut Vec<SpecItem>| {
+        if let Some((mut item, last, own_line)) = current.take() {
+            let at = if own_line {
+                next_code(&last, syntax).or_else(|| previous_code(&last, syntax))
+            } else {
+                previous_code(&last, syntax)
+            };
+            if let Some(at) = at
+                && let Some((unit, architecture, anchor)) = anchor(&at)
+            {
+                item.text = item.text.trim().to_owned();
+                item.unit = unit;
+                item.architecture = architecture;
+                item.anchor = anchor;
+                items.push(item);
+            }
+        }
+    };
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        let kind = token.kind();
+        if kind == syntax.whitespace {
+            if token.text().matches('\n').count() > 1 {
+                reader.reset();
+                flush(&mut current, items);
+            }
+        } else if kind == syntax.line_comment || kind == syntax.block_comment {
+            let body = (syntax.body)(&token, &config.comment_marker);
+            let own_line = starts_line(&token, syntax);
+            let block = kind == syntax.block_comment;
+            // A new spec comment that starts at `line` of the file.
+            let start = |kind, rest: &str, line: u32| {
+                let (ids, text) = split_ids(kind, rest);
+                SpecItem {
+                    kind,
+                    ids,
+                    text,
+                    file: path.to_owned(),
+                    line,
+                    unit: UnitRef {
+                        package: false,
+                        library: String::new(),
+                        name: String::new(),
+                    },
+                    architecture: None,
+                    anchor: Anchor {
+                        kind: AnchorKind::Unit,
+                        names: Vec::new(),
+                        line: 0,
+                        verilog: false,
+                    },
+                }
+            };
+            let first_line = line_of(token.text_range().start());
+            if block && body.contains('\n') {
+                // A block comment of several lines is whole: each tag in
+                // it starts a spec comment that runs to the next tag.
+                reader.reset();
+                flush(&mut current, items);
+                let mut open = false;
+                for (line, n) in block_lines(body).zip(first_line..) {
+                    if let Some((kind, rest)) = tags.tagged(line) {
+                        flush(&mut current, items);
+                        current = Some((start(kind, rest, n), token.clone(), own_line));
+                        open = true;
+                    } else if open && let Some((item, ..)) = &mut current {
+                        item.text.push('\n');
+                        item.text.push_str(line.trim_end());
+                    }
+                }
+                continue;
+            }
+            match reader.next(body, block, own_line, &tags) {
+                Role::Start(kind, rest) => {
+                    flush(&mut current, items);
+                    current = Some((start(kind, rest, first_line), token.clone(), own_line));
+                }
+                Role::Continue(line) => {
+                    if let Some((item, last, _)) = &mut current {
+                        if !item.text.is_empty() {
+                            item.text.push('\n');
+                        }
+                        item.text.push_str(line);
+                        *last = token.clone();
+                    }
+                }
+                Role::Other => flush(&mut current, items),
+            }
+        } else {
+            reader.reset();
+            flush(&mut current, items);
+        }
+    }
+    flush(&mut current, items);
+}
+
+/// The lines of a block comment's `body` without the `*` that starts
+/// each of them, when each line after the first has one.
+fn block_lines(body: &str) -> impl Iterator<Item = &str> {
+    fn star(line: &str) -> Option<&str> {
+        line.trim_start().strip_prefix('*')
+    }
+    let starred = (body.lines().skip(1)).all(|l| l.trim().is_empty() || star(l).is_some());
+    body.lines().map(move |line| match star(line) {
+        Some(rest) if starred => rest.strip_prefix(' ').unwrap_or(rest),
+        _ => line,
+    })
 }
 
 /// The IDs a tag's text starts with, and the rest of it.
@@ -379,10 +470,13 @@ fn is_trivia(kind: SyntaxKind) -> bool {
 }
 
 /// The first token of code after `token`.
-fn next_code(token: &SyntaxToken) -> Option<SyntaxToken> {
+fn next_code<L: Language>(
+    token: &rowan::SyntaxToken<L>,
+    syntax: &Syntax<L>,
+) -> Option<rowan::SyntaxToken<L>> {
     let mut at = token.next_token();
     while let Some(t) = at {
-        if !is_trivia(t.kind()) {
+        if !(syntax.trivia)(t.kind()) {
             return Some(t);
         }
         at = t.next_token();
@@ -392,10 +486,13 @@ fn next_code(token: &SyntaxToken) -> Option<SyntaxToken> {
 
 /// The last token of code before `token`, separators skipped: the end of
 /// the declaration or statement a trailing comment ends the line of.
-fn previous_code(token: &SyntaxToken) -> Option<SyntaxToken> {
+fn previous_code<L: Language>(
+    token: &rowan::SyntaxToken<L>,
+    syntax: &Syntax<L>,
+) -> Option<rowan::SyntaxToken<L>> {
     let mut at = token.prev_token();
     while let Some(t) = at {
-        if !is_trivia(t.kind()) && !matches!(t.kind(), SyntaxKind::SEMI | SyntaxKind::COMMA) {
+        if !(syntax.trivia)(t.kind()) && !(syntax.separator)(t.kind()) {
             return Some(t);
         }
         at = t.prev_token();
@@ -404,10 +501,10 @@ fn previous_code(token: &SyntaxToken) -> Option<SyntaxToken> {
 }
 
 /// Whether only whitespace precedes `token` on its line.
-fn starts_line(token: &SyntaxToken) -> bool {
+fn starts_line<L: Language>(token: &rowan::SyntaxToken<L>, syntax: &Syntax<L>) -> bool {
     match token.prev_token() {
         None => true,
-        Some(prev) if prev.kind() == SyntaxKind::WHITESPACE => {
+        Some(prev) if prev.kind() == syntax.whitespace => {
             prev.text().contains('\n') || prev.prev_token().is_none()
         }
         Some(_) => false,
@@ -493,6 +590,7 @@ fn anchor_of(
             kind: *kind,
             names: names_of(*kind, node),
             line: line_of(node.text_range().start()),
+            verilog: false,
         },
         None => Anchor {
             kind: if unit_node.kind() == SyntaxKind::ARCHITECTURE_BODY {
@@ -502,6 +600,7 @@ fn anchor_of(
             },
             names: architecture.iter().cloned().collect(),
             line: line_of(unit_node.text_range().start()),
+            verilog: false,
         },
     };
     Some((unit, architecture, anchor))
@@ -646,7 +745,7 @@ pub fn generate(design: &Design, items: &[SpecItem], config: &DocConfig) -> Vec<
         listed.push((
             e.page.clone(),
             e.name.clone(),
-            "entity",
+            e.kind(),
             brief(&e.description),
             own,
         ));
@@ -839,7 +938,7 @@ impl<'a> Ctx<'a> {
     fn anchor_para(&self, item: &SpecItem) -> Block {
         let a = &item.anchor;
         let mut para = Vec::new();
-        let what = a.kind.label();
+        let what = a.label();
         if !what.is_empty() {
             para.push(text(format!("{what} ")));
         }
@@ -877,16 +976,17 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn requirements_table(&self, items: &[&SpecItem]) -> Option<Block> {
+    /// The requirements of a unit, which is a `unit`: an `entity`, a
+    /// `module`, a `package`.
+    fn requirements_table(&self, items: &[&SpecItem], unit: &'static str) -> Option<Block> {
         let rows: Vec<Vec<Cell>> = items
             .iter()
             .filter_map(|item| {
                 let id = item.requirement()?;
                 let mut applies = Vec::new();
                 match item.anchor.kind {
-                    AnchorKind::Unit if item.unit.package => applies.push(text("package")),
-                    AnchorKind::Unit => applies.push(text("entity")),
-                    kind => applies.push(text(format!("{} ", kind.label().to_lowercase()))),
+                    AnchorKind::Unit => applies.push(text(unit)),
+                    _ => applies.push(text(format!("{} ", item.anchor.label().to_lowercase()))),
                 }
                 for (i, n) in item.anchor.names.iter().enumerate() {
                     if i > 0 {
@@ -1068,7 +1168,7 @@ impl<'a> Ctx<'a> {
             blocks.push(n.section("Declarations"));
             self.grouped(&rest, &mut blocks);
         }
-        if let Some(table) = self.requirements_table(own) {
+        if let Some(table) = self.requirements_table(own, "package") {
             blocks.push(n.section("Requirements"));
             blocks.push(table);
         }
@@ -1081,7 +1181,11 @@ impl<'a> Ctx<'a> {
 
     fn entity_page(&self, index: usize, own: &[&SpecItem]) -> Page {
         let e = &self.design.entities[index];
-        let what = if e.verilog { "Module " } else { "Entity " };
+        let what = match e.kind() {
+            "interface" => "Interface ",
+            "module" => "Module ",
+            _ => "Entity ",
+        };
         let mut blocks = vec![Block::Heading {
             level: 1,
             content: vec![text(what), code(e.name.clone())],
@@ -1131,7 +1235,7 @@ impl<'a> Ctx<'a> {
                     self.instances(index, own, &mut claimed, &mut n, &mut blocks)
                 }
                 SpecSection::Requirements => {
-                    if let Some(table) = self.requirements_table(own) {
+                    if let Some(table) = self.requirements_table(own, e.kind()) {
                         blocks.push(n.section("Requirements"));
                         blocks.push(table);
                     }
@@ -1191,7 +1295,11 @@ impl<'a> Ctx<'a> {
             });
         }
         if !e.generics.is_empty() {
-            blocks.push(n.sub(vec![text("Generics")]));
+            blocks.push(n.sub(vec![text(if e.verilog {
+                "Parameters"
+            } else {
+                "Generics"
+            })]));
             let rows = e
                 .generics
                 .iter()
@@ -1216,6 +1324,7 @@ impl<'a> Ctx<'a> {
         }
         if !e.ports.is_empty() {
             blocks.push(n.sub(vec![text("Ports")]));
+            let typed = crate::pages::typed_ports(&e.ports, e.verilog);
             let rows = e
                 .ports
                 .iter()
@@ -1224,21 +1333,26 @@ impl<'a> Ctx<'a> {
                     let specs = self.pick(own, claimed, |i| {
                         i.architecture.is_none() && i.applies_to(AnchorKind::Port, &key)
                     });
-                    vec![
-                        vec![code(p.name.clone())],
-                        vec![text(if p.mode.is_empty() {
-                            "in"
-                        } else {
-                            p.mode.as_str()
-                        })],
-                        crate::fields::port_size(&self.packages, &e.generics, &p.ty, e.verilog),
-                        vec![text(p.description.clone())],
-                        self.item_cell(&specs),
-                    ]
+                    let mut cells =
+                        crate::pages::port_cells(&self.packages, &e.generics, p, e.verilog, typed);
+                    cells.push(vec![text(p.description.clone())]);
+                    cells.push(self.item_cell(&specs));
+                    cells
                 })
                 .collect();
             blocks.push(Block::Table {
-                head: vec!["Name", "Direction", "Size", "Description", "Specification"],
+                head: if typed {
+                    vec![
+                        "Name",
+                        "Direction",
+                        "Type",
+                        "Size",
+                        "Description",
+                        "Specification",
+                    ]
+                } else {
+                    vec!["Name", "Direction", "Size", "Description", "Specification"]
+                },
                 rows,
             });
         }
@@ -1365,7 +1479,7 @@ impl<'a> Ctx<'a> {
                         e.page,
                         identifier_key(&e.architectures[a].name)
                     ),
-                    alt: format!("Clock domains of {}({})", e.name, e.architectures[a].name),
+                    alt: format!("Clock domains of {}", e.titled(&e.architectures[a].name)),
                     svg,
                     mermaid: None,
                 });
@@ -1420,7 +1534,12 @@ impl<'a> Ctx<'a> {
             self.item_blocks(&top, blocks);
             if !arch.processes.is_empty() {
                 blocks.push(Block::Table {
-                    head: vec!["Process", "Kind", "Drives", "Description"],
+                    head: vec![
+                        if e.verilog { "Block" } else { "Process" },
+                        "Kind",
+                        "Drives",
+                        "Description",
+                    ],
                     rows: arch
                         .processes
                         .iter()
@@ -1472,7 +1591,11 @@ impl<'a> Ctx<'a> {
                 blocks.push(n.sub(vec![text("State machine "), code(fsm.signal.clone())]));
                 let mut meta = vec![text("Type "), code(fsm.type_name.clone())];
                 if let Some(process) = &fsm.process {
-                    meta.push(text(" · process "));
+                    meta.push(text(if e.verilog {
+                        " · block "
+                    } else {
+                        " · process "
+                    }));
                     meta.push(code(process.clone()));
                 }
                 if let Some(initial) = &fsm.initial {
@@ -1598,7 +1721,7 @@ impl<'a> Ctx<'a> {
                 "Type",
                 "Clock",
                 "Reset",
-                "Process",
+                if e.verilog { "Block" } else { "Process" },
                 "Description",
                 "Specification",
             ],
@@ -1630,7 +1753,7 @@ impl<'a> Ctx<'a> {
             {
                 blocks.push(Block::Diagram {
                     file: format!("{}.{arch_key}.block", e.page),
-                    alt: format!("Block diagram of {}({})", e.name, arch.name),
+                    alt: format!("Block diagram of {}", e.titled(&arch.name)),
                     svg,
                     mermaid: None,
                 });

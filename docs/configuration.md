@@ -802,7 +802,7 @@ from the configs that apply to the project root.
 | `out_dir` | string | `"doc"` | Where `vfl doc` writes, relative to the project root. Existing files there are overwritten, others are kept. |
 | `format` | string | `"html"` | `"html"`: self-contained pages with the diagrams inline, light and dark. `"markdown"`: `.md` pages, with the diagrams as `.svg` files next to them (or Mermaid blocks, see `[doc.diagrams]`). `"asciidoc"`: `.adoc` pages for Asciidoctor (or Antora), with the diagrams as `.svg` files next to them. |
 | `title` | string | unset | The title of the index page. Unset: the name of the project directory. |
-| `comments` | string | `"auto"` | Which comments document a declaration: `"marked"` (only comments starting with `--` and `comment_marker`, as in TerosHDL and Doxygen), `"all"` (every comment), `"auto"` (marked comments in files that have any, all comments in the others) or `"none"`. |
+| `comments` | string | `"auto"` | Which comments document a declaration: `"marked"` (only comments starting with `--` and `comment_marker`, as in TerosHDL and Doxygen), `"all"` (every comment), `"auto"` (marked comments in files that have any, all comments in the others) or `"none"`. A Verilog or SystemVerilog file has no marker: every comment above a declaration or ending its line documents it, unless this is `"none"`. |
 | `comment_marker` | string | `"!"` | What follows `--` in a marked comment: `"!"` for `--!`. |
 | `exclude` | array of strings | `[]` | Gitignore-style globs, relative to the project root, of files whose units are left out of the documentation (their entities still count when resolving instances). |
 | `testbenches` | boolean | `true` | Document entities without ports. |
@@ -1052,7 +1052,7 @@ default, only the names VHDL needs:
 | `mode` | What vfl does with Verilog and SystemVerilog files |
 |--------|------------------------------------------------------|
 | `"off"` | Ignores them: they are not read, checked, formatted or linted. |
-| `"names"` (default) | Reads them only for the modules VHDL instantiates, so that `entity work.fifo` resolves and its port and generic maps are checked, hover and go to definition work from VHDL, and `vfl doc` documents the modules. Nothing in the Verilog files themselves is reported, formatted or colored. |
+| `"names"` (default) | Reads them only for the modules VHDL instantiates, so that `entity work.fifo` resolves and its port and generic maps are checked, hover and go to definition work from VHDL, and `vfl doc`, `vfl spec` and `vfl schema` document the modules, interfaces and packages. Nothing in the Verilog files themselves is reported, formatted or colored. |
 | `"full"` | Everything below: `vfl check`, `vfl fmt` and `vfl lint` work on them, and the editors format, lint, outline and color them. This support is in progress, so vfl says so once: `vfl` on standard error, the language server and the Notepad++ plugin in a message. |
 
 With `mode = "full"`, `vfl check` parses them. In `vfl lint`, `vfl doc`

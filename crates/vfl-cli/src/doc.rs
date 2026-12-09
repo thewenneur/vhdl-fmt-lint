@@ -108,9 +108,8 @@ pub fn doc(
         }
     }
     eprintln!(
-        "{} entities, {} packages: {} files written to {}",
-        design.entities.len(),
-        design.packages.len(),
+        "{}: {} files written to {}",
+        design.counts().join(", "),
         files.len(),
         dir.display()
     );
@@ -296,14 +295,12 @@ pub fn schema(options: &SchemaOptions) -> Result<()> {
             match vfl_doc::block::block(&design, entity, arch, None) {
                 Some(svg) => svg,
                 None if e.architectures[arch].instances.is_empty() => bail!(
-                    "`{}({})` instantiates nothing",
-                    e.name,
-                    e.architectures[arch].name
+                    "`{}` instantiates nothing",
+                    e.titled(&e.architectures[arch].name)
                 ),
                 None => bail!(
-                    "`{}({})` has more than {} instances",
-                    e.name,
-                    e.architectures[arch].name,
+                    "`{}` has more than {} instances",
+                    e.titled(&e.architectures[arch].name),
                     vfl_doc::block::MAX_BLOCKS
                 ),
             }
@@ -317,7 +314,7 @@ pub fn schema(options: &SchemaOptions) -> Result<()> {
             };
             let e = &design.entities[entity];
             let arch = architecture(e, options.architecture.as_deref())?;
-            let name = format!("{}({})", e.name, e.architectures[arch].name);
+            let name = e.titled(&e.architectures[arch].name);
             match options.kind {
                 SchemaKind::Dataflow => vfl_doc::block::dataflow(&design, entity, arch, None)
                     .with_context(|| {
@@ -354,8 +351,8 @@ pub fn schema(options: &SchemaOptions) -> Result<()> {
                     })
                     .with_context(|| {
                         format!(
-                            "`{}({})` has no instance `{label}`",
-                            e.name, e.architectures[arch].name
+                            "`{}` has no instance `{label}`",
+                            e.titled(&e.architectures[arch].name)
                         )
                     })?,
                 None if instances.len() == 1 => 0,

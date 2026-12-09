@@ -32,8 +32,24 @@ impl<'a> Scope<'a> {
             constants: HashMap::new(),
             types: HashMap::new(),
         };
+        // A type that several SystemVerilog packages declare is known by
+        // `pkg::name` only.
+        let mut shared = Vec::new();
         for p in &design.packages {
+            if p.verilog {
+                for t in &p.types {
+                    let key = identifier_key(&t.name);
+                    let qualified = format!("{}::{key}", identifier_key(&p.name));
+                    scope.types.insert(qualified, t);
+                    if scope.types.contains_key(&key) {
+                        shared.push(key);
+                    }
+                }
+            }
             scope.declare(&p.constants, &p.types);
+        }
+        for key in shared {
+            scope.types.remove(&key);
         }
         scope
     }
@@ -266,36 +282,132 @@ fn width_of(high: &str, low: &str) -> String {
     }
 }
 
-/// Verilog: the product of the `[msb:lsb]` dimensions, 1 for a scalar net.
-fn verilog_size(packages: &Scope, ty: &str) -> Vec<Inline> {
+/// What follows the keyword `word` that `ty` starts with (`enum_t` does
+/// not start with `enum`).
+fn keyword<'t>(ty: &'t str, word: &str) -> Option<&'t str> {
+    ty.strip_prefix(word)
+        .filter(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
+}
+
+/// The bits of a Verilog type that is not a net or variable keyword with
+/// dimensions: an `enum` (those of its base type), a packed `struct`
+/// (those of its members), a packed `union` (those of its widest member) or a `typedef` of the project (`word_t`,
+/// `pkg::word_t`).
+fn verilog_named(scope: &Scope, ty: &str, depth: usize) -> Option<u64> {
+    if depth > 16 {
+        return None;
+    }
     let ty = ty.trim();
-    let base = ty.split('[').next().unwrap_or("").trim();
-    let element = match base.rsplit(' ').next().unwrap_or("") {
-        _ if base.contains('.') => return vec![code(ty.to_owned())],
+    if let Some(rest) = keyword(ty, "enum") {
+        let base = rest.split('{').next()?.trim();
+        return match base {
+            "" => Some(32),
+            base => verilog_bits(scope, base, depth + 1),
+        };
+    }
+    // A packed union has the bits of its widest member.
+    let (rest, union) = match keyword(ty, "union") {
+        Some(rest) => (Some(rest), true),
+        None => (keyword(ty, "struct"), false),
+    };
+    if let Some(rest) = rest {
+        let members = rest.split_once('{')?.1.strip_suffix('}')?;
+        // shortcut: a struct or an enum written inside a struct is not
+        // sized; name it with a `typedef` to have its size.
+        if members.contains('{') || !rest.trim_start().starts_with("packed") {
+            return None;
+        }
+        let mut bits = 0;
+        for member in members.split(';').map(str::trim).filter(|m| !m.is_empty()) {
+            // `logic [3:0] a, b`: the type is what the first name follows.
+            let names = member.split(',').count() as u64;
+            let ty = member
+                .split(',')
+                .next()?
+                .trim_end()
+                .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+            let one = verilog_bits(scope, ty, depth + 1)?;
+            bits = if union {
+                bits.max(one)
+            } else {
+                bits + names * one
+            };
+        }
+        return Some(bits);
+    }
+    // `pkg::word_t`, or `word_t` when one package has it.
+    let found = scope.ty(&identifier_key(ty))?;
+    verilog_bits(scope, &found.definition, depth + 1)
+}
+
+/// The bits of a Verilog type as written: the product of its `[msb:lsb]`
+/// dimensions with the bits of what they are of.
+fn verilog_bits(scope: &Scope, ty: &str, depth: usize) -> Option<u64> {
+    let ty = ty.trim();
+    // The dimensions follow the `}` of an `enum` or a `struct`.
+    let split = ty.rfind('}').map_or(0, |close| close + 1);
+    let split = ty[split..].find('[').map_or(ty.len(), |open| split + open);
+    let (base, dimensions) = ty.split_at(split);
+    let mut bits = verilog_element(scope, base, depth)?;
+    for dimension in dimensions.split('[').skip(1) {
+        let range = dimension.split_once(']')?.0;
+        bits *= match range.split_once(':') {
+            Some((a, b)) => scope.integer(a.trim())?.abs_diff(scope.integer(b.trim())?) + 1,
+            // `[4]`: an unpacked array of four.
+            None => scope.integer(range.trim())?.try_into().ok()?,
+        };
+    }
+    Some(bits)
+}
+
+/// The bits of a Verilog type without its dimensions; 1 for a net or a
+/// variable (`wire`, `logic signed`).
+fn verilog_element(scope: &Scope, base: &str, depth: usize) -> Option<u64> {
+    let base = base.trim();
+    if ["enum", "struct", "union"]
+        .iter()
+        .any(|k| keyword(base, k).is_some())
+    {
+        return verilog_named(scope, base, depth);
+    }
+    Some(match base.rsplit(' ').next().unwrap_or("") {
+        _ if base.contains('.') => return None,
         "byte" => 8,
         "shortint" => 16,
         "int" | "integer" => 32,
-        "longint" => 64,
-        _ => 1,
+        "longint" | "time" => 64,
+        "" | "wire" | "logic" | "reg" | "bit" | "var" | "tri" | "tri0" | "tri1" | "wand"
+        | "wor" | "triand" | "trior" | "uwire" | "supply0" | "supply1" | "signed" | "unsigned"
+        | "input" | "output" | "inout" => 1,
+        name => return verilog_named(scope, name, depth),
+    })
+}
+
+/// Verilog: the product of the `[msb:lsb]` dimensions, 1 for a scalar net;
+/// the bits of a `typedef` of the project.
+fn verilog_size(packages: &Scope, ty: &str) -> Vec<Inline> {
+    let ty = ty.trim();
+    if let Some(bits) = verilog_bits(packages, ty, 0) {
+        return vec![text(bits.to_string())];
+    }
+    let base = ty.split('[').next().unwrap_or("").trim();
+    let element = match verilog_element(packages, base, 0) {
+        Some(bits) => bits,
+        None => return vec![code(ty.to_owned())],
     };
-    let mut bits = Some(element);
+    // A width that depends on parameters: the expression that gives it.
     let mut exprs = Vec::new();
     for dim in ty.split('[').skip(1) {
-        let Some((range, _)) = dim.split_once(']') else {
+        let Some((a, b)) = (dim.split_once(']')).and_then(|(range, _)| range.split_once(':'))
+        else {
             return vec![code(ty.to_owned())];
         };
-        let Some((a, b)) = range.split_once(':') else {
-            return vec![code(ty.to_owned())];
-        };
-        let (a, b) = (a.trim(), b.trim());
-        bits =
-            bits.and_then(|n| Some(n * (packages.integer(a)?.abs_diff(packages.integer(b)?) + 1)));
-        exprs.push(width_of(a, b));
+        exprs.push(width_of(a.trim(), b.trim()));
     }
-    match bits {
-        Some(n) => vec![text(n.to_string())],
-        None if exprs.len() == 1 && element == 1 => vec![code(exprs.remove(0))],
-        None => vec![code(ty.to_owned())],
+    if exprs.len() == 1 && element == 1 {
+        vec![code(exprs.remove(0))]
+    } else {
+        vec![code(ty.to_owned())]
     }
 }
 
@@ -713,5 +825,51 @@ mod size_tests {
         assert!(size("", true).contains("\"1\""));
         assert!(size("logic [3:0][7:0]", true).contains("\"32\""));
         assert!(size("logic [W-1:0]", true).contains("\"W\""));
+        // A type the project does not declare has no size to show.
+        assert!(size("word_t", true).contains("\"word_t\""));
+        assert!(size("bus_if.slave", true).contains("\"bus_if.slave\""));
+    }
+
+    #[test]
+    fn verilog_typedefs_give_their_bits() {
+        let ty = |name: &str, definition: &str| TypeInfo {
+            name: name.into(),
+            kind: "typedef",
+            definition: definition.into(),
+            ..TypeInfo::default()
+        };
+        let types = [
+            ty("word_t", "logic [7:0]"),
+            ty("state_e", "enum logic [1:0] {Idle, Busy}"),
+            ty("plain_e", "enum {A, B}"),
+            ty(
+                "entry_t",
+                "struct packed { logic valid; logic [3:0] tag, id; word_t data; }",
+            ),
+            ty("mem_t", "word_t [4]"),
+            ty("enum_t", "logic [2:0]"),
+            ty("view_u", "union packed { entry_t e; logic [16:0] raw; }"),
+            ty("loose_u", "union { word_t a; int b; }"),
+        ];
+        let mut scope = Scope {
+            parent: None,
+            constants: HashMap::new(),
+            types: HashMap::new(),
+        };
+        scope.declare(&[], &types);
+        let bits = |ty: &str| verilog_bits(&scope, ty, 0);
+        assert_eq!(bits("word_t"), Some(8));
+        assert_eq!(bits("word_t [1:0]"), Some(16));
+        assert_eq!(bits("state_e"), Some(2));
+        assert_eq!(bits("plain_e"), Some(32));
+        assert_eq!(bits("entry_t"), Some(17));
+        assert_eq!(bits("mem_t"), Some(32));
+        assert_eq!(bits("other_t"), None);
+        // A name that starts like a keyword is a name.
+        assert_eq!(bits("enum_t"), Some(3));
+        assert_eq!(bits("view_u"), Some(17));
+        assert_eq!(bits("view_u [1:0]"), Some(34));
+        // An unpacked union has no bits.
+        assert_eq!(bits("loose_u"), None);
     }
 }
