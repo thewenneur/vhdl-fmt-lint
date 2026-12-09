@@ -646,7 +646,9 @@ and far fewer false errors, with zero configuration.
        merely between replaced lines is left out of the edits, so a keystroke next to
        a long branch costs nothing more. The language server answers syntax
        errors, symbols, folding and semantic tokens of Verilog files from their trees,
-       without the VHDL analysis (done).
+       without the VHDL analysis; hover, definitions, references and rename resolve a
+       name with the scopes of the lint rules, one file at a time, and find its uses by
+       looking only in the files that spell it (done).
     4. Lint rules and semantic checks for the synthesizable subset.
 
     Files are dispatched by extension when the project is collected; a project without

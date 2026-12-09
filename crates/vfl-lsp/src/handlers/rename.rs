@@ -48,12 +48,6 @@ pub(crate) fn rename_targets_at(
                 decl.spelling
             ));
         }
-        if world.analysis.foreign_modules(decl.file).is_some() {
-            return Err(format!(
-                "`{}` is declared in a Verilog file, which renaming does not change",
-                decl.spelling
-            ));
-        }
         if matches!(symbol, Symbol::Decls(_))
             && (decl.spelling.starts_with('"') || decl.spelling.starts_with('\''))
         {
@@ -72,6 +66,15 @@ pub(super) fn prepare_rename(
     world: &mut World,
     params: TextDocumentPositionParams,
 ) -> Result<Option<PrepareRenameResponse>, Error> {
+    if file_of(world, &params.text_document.uri).is_none()
+        && let Some((path, lines)) = crate::verilog::document(world, &params.text_document.uri)
+    {
+        let doc = lines.doc();
+        let offset = doc.offset(params.position);
+        let range = crate::verilog::nav::rename_range(world, &path, offset);
+        let range = doc.range(range.map_err(Error::Failed)?);
+        return Ok(Some(PrepareRenameResponse::Range(range)));
+    }
     let (file, range, _) = rename_targets(world, &params).map_err(Error::Failed)?;
     Ok(Some(PrepareRenameResponse::Range(
         world.doc(file).range(range),
@@ -83,6 +86,15 @@ pub(super) fn rename(
     params: RenameParams,
 ) -> Result<Option<WorkspaceEdit>, Error> {
     let new_name = params.new_name.trim();
+    let position = &params.text_document_position;
+    if file_of(world, &position.text_document.uri).is_none()
+        && let Some((path, lines)) = crate::verilog::document(world, &position.text_document.uri)
+    {
+        let offset = lines.doc().offset(position.position);
+        let edits = crate::verilog::nav::rename_at(world, &path, offset, new_name);
+        let edits = edits.map_err(Error::Failed)?;
+        return Ok(Some(crate::verilog::workspace_edit(world, edits)));
+    }
     let (_, _, symbol) =
         rename_targets(world, &params.text_document_position).map_err(Error::Failed)?;
     let edits = rename_edits(world, &symbol, new_name).map_err(Error::Failed)?;
@@ -132,6 +144,13 @@ pub(crate) fn rename_edits(
             ));
         }
         ranges.extend(verilog);
+    }
+    // What a Verilog file declares is renamed where the Verilog files name
+    // it too.
+    if let Symbol::Decls(ids) = symbol {
+        ranges.extend(crate::verilog::nav::foreign_ranges(world, ids, new_name)?);
+        ranges.sort_by_key(|(f, r)| (*f, r.start(), r.end()));
+        ranges.dedup();
     }
     Ok(ranges
         .into_iter()

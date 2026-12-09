@@ -1106,11 +1106,16 @@ fn verilog_modules_across_languages() {
     );
     assert!(text.contains("parameter int DEPTH = 4"), "{text}");
 
-    // Renaming would leave the Verilog side behind.
+    // Renaming a port of the module renames it in the Verilog file too.
+    let edit = rename(&mut client, find(&top, VHDL_TOP, "din", 0, 1), "data_in");
+    let renamed = apply(VERILOG_FIFO, &edit, &fifo);
+    assert!(renamed.contains("input  logic [7:0] data_in,"), "{renamed}");
+    assert!(apply(VHDL_TOP, &edit, &top).contains("data_in => x\"00\""));
+    // A name that Verilog reserves is refused.
     let mut params = find(&top, VHDL_TOP, "din", 0, 1);
-    params["newName"] = json!("data_in");
+    params["newName"] = json!("logic");
     let error = client.request_error("textDocument/rename", params);
-    assert!(error.contains("Verilog"), "{error}");
+    assert!(error.contains("reserved word"), "{error}");
 
     // The module gains the port: the error goes away.
     std::fs::write(
@@ -1249,7 +1254,8 @@ fn verilog_world() -> vfl_lsp::World {
 fn requests_on_a_verilog_document() {
     let mut world = verilog_world();
     let path = std::env::temp_dir().join("vfl_requests_on_verilog.sv");
-    world.set_text(path.clone(), "module m(input a);\nendmodule\n".into());
+    let text = "module m(input a, output y);\n  assign y = a;\nendmodule\n";
+    world.set_text(path.clone(), text.into());
     world.refresh();
     let uri = lsp_types::Url::from_file_path(&path).unwrap().to_string();
     for method in [
@@ -1260,7 +1266,729 @@ fn requests_on_a_verilog_document() {
     ] {
         vfl_lsp::handle(&mut world, method, at(&uri, 0, 8));
     }
-    assert!(vfl_lsp::editor::hover(&mut world, &path, 8).is_none());
+    let hover = vfl_lsp::editor::hover(&mut world, &path, 8).unwrap();
+    assert_eq!(
+        (hover.range, hover.markdown.as_str()),
+        (
+            7..8,
+            "module `m`\n\n```systemverilog\nmodule m(input a, output y);\n```"
+        )
+    );
+    assert!(vfl_lsp::editor::hover(&mut world, &path, 3).is_none());
+    // The other requests of an editor, at the `a` and the `y` of the
+    // assignment.
+    use vfl_lsp::editor;
+    let ranges = |found: Vec<editor::Location>| -> Vec<std::ops::Range<usize>> {
+        found.into_iter().map(|l| l.range).collect()
+    };
+    assert_eq!(ranges(editor::definition(&mut world, &path, 42)), [15..16]);
+    assert_eq!(
+        ranges(editor::references(&mut world, &path, 42)),
+        [15..16, 42..43]
+    );
+    assert_eq!(ranges(editor::implementation(&mut world, &path, 7)), [7..8]);
+    assert!(editor::type_definition(&mut world, &path, 42).is_empty());
+    assert_eq!(
+        editor::highlights(&mut world, &path, 38),
+        [(25..26, editor::Use::Other), (38..39, editor::Use::Write)]
+    );
+    assert_eq!(
+        editor::expand_selection(&mut world, &path, 42..42),
+        Some(42..43)
+    );
+    assert_eq!(editor::prepare_rename(&mut world, &path, 42), Ok(42..43));
+    let edits = editor::rename(&mut world, &path, 42, "b").unwrap();
+    assert_eq!(
+        edits[0].edits,
+        [(15..16, "b".to_owned()), (42..43, "b".to_owned())]
+    );
+    let refused = editor::rename(&mut world, &path, 42, "y").unwrap_err();
+    assert_eq!(
+        refused,
+        "cannot rename to `y`: `y` is already declared there"
+    );
+}
+
+const VNAV_PKG: &str = "\
+package my_pkg;
+  typedef enum logic [1:0] {IDLE, RUN} state_t;
+  localparam int DEPTH = 4;
+  function automatic int twice(input int a);
+    return a * 2;
+  endfunction
+endpackage
+";
+
+const VNAV_SUB: &str = "\
+// A sub module.
+module sub #(parameter int W = 8) (
+  input  logic         clk,
+  input  logic [W-1:0] d,
+  output logic [W-1:0] q
+);
+  always_ff @(posedge clk) q <= d;
+endmodule
+";
+
+const VNAV_BUS: &str = "\
+interface bus_if (input logic clk);
+  logic valid;
+  modport master (output valid);
+endinterface : bus_if
+";
+
+const VNAV_TOP: &str = "\
+`include \"defs.svh\"
+module top (
+  input  logic clk,
+  input  logic [7:0] din,
+  bus_if.master bus,
+  output logic [7:0] dout
+);
+  import my_pkg::*;
+  state_t state;
+  logic [7:0] mid;
+  sub #(.W(8)) u_sub (.clk(clk), .d(din), .q(mid));
+  assign dout = mid;
+  assign bus.valid = 1'b1;
+  always_ff @(posedge clk) begin : step
+    state <= IDLE;
+    if (twice(DEPTH) > 2) state <= my_pkg::RUN;
+  end : step
+  vent u_v (.clk(clk), .a(din), .y());
+endmodule : top
+";
+
+const VNAV_WRAP: &str = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity wrap is
+  port (clk : in std_logic; d : in std_logic_vector(7 downto 0); q : out std_logic_vector(7 downto 0));
+end entity;
+architecture rtl of wrap is
+begin
+  u0 : entity work.sub generic map (W => 8) port map (clk => clk, d => d, q => q);
+end architecture;
+";
+
+const VNAV_VENT: &str = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity vent is
+  port (clk : in std_logic; a : in std_logic_vector(7 downto 0); y : out std_logic_vector(7 downto 0));
+end entity;
+architecture rtl of vent is
+begin
+  y <= a;
+end architecture;
+";
+
+const VNAV_FILES: [(&str, &str); 7] = [
+    ("defs.svh", "`define WIDTH 8\n"),
+    ("pkg.sv", VNAV_PKG),
+    ("sub.sv", VNAV_SUB),
+    ("bus.sv", VNAV_BUS),
+    ("top.sv", VNAV_TOP),
+    ("wrap.vhd", VNAV_WRAP),
+    ("vent.vhd", VNAV_VENT),
+];
+
+/// A project of Verilog and VHDL files that name each other, with
+/// `[verilog]` `mode = "full"`.
+fn vnav_setup(files: &[(&str, &str)]) -> (tempfile::TempDir, Client) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = format!("{LEGACY_FORMAT}[verilog]\nmode = \"full\"\n");
+    std::fs::write(dir.path().join("vfl.toml"), config).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let client = Client::start(dir.path());
+    (dir, client)
+}
+
+/// `(file name, line)` of each location, in order.
+fn places(locations: &Value) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = locations
+        .as_array()
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|l| {
+            let uri = l["uri"].as_str().unwrap();
+            let line = l["range"]["start"]["line"].as_u64().unwrap();
+            (uri.rsplit('/').next().unwrap().to_owned(), line)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn place(file: &str, line: u64) -> (String, u64) {
+    (file.to_owned(), line)
+}
+
+#[test]
+fn navigation_in_verilog_files() {
+    let (dir, mut client) = vnav_setup(&VNAV_FILES);
+    let uri = |name: &str| url(&dir.path().join(name));
+    let top = uri("top.sv");
+    let hover = |client: &mut Client, needle: &str, delta: usize| {
+        let position = find(&top, VNAV_TOP, needle, 0, delta);
+        let hover = client.request("textDocument/hover", position);
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let goto = |client: &mut Client, method: &str, needle: &str, delta: usize| {
+        places(&client.request(method, find(&top, VNAV_TOP, needle, 0, delta)))
+    };
+
+    // A signal of the module, where it is used.
+    assert_eq!(
+        hover(&mut client, "= mid;", 2),
+        "variable `mid` in module `top`\n\n```systemverilog\nlogic [7:0] mid;\n```"
+    );
+    // The module of an instance, with the comment before it; its ports and
+    // parameters where an instance connects them.
+    let text = hover(&mut client, "sub #", 0);
+    assert!(
+        text.starts_with("module `sub`\n\nA sub module.\n\n```systemverilog\nmodule sub #("),
+        "{text}"
+    );
+    assert_eq!(
+        hover(&mut client, ".d(din)", 1),
+        "port `d` in module `sub`\n\n```systemverilog\ninput logic [W-1:0] d\n```"
+    );
+    assert_eq!(
+        hover(&mut client, ".W(8)", 1),
+        "parameter `W` in module `sub`\n\n```systemverilog\nparameter int W = 8\n```"
+    );
+    let text = hover(&mut client, "u_sub", 0);
+    assert!(
+        text.starts_with("instance `u_sub` of `sub` in module `top`"),
+        "{text}"
+    );
+    assert!(text.contains("---\n\nmodule `sub`"), "{text}");
+    // What a package gives: imported, or named with the package.
+    let text = hover(&mut client, "state_t", 0);
+    assert!(
+        text.starts_with("type `state_t` in package `my_pkg`"),
+        "{text}"
+    );
+    let text = hover(&mut client, "IDLE", 0);
+    assert!(
+        text.starts_with("enum member `IDLE` in package `my_pkg`"),
+        "{text}"
+    );
+    assert_eq!(
+        hover(&mut client, "twice", 0),
+        "function `twice` in package `my_pkg`\n\n```systemverilog\n\
+         function automatic int twice(input int a);\n```"
+    );
+    let text = hover(&mut client, "my_pkg::RUN", 8);
+    assert!(
+        text.starts_with("enum member `RUN` in package `my_pkg`"),
+        "{text}"
+    );
+    assert!(hover(&mut client, "my_pkg::RUN", 0).starts_with("package `my_pkg`"));
+    // An interface, its modport and a signal selected in it.
+    assert_eq!(
+        hover(&mut client, "bus_if.master", 8),
+        "modport `master` in interface `bus_if`\n\n```systemverilog\nmaster (output valid)\n```"
+    );
+    assert_eq!(
+        hover(&mut client, "bus.valid", 5),
+        "variable `valid` in interface `bus_if`\n\n```systemverilog\nlogic valid;\n```"
+    );
+    // A block, an included file, and a VHDL entity.
+    assert_eq!(
+        hover(&mut client, "step", 0),
+        "block `step` in module `top`"
+    );
+    assert_eq!(hover(&mut client, "defs.svh", 2), "file `defs.svh`");
+    let text = hover(&mut client, "vent", 0);
+    assert!(
+        text.starts_with("entity `vent` in library `work`"),
+        "{text}"
+    );
+    let text = hover(&mut client, ".a(din)", 1);
+    assert!(text.starts_with("port `a` in `work.vent`"), "{text}");
+    // Nothing on a keyword or on a name nothing declares.
+    assert_eq!(hover(&mut client, "module top", 2), "");
+
+    let definition = "textDocument/definition";
+    assert_eq!(
+        goto(&mut client, definition, "= mid;", 2),
+        [place("top.sv", 9)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "sub #", 0),
+        [place("sub.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, ".d(din)", 1),
+        [place("sub.sv", 3)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "IDLE", 0),
+        [place("pkg.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "twice", 0),
+        [place("pkg.sv", 3)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "my_pkg::RUN", 0),
+        [place("pkg.sv", 0)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "bus.valid", 5),
+        [place("bus.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "defs.svh", 2),
+        [place("defs.svh", 0)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "vent", 0),
+        [place("vent.vhd", 2)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, ".y()", 1),
+        [place("vent.vhd", 3)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "end : step", 6),
+        [place("top.sv", 13)]
+    );
+    assert_eq!(
+        goto(&mut client, definition, "endmodule : top", 12),
+        [place("top.sv", 1)]
+    );
+    let declaration = "textDocument/declaration";
+    assert_eq!(
+        goto(&mut client, declaration, "twice", 0),
+        [place("pkg.sv", 3)]
+    );
+
+    // The type of a signal, of an enumeration name and of an instance.
+    let type_definition = "textDocument/typeDefinition";
+    assert_eq!(
+        goto(&mut client, type_definition, "state;", 0),
+        [place("pkg.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, type_definition, "IDLE", 0),
+        [place("pkg.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, type_definition, "u_sub", 0),
+        [place("sub.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, type_definition, " bus,", 1),
+        [place("bus.sv", 0)]
+    );
+    assert_eq!(goto(&mut client, type_definition, "= mid;", 2), []);
+    // A module is its own implementation; a VHDL entity has architectures.
+    let implementation = "textDocument/implementation";
+    assert_eq!(
+        goto(&mut client, implementation, "sub #", 0),
+        [place("sub.sv", 1)]
+    );
+    assert_eq!(
+        goto(&mut client, implementation, "vent", 0),
+        [place("vent.vhd", 5)]
+    );
+
+    let references = |client: &mut Client, file: &str, text: &str, needle: &str, delta: usize| {
+        let mut params = find(&uri(file), text, needle, 0, delta);
+        params["context"] = json!({ "includeDeclaration": true });
+        places(&client.request("textDocument/references", params))
+    };
+    assert_eq!(
+        references(&mut client, "top.sv", VNAV_TOP, "= mid;", 2),
+        [place("top.sv", 9), place("top.sv", 10), place("top.sv", 11)]
+    );
+    // What a package declares, from where it is declared.
+    assert_eq!(
+        references(&mut client, "pkg.sv", VNAV_PKG, "RUN", 0),
+        [place("pkg.sv", 1), place("top.sv", 15)]
+    );
+    assert_eq!(
+        references(&mut client, "pkg.sv", VNAV_PKG, "my_pkg", 0),
+        [place("pkg.sv", 0), place("top.sv", 7), place("top.sv", 15)]
+    );
+    // A signal of an interface: its modport and where it is selected.
+    assert_eq!(
+        references(&mut client, "bus.sv", VNAV_BUS, "valid", 0),
+        [place("bus.sv", 1), place("bus.sv", 2), place("top.sv", 12)]
+    );
+    assert_eq!(
+        references(&mut client, "bus.sv", VNAV_BUS, "bus_if", 0),
+        [place("bus.sv", 0), place("bus.sv", 3), place("top.sv", 4)]
+    );
+    // A module, a port and a parameter: the instances in both languages.
+    assert_eq!(
+        references(&mut client, "sub.sv", VNAV_SUB, "sub #", 1),
+        [
+            place("sub.sv", 1),
+            place("top.sv", 10),
+            place("wrap.vhd", 7)
+        ]
+    );
+    assert_eq!(
+        references(&mut client, "sub.sv", VNAV_SUB, " d,", 1),
+        [
+            place("sub.sv", 3),
+            place("sub.sv", 6),
+            place("top.sv", 10),
+            place("wrap.vhd", 7)
+        ]
+    );
+    assert_eq!(
+        references(&mut client, "sub.sv", VNAV_SUB, "W =", 0),
+        [
+            place("sub.sv", 1),
+            place("sub.sv", 3),
+            place("sub.sv", 4),
+            place("top.sv", 10),
+            place("wrap.vhd", 7)
+        ]
+    );
+    // The same from VHDL, for a module and for an entity.
+    assert_eq!(
+        references(&mut client, "wrap.vhd", VNAV_WRAP, "work.sub", 5),
+        [
+            place("sub.sv", 1),
+            place("top.sv", 10),
+            place("wrap.vhd", 7)
+        ]
+    );
+    assert_eq!(
+        references(&mut client, "vent.vhd", VNAV_VENT, "vent", 0),
+        [
+            place("top.sv", 17),
+            place("vent.vhd", 2),
+            place("vent.vhd", 5)
+        ]
+    );
+    assert_eq!(
+        references(&mut client, "vent.vhd", VNAV_VENT, "a :", 0),
+        [
+            place("top.sv", 17),
+            place("vent.vhd", 3),
+            place("vent.vhd", 7)
+        ]
+    );
+    assert_eq!(
+        references(&mut client, "top.sv", VNAV_TOP, "vent", 0),
+        [
+            place("top.sv", 17),
+            place("vent.vhd", 2),
+            place("vent.vhd", 5)
+        ]
+    );
+
+    // Highlights tell the declaration, a write and a read apart.
+    let highlights = client.request(
+        "textDocument/documentHighlight",
+        find(&top, VNAV_TOP, "= mid;", 0, 2),
+    );
+    let kinds: Vec<(u64, u64)> = (highlights.as_array().unwrap().iter())
+        .map(|h| {
+            (
+                h["range"]["start"]["line"].as_u64().unwrap(),
+                h["kind"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(kinds, [(9, 1), (10, 3), (11, 2)]);
+
+    // The project's symbols hold those of the Verilog files.
+    let symbols = |client: &mut Client, query: &str| {
+        let found = client.request("workspace/symbol", json!({ "query": query }));
+        let mut names: Vec<(String, String)> = (found.as_array().unwrap().iter())
+            .map(|s| {
+                let container = s["containerName"].as_str().unwrap_or_default();
+                (s["name"].as_str().unwrap().to_owned(), container.to_owned())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let name = |name: &str, container: &str| (name.to_owned(), container.to_owned());
+    assert_eq!(symbols(&mut client, "sub"), [name("sub", "")]);
+    assert_eq!(symbols(&mut client, "STATE"), [name("state_t", "my_pkg")]);
+    assert_eq!(symbols(&mut client, "twice"), [name("twice", "my_pkg")]);
+    assert_eq!(symbols(&mut client, "depth"), [name("DEPTH", "my_pkg")]);
+    assert_eq!(symbols(&mut client, "bus"), [name("bus_if", "")]);
+    assert_eq!(symbols(&mut client, "u_sub"), []);
+
+    // The selection grows from the name to the statement and the module.
+    let selection = client.request(
+        "textDocument/selectionRange",
+        json!({
+            "textDocument": { "uri": top },
+            "positions": [find(&top, VNAV_TOP, "= mid;", 0, 2)["position"]],
+        }),
+    );
+    let mut lines = Vec::new();
+    let mut range = &selection[0];
+    while range.is_object() {
+        let line = |end: &str| range["range"][end]["line"].as_u64().unwrap();
+        let character = |end: &str| range["range"][end]["character"].as_u64().unwrap();
+        lines.push((
+            line("start"),
+            character("start"),
+            line("end"),
+            character("end"),
+        ));
+        range = &range["parent"];
+    }
+    assert_eq!(
+        lines,
+        [
+            (11, 16, 11, 19),
+            (11, 9, 11, 19),
+            (11, 2, 11, 20),
+            (1, 0, 18, 15),
+            (0, 0, 19, 0)
+        ]
+    );
+
+    // The name after `end` is edited with the name it repeats.
+    let linked = |client: &mut Client, file: &str, text: &str, needle: &str| {
+        let position = find(&uri(file), text, needle, 0, 0);
+        let linked = client.request("textDocument/linkedEditingRange", position);
+        let ranges = linked["ranges"].as_array().cloned().unwrap_or_default();
+        let lines = ranges.iter().map(|r| r["start"]["line"].as_u64().unwrap());
+        lines.collect::<Vec<u64>>()
+    };
+    assert_eq!(linked(&mut client, "top.sv", VNAV_TOP, "step"), [13, 16]);
+    assert_eq!(linked(&mut client, "top.sv", VNAV_TOP, "top ("), [1, 18]);
+    assert_eq!(linked(&mut client, "bus.sv", VNAV_BUS, "bus_if"), [0, 3]);
+    assert_eq!(linked(&mut client, "top.sv", VNAV_TOP, "mid"), [0u64; 0]);
+}
+
+#[test]
+fn rename_in_verilog_files() {
+    let (dir, mut client) = vnav_setup(&VNAV_FILES);
+    let uri = |name: &str| url(&dir.path().join(name));
+    let (top, pkg, sub, bus) = (uri("top.sv"), uri("pkg.sv"), uri("sub.sv"), uri("bus.sv"));
+    let (wrap, vent) = (uri("wrap.vhd"), uri("vent.vhd"));
+
+    let range = client.request(
+        "textDocument/prepareRename",
+        find(&top, VNAV_TOP, "= mid;", 0, 2),
+    );
+    assert_eq!(range["start"], json!({ "line": 11, "character": 16 }));
+    assert_eq!(range["end"], json!({ "line": 11, "character": 19 }));
+
+    // A signal: its declaration and its uses, in its module alone.
+    let edit = rename(&mut client, find(&top, VNAV_TOP, "= mid;", 0, 2), "mid_q");
+    let renamed = apply(VNAV_TOP, &edit, &top);
+    assert!(renamed.contains("logic [7:0] mid_q;"), "{renamed}");
+    assert!(renamed.contains(".q(mid_q));"), "{renamed}");
+    assert!(renamed.contains("assign dout = mid_q;"), "{renamed}");
+    assert_eq!(edit["changes"].as_object().unwrap().len(), 1);
+
+    // What a package declares, where it is imported or named.
+    let edit = rename(&mut client, find(&pkg, VNAV_PKG, "RUN", 0, 0), "BUSY");
+    assert!(apply(VNAV_PKG, &edit, &pkg).contains("{IDLE, BUSY}"));
+    assert!(apply(VNAV_TOP, &edit, &top).contains("state <= my_pkg::BUSY;"));
+    let edit = rename(&mut client, find(&top, VNAV_TOP, "twice", 0, 0), "double");
+    assert!(apply(VNAV_PKG, &edit, &pkg).contains("int double(input int a);"));
+    assert!(apply(VNAV_TOP, &edit, &top).contains("if (double(DEPTH) > 2)"));
+    // A signal of an interface, where it is selected.
+    let edit = rename(&mut client, find(&bus, VNAV_BUS, "valid", 0, 0), "ready");
+    assert!(apply(VNAV_BUS, &edit, &bus).contains("modport master (output ready);"));
+    assert!(apply(VNAV_TOP, &edit, &top).contains("assign bus.ready = 1'b1;"));
+    // A block, with the name after its `end`.
+    let edit = rename(&mut client, find(&top, VNAV_TOP, "step", 0, 0), "advance");
+    let renamed = apply(VNAV_TOP, &edit, &top);
+    assert!(renamed.contains("begin : advance"), "{renamed}");
+    assert!(renamed.contains("end : advance"), "{renamed}");
+
+    // A port of a module, in the instances of both languages.
+    for position in [
+        find(&sub, VNAV_SUB, " d,", 0, 1),
+        find(&top, VNAV_TOP, ".d(din)", 0, 1),
+        find(&wrap, VNAV_WRAP, "d => d", 0, 0),
+    ] {
+        let edit = rename(&mut client, position, "data");
+        let renamed = apply(VNAV_SUB, &edit, &sub);
+        assert!(renamed.contains("input  logic [W-1:0] data,"), "{renamed}");
+        assert!(renamed.contains("q <= data;"), "{renamed}");
+        assert!(apply(VNAV_TOP, &edit, &top).contains(".data(din)"));
+        assert!(apply(VNAV_WRAP, &edit, &wrap).contains("data => d,"));
+    }
+    // A module, and a VHDL entity from the Verilog module that has an
+    // instance of it.
+    let edit = rename(&mut client, find(&sub, VNAV_SUB, "sub #", 0, 1), "stage");
+    assert!(apply(VNAV_SUB, &edit, &sub).contains("module stage #("));
+    assert!(apply(VNAV_TOP, &edit, &top).contains("  stage #(.W(8)) u_sub"));
+    assert!(apply(VNAV_WRAP, &edit, &wrap).contains("entity work.stage generic map"));
+    let edit = rename(&mut client, find(&top, VNAV_TOP, ".a(din)", 0, 1), "data");
+    assert!(apply(VNAV_TOP, &edit, &top).contains("vent u_v (.clk(clk), .data(din), .y());"));
+    assert!(apply(VNAV_VENT, &edit, &vent).contains("data : in std_logic_vector"));
+    assert!(apply(VNAV_VENT, &edit, &vent).contains("y <= data;"));
+
+    let refused = |client: &mut Client, position: Value, new_name: &str| {
+        let mut params = position;
+        params["newName"] = json!(new_name);
+        client.request_error("textDocument/rename", params)
+    };
+    let mid = || find(&top, VNAV_TOP, "= mid;", 0, 2);
+    let error = refused(&mut client, mid(), "logic");
+    assert_eq!(error, "`logic` is a reserved word");
+    let error = refused(&mut client, mid(), "8bit");
+    assert_eq!(error, "`8bit` is not a Verilog identifier");
+    // A name the module has, or one a package gives it.
+    let error = refused(&mut client, mid(), "din");
+    assert_eq!(
+        error,
+        "cannot rename to `din`: `din` is already declared there"
+    );
+    let error = refused(&mut client, mid(), "DEPTH");
+    assert_eq!(
+        error,
+        "cannot rename to `DEPTH`: `DEPTH` is already declared there"
+    );
+    let error = refused(&mut client, find(&sub, VNAV_SUB, "sub #", 0, 1), "top");
+    assert_eq!(error, "cannot rename to `top`: entity `top` already exists");
+    // A module that VHDL names takes a name of both languages.
+    let error = refused(&mut client, find(&sub, VNAV_SUB, "sub #", 0, 1), "signal");
+    assert_eq!(error, "`signal` is a reserved word");
+    // Nothing to rename on an included file or on a keyword.
+    let error = refused(&mut client, find(&top, VNAV_TOP, "defs.svh", 0, 2), "x");
+    assert_eq!(error, "nothing to rename here");
+    let error = refused(&mut client, find(&top, VNAV_TOP, "module top", 0, 2), "x");
+    assert_eq!(error, "nothing to rename here");
+}
+
+/// What renaming cannot write is refused, with the place.
+#[test]
+fn rename_refuses_what_verilog_connects_by_name_or_makes_from_a_macro() {
+    const USER: &str = "\
+`define DRIVE(n) assign n = ena;
+module user (input logic clk, input logic ena, input logic d, output logic q);
+  logic [7:0] w;
+  sub u_a (.clk, .d(d), .q(q));
+  sub u_b (.*);
+  `DRIVE(w)
+endmodule
+";
+    let files = [("sub.sv", VNAV_SUB), ("user.sv", USER)];
+    let (dir, mut client) = vnav_setup(&files);
+    let user = url(&dir.path().join("user.sv"));
+    let sub = url(&dir.path().join("sub.sv"));
+    let refused = |client: &mut Client, position: Value| {
+        let mut params = position;
+        params["newName"] = json!("other");
+        client.request_error("textDocument/rename", params)
+    };
+    // `.clk` names the port and the signal at once.
+    let error = refused(&mut client, find(&user, USER, "clk", 0, 0));
+    assert_eq!(
+        error,
+        "`user.sv` connects `clk` with `.clk`, to the port of that name"
+    );
+    let error = refused(&mut client, find(&sub, VNAV_SUB, "clk", 0, 0));
+    assert_eq!(
+        error,
+        "`user.sv` connects `clk` with `.clk`, to the signal of that name"
+    );
+    // `.*` connects the ports by their names.
+    let error = refused(&mut client, find(&user, USER, " d,", 0, 1));
+    assert_eq!(
+        error,
+        "`user.sv` connects `d` with `.*`, to the port of that name"
+    );
+    let error = refused(&mut client, find(&sub, VNAV_SUB, " d,", 0, 1));
+    assert_eq!(
+        error,
+        "`user.sv` connects the ports of `sub` with `.*`, by their names"
+    );
+    // What the macro expands to is not text to change; what it is given is.
+    let error = refused(&mut client, find(&user, USER, "ena,", 0, 0));
+    assert_eq!(
+        error,
+        "`user.sv` names `ena` from a macro, which renaming does not change"
+    );
+    let edit = rename(&mut client, find(&user, USER, "w;", 0, 0), "bus");
+    let renamed = apply(USER, &edit, &user);
+    assert!(renamed.contains("logic [7:0] bus;"), "{renamed}");
+    assert!(renamed.contains("`DRIVE(bus)"), "{renamed}");
+}
+
+/// A change of an included file, in the editor or on disk, parses the
+/// files that include it again.
+#[test]
+fn editing_a_header_parses_the_files_that_include_it() {
+    const TOP: &str = "\
+`include \"defs.svh\"
+module top (input logic a, output logic y);
+`ifdef USE_A
+  assign y = a;
+`else
+  assign y = ;
+`endif
+endmodule
+";
+    const DEFS: &str = "`define USE_A\n";
+    let files = [("inc/defs.svh", DEFS), ("top.sv", TOP)];
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("inc")).unwrap();
+    // The header is not a file of the project.
+    let config = format!(
+        "{LEGACY_FORMAT}[project]\nexclude = [\"inc/**\"]\n\
+         [verilog]\nmode = \"full\"\ninclude_dirs = [\"inc\"]\n"
+    );
+    std::fs::write(dir.path().join("vfl.toml"), config).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let mut client = Client::start(dir.path());
+    let top = url(&dir.path().join("top.sv"));
+    let defs = url(&dir.path().join("inc/defs.svh"));
+    let errors = |client: &mut Client| -> Vec<u64> {
+        let found = client.diagnostics(&top);
+        let syntax = found.iter().filter(|d| d["code"] == "syntax/error");
+        syntax
+            .map(|d| d["range"]["start"]["line"].as_u64().unwrap())
+            .collect()
+    };
+    assert_eq!(errors(&mut client), [0u64; 0]);
+
+    // The header as it is in the editor, not yet saved.
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": defs, "languageId": "systemverilog", "version": 1, "text": DEFS } }),
+    );
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": defs, "version": 2 }, "contentChanges": [{ "text": "\n" }] }),
+    );
+    assert_eq!(errors(&mut client), [5]);
+    client.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": defs, "version": 3 }, "contentChanges": [{ "text": DEFS }] }),
+    );
+    assert_eq!(errors(&mut client), [0u64; 0]);
+    client.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": defs } }),
+    );
+
+    // The header changed on disk.
+    std::fs::write(dir.path().join("inc/defs.svh"), "\n").unwrap();
+    client.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": defs, "type": 2 }] }),
+    );
+    assert_eq!(errors(&mut client), [5]);
 }
 
 /// Verilog documents get lint problems, their fixes and comments that

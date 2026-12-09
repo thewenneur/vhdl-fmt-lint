@@ -386,6 +386,14 @@ client. It offers:
   document highlights, rename (packages with their bodies, subprograms with their bodies,
   entities with their components, record elements; clashes refused), document and
   workspace symbols;
+- in Verilog and SystemVerilog files (with `[verilog]` `mode = "full"`): hover, go to
+  definition, declaration, type definition and implementation, find references, document
+  highlights and rename, for what a module, interface or package declares, what is
+  imported from a package or named with it (`pkg::name`), the modules, ports and
+  parameters of instances, the signals and modports of an interface port, and included
+  files; all of them cross to VHDL and back where one language instantiates the other.
+  The document symbols, the workspace symbols, selection ranges and linked editing of
+  the name after `end` work there too;
 - go to implementation (an entity's architectures, the entity a component binds to, a
   package's body, a subprogram's or protected type's body), go to type definition (the type
   mark of an object, alias, record element or function result) and go to declaration (from

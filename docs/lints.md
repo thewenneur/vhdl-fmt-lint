@@ -2409,5 +2409,6 @@ apply to Verilog files, and `vfl rules --explain <rule>` prints the row above.
 A Verilog module may instantiate a VHDL entity of the project: the instance is checked
 against the entity's ports and generics like one of a module (names without case, widths
 for `std_logic` and `std_ulogic` ports), and renaming the entity, a port or a generic in an
-editor renames it in the Verilog instances too.
+editor renames it in the Verilog instances too, as renaming a module, a port or a parameter
+renames it in the VHDL instances.
 

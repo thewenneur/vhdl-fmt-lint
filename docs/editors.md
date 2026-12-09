@@ -23,9 +23,12 @@ Every configuration below:
 - takes the directory with `vfl.toml` (or else the repository) as the workspace root.
   The server finds the project root itself either way.
 
-VHDL files that instantiate Verilog modules get their ports checked, hover and go to
-definition with the default settings. Diagnostics, formatting, symbols and highlighting
+VHDL files that instantiate Verilog modules get their ports checked, hover, go to
+definition, find references and rename with the default settings. Diagnostics, formatting,
+symbols, highlighting, hover, go to definition, find references and rename
 *in* Verilog and SystemVerilog files need `[verilog]` `mode = "full"` in `vfl.toml`.
+A header that is edited is read as it is in the editor by the files that include it, and
+the headers of the `include_dirs` are watched for changes on disk.
 
 The files named below are in [`editors/`](../editors). The Neovim, Emacs, Vim and Helix
 ones are tested in CI against real editors ([`editors/test`](../editors/test/run.sh)), and

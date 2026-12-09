@@ -4,9 +4,33 @@
 
 ### Added
 
+- **Hover, go to definition, find references, highlights and rename work in Verilog and
+  SystemVerilog files** (with `[verilog]` `mode = "full"`): for the signals, parameters,
+  types, functions and blocks of a module, interface or package, for what is imported
+  from a package or named as `pkg::name`, for the module, ports and parameters of an
+  instance, for the signals and modports of an interface port, and for an included file.
+  Go to declaration, type definition and implementation, selection ranges and linked
+  editing of the name after `end` work there too.
+- **Navigation crosses between VHDL and Verilog in both directions**: from a Verilog
+  instance to the VHDL entity and its ports, and find references on a module, entity,
+  port or parameter lists the instances of both languages.
+- **Rename works for what Verilog declares**, from a Verilog file or from the VHDL that
+  instantiates a module: the new name must be an identifier of the file's standard and
+  not a keyword, and the rename is refused, with the reason, when the name is taken,
+  when a `.name` or `.*` connection or a macro names it.
+- **Workspace symbols list the Verilog units** with the functions, tasks, types and
+  parameters of packages.
+- **The outline of a Verilog file lists more**: labelled and `always` blocks, the names
+  of an `enum`, the fields of a `struct`, modports, genvars and imports.
+
 
 ### Changed
 
+- **Editing a Verilog header updates the files that include it**: they are read again
+  with the header as it is in the editor, saved or not, and the headers of the
+  `include_dirs` are watched for changes on disk.
+- **Names from packages are colored in Verilog files**: a name that is imported, named
+  as `pkg::name` or declared in an enclosing scope gets the color of its declaration.
 - **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
   `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
   and interfaces apart from entities, and a port of a named type has a *Type* column.

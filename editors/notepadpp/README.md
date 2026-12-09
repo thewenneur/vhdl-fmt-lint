@@ -88,8 +88,9 @@ are ready, and are dropped if the file changed in the meantime.
   parameters. With `mode = "full"`, which is in progress and says so once in a message,
   `.v`, `.sv` and their header files are also formatted (as a whole, a selection, on save
   or as you type), their syntax errors and lint findings are shown as you type, their
-  names are colored by meaning and **Go to symbol in file** lists their modules, ports,
-  parameters, declarations and instances.
+  names are colored by meaning, **Go to symbol in file** lists their modules, ports,
+  parameters, declarations, blocks and instances, and hover, go to definition, find
+  references, highlights and rename work in them.
 
 ## Commands
 

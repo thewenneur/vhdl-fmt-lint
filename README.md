@@ -53,9 +53,11 @@ A fast, fully configurable VHDL formatter, linter and language server, in pure R
   VHDL, and `vfl lint` checks them: undeclared and implicit nets, unused and undriven
   signals, blocking assignments in clocked blocks, latches, incomplete sensitivity lists,
   missing `default`s, multiple drivers, widths, resets, state machines and instance
-  connections. In the editor they get diagnostics, formatting, an outline, folding and
-  semantic highlighting. In mixed projects, VHDL instantiates Verilog modules like
-  entities: port maps are checked, hover and go to definition cross languages, and the
+  connections. In the editor they get diagnostics, formatting, an outline, folding,
+  semantic highlighting, hover, go to definition, find references and rename. In mixed
+  projects, VHDL instantiates Verilog modules like
+  entities: port maps are checked, hover, go to definition, references and rename cross
+  languages, and the
   generated documentation and diagrams include the modules.
 
 Status: early development; see the [changelog](CHANGELOG.md) for what each release brings.

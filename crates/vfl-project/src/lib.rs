@@ -25,9 +25,9 @@ pub use summary::{
     FileSummary, UnitKind, UnitRef, UnitSummary, name_token, simple_name, summarize,
 };
 pub use verilog::{
-    ToolSettings, VerilogFile, forget_project_files, included_files, module_key, parse_verilog,
-    read_tool_settings, tool_settings, tool_settings_matter, verilog_settings, verilog_standard,
-    with_verilog_options,
+    Documents, ToolSettings, VerilogFile, forget_project_files, include_dirs, included_files,
+    module_key, parse_verilog, read_tool_settings, tool_settings, tool_settings_matter,
+    verilog_settings, verilog_standard, with_verilog_options,
 };
 
 use ignore::WalkBuilder;
@@ -310,6 +310,16 @@ pub fn collect_watched(root: &Path, config: &Config) -> Result<Vec<PathBuf>, ign
         .cloned()
         .collect();
     files.extend(explicit::outside_sources(root, config, &tools, &extensions));
+    // The headers of the include directories the walk did not see: those
+    // outside the root, or under an `exclude` pattern of the project.
+    for dir in include_dirs(root, config, false) {
+        let walk = WalkBuilder::new(&dir).require_git(false).build();
+        files.extend(walk.flatten().map(ignore::DirEntry::into_path).filter(|p| {
+            let extension = p.extension().and_then(|e| e.to_str());
+            extension.is_some_and(|x| extensions.iter().any(|e| e.eq_ignore_ascii_case(x)))
+                && p.is_file()
+        }));
+    }
     files.sort();
     files.dedup();
     Ok(files)
@@ -666,5 +676,36 @@ mod tests {
                 PathBuf::from("vhdl_ls.toml"),
             ]
         );
+    }
+
+    /// The headers of an include directory are watched where the walk of
+    /// the project does not reach them.
+    #[test]
+    fn watched_files_include_the_headers_of_include_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        touch(&root.join("top.sv"));
+        touch(&root.join("inc/defs.svh"));
+        touch(&dir.path().join("shared/common.svh"));
+        touch(&dir.path().join("shared/notes.txt"));
+        let mut config = Config::default();
+        config.project.exclude = vec!["inc/**".into()];
+        config.verilog.include_dirs = vec!["inc".into(), "../shared".into()];
+        let watched = |config: &Config| -> Vec<PathBuf> {
+            let found = collect_watched(&root, config).unwrap();
+            let relative = |p: PathBuf| p.strip_prefix(dir.path()).unwrap().to_owned();
+            found.into_iter().map(relative).collect()
+        };
+        assert_eq!(
+            watched(&config),
+            [
+                PathBuf::from("project/inc/defs.svh"),
+                PathBuf::from("project/top.sv"),
+                PathBuf::from("shared/common.svh"),
+            ]
+        );
+        // Nothing of Verilog is watched when its files are not read.
+        config.verilog.mode = vfl_config::VerilogMode::Off;
+        assert!(watched(&config).is_empty());
     }
 }

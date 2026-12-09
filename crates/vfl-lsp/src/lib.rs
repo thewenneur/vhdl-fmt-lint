@@ -747,8 +747,14 @@ impl<'a> Server<'a> {
     fn register_watchers(&mut self) -> Result<()> {
         const SOURCES: &str = "**/*.{vhd,vhdl,vho,vht,v,vh,sv,svh}";
         let project = &self.world.project;
-        let outside =
-            vfl_project::outside_dirs(&self.world.root.dir, &project.config, &project.tool_files);
+        let root = &self.world.root.dir;
+        let mut outside = vfl_project::outside_dirs(root, &project.config, &project.tool_files);
+        // The headers of the include directories outside the root: a
+        // change of one parses the Verilog files that include it again.
+        let include_dirs = vfl_project::include_dirs(root, &project.config, true);
+        outside.extend(include_dirs.into_iter().filter(|d| !d.starts_with(root)));
+        outside.sort();
+        outside.dedup();
         match self.watched_outside.replace(outside.clone()) {
             Some(previous) if previous == outside => return Ok(()),
             Some(_) => self.send_request(

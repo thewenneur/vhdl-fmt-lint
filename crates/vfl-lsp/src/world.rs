@@ -271,8 +271,35 @@ impl World {
                 self.outside.insert(path.clone());
             }
         }
-        self.overlays.insert(path, text);
+        self.overlays.insert(path.clone(), text);
+        self.reparse_includers(&path);
         self.dirty = true;
+    }
+
+    /// Parses again the Verilog files that include the file at `path`,
+    /// which changed: its macros decide what they compile. A file is taken
+    /// to include it when it names the end of its path, as the include
+    /// directories are not searched; the names a file gives hold those of
+    /// the files it includes, so one pass finds them all.
+    fn reparse_includers(&mut self, path: &Path) {
+        let includes = |file: &VerilogFile| {
+            file.path != path
+                && (file.parse.includes().iter()).any(|name| {
+                    let name = name.trim_start_matches(['.', '/', '\\']);
+                    !name.is_empty() && path.ends_with(name)
+                })
+        };
+        for i in 0..self.project.verilog.len() {
+            let file = &self.project.verilog[i];
+            if !includes(file) {
+                continue;
+            }
+            let (path, text, encoding) = (file.path.clone(), file.text.to_string(), file.encoding);
+            if let Some(file) = self.verilog_file(path, text, encoding) {
+                self.project.verilog[i] = file;
+                self.dirty = true;
+            }
+        }
     }
 
     /// Parses a Verilog file with the settings that apply to it.
@@ -282,14 +309,22 @@ impl World {
         text: String,
         encoding: Encoding,
     ) -> Option<VerilogFile> {
-        let root = self.root.dir.clone();
-        let config = self.config(&path);
+        self.config(&path);
+        let config = &self.configs[&config_dir(&path)];
         if !config.verilog.loaded() {
             return None;
         }
         let standard = verilog_standard(config, &path)?;
-        Some(VerilogFile::new(
-            path, text, encoding, config, &root, standard,
+        // An included file that is open is read as it is in the editor.
+        let open = |path: &Path| self.overlays.get(path).cloned();
+        Some(VerilogFile::with_documents(
+            path,
+            text,
+            encoding,
+            config,
+            &self.root.dir,
+            standard,
+            &open,
         ))
     }
 
@@ -319,8 +354,10 @@ impl World {
             (Some(i), None) => {
                 self.project.verilog.remove(i);
             }
-            (None, None) => return,
+            // A header that is not a file of the project.
+            (None, None) => return self.reparse_includers(path),
         }
+        self.reparse_includers(path);
         self.dirty = true;
     }
 
@@ -646,11 +683,20 @@ impl World {
     /// Whether the Verilog file at `path` gets editor features: with
     /// `[verilog]` `mode = "full"` only.
     pub fn verilog_features(&self, path: &Path) -> bool {
+        self.config_of(path).verilog.full()
+    }
+
+    /// The config of the file at `path` as last loaded, or the project's.
+    pub(crate) fn config_of(&self, path: &Path) -> &Config {
         self.configs
             .get(&config_dir(path))
             .map_or(&self.project.config, |c| &**c)
-            .verilog
-            .full()
+    }
+
+    /// The standard the Verilog file at `path` is read with.
+    pub(crate) fn verilog_standard(&self, path: &Path) -> Option<vfl_verilog_syntax::Standard> {
+        let standard = verilog_standard(self.config_of(path), path)?;
+        standard.as_str().parse().ok()
     }
 
     /// Whether an analyzed file is a VHDL one.

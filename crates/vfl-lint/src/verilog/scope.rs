@@ -691,7 +691,8 @@ fn is_type_position(node: &SyntaxNode) -> bool {
     }
 }
 
-fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
+/// How the `NAME_REF` `node` is used: read, written or both.
+pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
     // Climb through what an assignment target can be made of.
     let mut top = node.clone();
     while let Some(parent) = top.parent() {

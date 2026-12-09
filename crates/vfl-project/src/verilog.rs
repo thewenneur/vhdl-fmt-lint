@@ -45,7 +45,23 @@ impl VerilogFile {
         root: &Path,
         standard: VerilogStandard,
     ) -> Self {
-        let parse = parse_verilog(&path, &text, config, root, standard);
+        Self::with_documents(path, text, encoding, config, root, standard, &|_| None)
+    }
+
+    /// As [`VerilogFile::new`], with the included files that `documents`
+    /// has (those open in an editor) read from it rather than from disk.
+    pub fn with_documents(
+        path: PathBuf,
+        text: String,
+        encoding: Encoding,
+        config: &Config,
+        root: &Path,
+        standard: VerilogStandard,
+        documents: Documents,
+    ) -> Self {
+        let parse = with_options(&path, config, root, standard, documents, |options| {
+            vfl_verilog_syntax::parse_expanded(&text, options)
+        });
         // What the file declares is read with its macros expanded.
         let (modules, binds) = summary::summary_of(&parse);
         let modules: Arc<[Module]> = modules.into();
@@ -350,7 +366,7 @@ fn predefined(
         .map(Path::to_owned)
         .chain(include_dirs.iter().cloned())
         .collect();
-    let read = |name: &str| read_include(&search, name);
+    let read = |name: &str| read_include(&search, name, &|_| None);
     let options = vfl_verilog_syntax::Options {
         defines,
         include: Some(&read),
@@ -377,6 +393,21 @@ pub fn with_verilog_options<R>(
     standard: VerilogStandard,
     f: impl FnOnce(&vfl_verilog_syntax::Options) -> R,
 ) -> R {
+    with_options(path, config, root, standard, &|_| None, f)
+}
+
+/// The text of a file that is not to be read from disk, such as a
+/// document open in an editor.
+pub type Documents<'a> = &'a dyn Fn(&Path) -> Option<String>;
+
+fn with_options<R>(
+    path: &Path,
+    config: &Config,
+    root: &Path,
+    standard: VerilogStandard,
+    documents: Documents,
+    f: impl FnOnce(&vfl_verilog_syntax::Options) -> R,
+) -> R {
     let standard = standard
         .as_str()
         .parse()
@@ -387,7 +418,8 @@ pub fn with_verilog_options<R>(
     let predefined = predefined(config, root, defines, &search);
     search.insert(0, dir);
     let read = |name: &str| {
-        read_include(&search, name).or_else(|| read_project_file(path, config, root, name))
+        read_include(&search, name, documents)
+            .or_else(|| read_project_file(path, config, root, name, documents))
     };
     f(&vfl_verilog_syntax::Options {
         standard,
@@ -403,13 +435,13 @@ pub fn with_verilog_options<R>(
 
 /// The text of the file `name` in the first directory of `search` that has
 /// it.
-fn read_include(search: &[PathBuf], name: &str) -> Option<String> {
-    search
-        .iter()
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
-        .and_then(|p| std::fs::read(p).ok())
-        .map(|bytes| decode(bytes).0)
+fn read_include(search: &[PathBuf], name: &str, documents: Documents) -> Option<String> {
+    search.iter().map(|d| d.join(name)).find_map(|p| {
+        documents(&crate::explicit::clean(&p)).or_else(|| {
+            let bytes = p.is_file().then(|| std::fs::read(&p).ok())??;
+            Some(decode(bytes).0)
+        })
+    })
 }
 
 /// The Verilog files under a root, by file name.
@@ -434,7 +466,13 @@ pub fn forget_project_files() {
 /// directories searched is taken for the file of the project with that
 /// name, as the lint rules take it. The files are listed the first time
 /// one is looked for.
-fn read_project_file(includer: &Path, config: &Config, root: &Path, name: &str) -> Option<String> {
+fn read_project_file(
+    includer: &Path,
+    config: &Config,
+    root: &Path,
+    name: &str,
+    documents: Documents,
+) -> Option<String> {
     let wanted = without_leading_dots(name);
     let file_name = wanted.file_name()?;
     let files = {
@@ -460,7 +498,25 @@ fn read_project_file(includer: &Path, config: &Config, root: &Path, name: &str) 
         }
     };
     let path = (files.get(file_name)?.iter()).find(|p| p.ends_with(wanted) && *p != includer)?;
-    std::fs::read(path).ok().map(|bytes| decode(bytes).0)
+    documents(path).or_else(|| std::fs::read(path).ok().map(|bytes| decode(bytes).0))
+}
+
+/// The include directories of the Verilog files of the project at `root`:
+/// those of `config` and those its tool files give, for watching the
+/// headers in them. None when Verilog files are not read.
+pub fn include_dirs(root: &Path, config: &Config, tools: bool) -> Vec<PathBuf> {
+    if !config.verilog.loaded() {
+        return Vec::new();
+    }
+    let mut dirs: Vec<PathBuf> = (config.verilog.include_dirs.iter())
+        .map(|d| crate::explicit::clean(&root.join(d)))
+        .collect();
+    if let Some(settings) = tool_settings(root).filter(|_| tools) {
+        dirs.extend(settings.files.iter().flat_map(|f| f.include_dirs.clone()));
+    }
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 /// The modules as entities, and the modules they instantiate as implied
@@ -648,6 +704,35 @@ mod tests {
         forget_project_files();
         let parse = parse_verilog(&path, text, &config, dir.path(), VerilogStandard::Sv2023);
         assert!(parse.missing_includes().is_empty());
+    }
+
+    /// An included file open in an editor is read as it is there.
+    #[test]
+    fn an_included_file_is_read_from_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let header = dir.path().join("inc/defs.svh");
+        std::fs::create_dir_all(dir.path().join("inc")).unwrap();
+        std::fs::write(&header, "`define WIDTH 8\n").unwrap();
+        let text = "`include \"defs.svh\"\nmodule m (input logic [`DEPTH-1:0] a);\nendmodule\n";
+        let mut config = Config::default();
+        config.verilog.include_dirs = vec!["inc".into()];
+        let file = |documents: Documents| {
+            let path = dir.path().join("m.sv");
+            let standard = VerilogStandard::Sv2023;
+            let (text, root) = (text.to_owned(), dir.path());
+            VerilogFile::with_documents(
+                path,
+                text,
+                Encoding::Utf8,
+                &config,
+                root,
+                standard,
+                documents,
+            )
+        };
+        assert_eq!(file(&|_| None).parse.undefined_macros().len(), 1);
+        let open = |path: &Path| (path == header).then(|| "`define DEPTH 4\n".to_owned());
+        assert!(file(&open).parse.undefined_macros().is_empty());
     }
 
     #[test]
