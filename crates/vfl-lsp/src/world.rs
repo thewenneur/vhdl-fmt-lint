@@ -1219,4 +1219,27 @@ pub(crate) mod tests {
         world.refresh();
         assert_eq!(libraries(&world, "p.vhd"), ["fromtoml"]);
     }
+
+    /// The macros a tool file gives are those of the file as it is edited,
+    /// and are read again with the project.
+    #[test]
+    fn edited_verilog_files_keep_the_macros_of_tool_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("files.f"), "+define+W=4\nm.v\n").unwrap();
+        let text = "module m (input [`W-1:0] a);\nendmodule\n";
+        std::fs::write(root.join("m.v"), text).unwrap();
+        let mut world = World::new(&root);
+        let width = |world: &World| {
+            let file = world.project.verilog_index(&root.join("m.v")).unwrap();
+            world.project.verilog[file].modules[0].ports[0].width
+        };
+        assert_eq!(width(&world), Some(4));
+        world.set_text(root.join("m.v"), format!("{text}// edited\n"));
+        assert_eq!(width(&world), Some(4));
+        // A changed tool file reloads the project.
+        std::fs::write(root.join("files.f"), "+define+W=6\nm.v\n").unwrap();
+        world.reload();
+        assert_eq!(width(&world), Some(6));
+    }
 }
