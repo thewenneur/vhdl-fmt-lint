@@ -8,7 +8,7 @@ use vfl_verilog_syntax::summary::Direction;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange, TextSize};
 
 use super::scope::{self, Access, Decl, Kind, is_unit};
-use super::{Unit, instances, nettype_directives, nettype_none};
+use super::{Unit, instances, members, nettype_directives, nettype_none};
 use crate::Finding;
 use crate::naming::Convention;
 
@@ -21,6 +21,7 @@ pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fin
     if enabled(codes::UNRESOLVED_NAME) {
         unresolved(unit, &visible, out);
     }
+    members::check(unit, &visible, enabled, out);
     if enabled(codes::DUPLICATE_DECLARATION) {
         duplicates(unit, out);
     }
@@ -32,10 +33,12 @@ pub fn check(unit: &mut Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Fin
 
 /// Whether the unit sees a declaration of `name` beyond its own: from the
 /// compilation unit, a package, an included file or another unit.
-struct Visible {
+pub struct Visible {
     file: FxHashSet<String>,
+    /// What the file declares outside its units.
+    pub scope: scope::Scope,
     /// Some names may come from where the rules cannot see.
-    open: bool,
+    pub open: bool,
     /// The first package the unit imports and the first file it includes
     /// that the project does not have.
     package: Option<String>,
@@ -72,6 +75,7 @@ impl Visible {
         }
         Visible {
             file,
+            scope: file_scope,
             open,
             package,
             include,

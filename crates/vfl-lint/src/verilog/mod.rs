@@ -11,6 +11,7 @@
 
 mod fsm;
 mod instances;
+mod members;
 mod names;
 mod procedures;
 mod scope;
@@ -28,6 +29,7 @@ use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
 use crate::Finding;
 use crate::naming::Convention;
+use members::Members;
 use scope::{Access, Scope, Use, is_unit, name_token};
 
 /// What a file declares for other files to see, and what it uses of them.
@@ -37,6 +39,11 @@ pub struct Exports {
     units: Vec<String>,
     /// Its packages, with the names each declares.
     packages: Vec<(String, Vec<String>)>,
+    /// Its packages and interfaces, with what each declares for the
+    /// names selected in it.
+    members: Vec<Members>,
+    /// The units it selects names in (`p::x`) or uses as a type.
+    selected: Vec<String>,
     /// What it declares outside units, in the compilation unit.
     globals: Vec<String>,
     /// Every name it declares, for files that include it.
@@ -84,6 +91,9 @@ impl Exports {
             if unit.kind() == K::PACKAGE_DECL {
                 out.packages.push((name.clone(), names));
             }
+            if matches!(unit.kind(), K::PACKAGE_DECL | K::INTERFACE_DECL) {
+                out.members.push(Members::new(&name, &unit, &scope));
+            }
             if scope.open {
                 out.open.push(name.clone());
             }
@@ -98,8 +108,17 @@ impl Exports {
                 out.instantiated.push(scope::ident(&module));
             }
         }
+        for node in root.descendants().filter(|n| n.kind() == K::NAME_REF) {
+            let scoped = !scope::is_simple_ref(&node);
+            if (scoped || node.parent().is_some_and(|p| p.kind() == K::DATA_TYPE))
+                && let Some(first) = scope::ref_name(&node)
+            {
+                out.selected.push(scope::ident(&first));
+            }
+        }
         for list in [
             &mut out.imports,
+            &mut out.selected,
             &mut out.instantiated,
             &mut out.names,
             &mut out.defined,
@@ -116,6 +135,9 @@ impl Exports {
 pub struct Project<'a> {
     files: Vec<(PathBuf, Arc<Exports>)>,
     packages: FxHashMap<String, Vec<String>>,
+    /// Where the packages and interfaces are: a file and an index in its
+    /// `members`. `None` for a name declared twice.
+    members: FxHashMap<String, Option<(usize, usize)>>,
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
@@ -131,6 +153,15 @@ impl<'a> Project<'a> {
         let mut globals = FxHashSet::default();
         let mut units = FxHashSet::default();
         let mut open = FxHashSet::default();
+        let mut members: FxHashMap<String, Option<(usize, usize)>> = FxHashMap::default();
+        for (file, (_, exports)) in files.iter().enumerate() {
+            for (index, unit) in exports.members.iter().enumerate() {
+                members
+                    .entry(unit.name.clone())
+                    .and_modify(|m| *m = None)
+                    .or_insert(Some((file, index)));
+            }
+        }
         for (_, exports) in &files {
             open.extend(exports.open.iter().map(String::as_str));
             for (name, names) in &exports.packages {
@@ -174,6 +205,7 @@ impl<'a> Project<'a> {
         Project {
             files,
             packages,
+            members,
             globals,
             units,
             modules,
@@ -195,6 +227,13 @@ impl<'a> Project<'a> {
         (self.files.iter())
             .find(|(file, exports)| file != path && defines(exports))
             .map(|(file, _)| file.as_path())
+    }
+
+    /// What the package or interface `name` declares, when one unit of
+    /// the project has that name.
+    fn members(&self, name: &str) -> Option<&Members> {
+        let (file, index) = (*self.members.get(name)?)?;
+        Some(&self.files[file].1.members[index])
     }
 
     /// The file `name` (as written after `` `include ``) names.
@@ -231,6 +270,25 @@ impl<'a> Project<'a> {
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);
+        }
+        // The packages and interfaces it names, and those they name.
+        let mut seen = FxHashSet::default();
+        let mut queue: Vec<&String> = (exports.imports.iter())
+            .chain(&exports.selected)
+            .chain(&exports.instantiated)
+            .collect();
+        while let Some(name) = queue.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            match self.members.get(name) {
+                Some(Some((file, index))) => {
+                    let members = &self.files[*file].1.members[*index];
+                    members.hash.hash(&mut hasher);
+                    queue.extend(&members.mentions);
+                }
+                found => found.hash(&mut hasher),
+            }
         }
         hasher.finish()
     }

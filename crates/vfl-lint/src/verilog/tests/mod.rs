@@ -8,6 +8,7 @@
 mod fsm;
 mod instances;
 mod macros;
+mod members;
 mod names;
 mod procedures;
 mod style;

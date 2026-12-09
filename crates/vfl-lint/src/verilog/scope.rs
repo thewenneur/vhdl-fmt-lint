@@ -170,7 +170,7 @@ pub fn is_opaque(kind: K) -> bool {
     )
 }
 
-fn is_macro(kind: K) -> bool {
+pub fn is_macro(kind: K) -> bool {
     matches!(kind, K::MACRO_ITEM | K::MACRO_EXPR | K::MACRO_ARGS)
 }
 
