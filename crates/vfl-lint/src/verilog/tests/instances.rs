@@ -422,6 +422,8 @@ fn instances_of_vhdl_entities_are_checked_as_those_of_modules() {
     ent u_bit (.clk(d), .d(d), .q(w)); // expect: sema/width-mismatch
     ent u_pos (clk, d, , w); // expect: style/positional-association
     ent u_more (clk, d, , w, clk); // expect: style/positional-association, sema/unresolved-name
+    // None of its names is the entity's: a module of a file the project lacks.
+    ent #(.DEPTH(2)) u_other (.clock(clk), .data(d));
 endmodule
 ",
             ),

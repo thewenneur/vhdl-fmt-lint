@@ -40,7 +40,23 @@ fn module_of<'p>(project: &'p Project, node: &SyntaxNode) -> Option<Target<'p>> 
     let module = instantiation
         .first_child()
         .filter(|n| n.kind() == K::NAME_REF && scope::is_simple_ref(n))?;
-    project.module(&ident(&scope::ref_name(&module)?))
+    let target = project.module(&ident(&scope::ref_name(&module)?))?;
+    // An entity that has none of the ports and generics the instance names
+    // is another module of the name, in a file the project does not have.
+    let mut named = (instantiation.children())
+        .filter(|n| matches!(n.kind(), K::PARAM_VALUES | K::INSTANCE))
+        .flat_map(|list| {
+            let parameters = list.kind() == K::PARAM_VALUES;
+            (connections(&list).into_iter()).filter_map(move |c| Some((parameters, c.name?)))
+        })
+        .peekable();
+    let stranger = target.vhdl
+        && named.peek().is_some()
+        && !named.any(|(parameters, name)| match parameters {
+            true => target.has_parameter(&name),
+            false => target.port(&name).is_some(),
+        });
+    (!stranger).then_some(target)
 }
 
 fn access(mode: Option<Mode>) -> Access {
@@ -119,7 +135,7 @@ pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding
         let Some(name) = scope::ref_name(&type_ref) else {
             continue;
         };
-        let module = project.module(&ident(&name));
+        let module = module_of(project, &instantiation);
         if enabled(UNKNOWN) {
             unknown(unit, &name, out);
         }
