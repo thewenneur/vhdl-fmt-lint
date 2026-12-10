@@ -57,8 +57,8 @@ outer file: an inner `exclude = ["a/**"]` replaces an outer `exclude`, it does n
 ### Editor settings
 
 An editor can set any `vfl.toml` key of its own: in VS Code, a setting per `[format]` key
-(`vfl.format.<key>`), `vfl.lint.preset`, and `vfl.config` for any other key; in Notepad++,
-the **My format settings** window and the **My settings file** (`vfl_npp.toml`); in Zed and
+(`vfl.format.<key>`), `vfl.lint.preset`, `vfl.verilog.mode`, and `vfl.config` for any other key; in Notepad++,
+the **My format settings** window, **My Verilog mode** and the **My settings file** (`vfl_npp.toml`); in Zed and
 other LSP clients, `config` in the initialization options (see
 [editors.md](editors.md#editor-settings)). They are empty by default. Each key the editor
 sets wins over the config files, which give every other key: an editor that sets only

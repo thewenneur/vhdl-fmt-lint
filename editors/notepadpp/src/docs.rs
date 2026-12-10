@@ -155,4 +155,27 @@ mod tests {
         let written = write(&dir.path().join("src/empty.vhd"), Some(out.path())).unwrap();
         assert_eq!(written.page, out.path().join("index.html"));
     }
+
+    /// A Verilog file gives the page of its module, with the default
+    /// `[verilog]` `mode` too.
+    #[test]
+    fn writes_the_pages_of_a_verilog_module() {
+        let files = [
+            FILES,
+            &[(
+                "src/counter.sv",
+                "module counter (input logic clk, output logic [3:0] q);\nendmodule\n",
+            )],
+        ]
+        .concat();
+        let dir = project(&files);
+        let out = tempfile::tempdir().unwrap();
+        let file = dir.path().join("src/counter.sv");
+        let written = write(&file, Some(out.path())).unwrap();
+        assert_eq!(written.page, out.path().join("work.counter.html"));
+        let page = std::fs::read_to_string(&written.page).unwrap();
+        assert!(page.contains("<svg"), "{page}");
+        let written = write_spec(&file).unwrap();
+        assert_eq!(written.page, dir.path().join("spec/work.counter.md"));
+    }
 }

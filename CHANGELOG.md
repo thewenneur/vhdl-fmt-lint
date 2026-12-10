@@ -28,6 +28,13 @@
 - **Linting a Verilog file walks its tree fewer times**: the `` `default_nettype ``
   directives are read once for a file, not for each of its modules, and the rules share one
   walk for assignments, calls and selected names.
+- **Notepad++: Insert component instantiation and Insert component declaration**, which
+  write VHDL, say so in a Verilog file instead of inserting it. The README lists the
+  commands that find nothing in a Verilog file yet (go to definition, find references,
+  rename, the type on hover, completion and the like, which are for VHDL); neither the
+  mouse, the caret nor typing asks for them there.
+- **VS Code: Show Diagrams says why it shows the index** for a file that has no page, such
+  as a Verilog file of a project whose `[verilog]` `mode` is `"off"`.
 - **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
   instantiate it.** The rename is refused, with the place, where it cannot be written:
   a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain

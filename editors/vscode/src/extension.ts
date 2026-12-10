@@ -23,7 +23,7 @@ import {
   ServerOptions,
   State,
 } from "vscode-languageclient/node";
-import { OPEN_PAGE_COMMAND, pageTitle, webviewHtml } from "./docview";
+import { OPEN_PAGE_COMMAND, noPageNote, pageTitle, webviewHtml } from "./docview";
 import { registerHierarchy } from "./hierarchy";
 import {
   anyDownload,
@@ -139,7 +139,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand(OPEN_PAGE_COMMAND, openDocPage),
     vscode.commands.registerCommand(SHOW_REFERENCES_COMMAND, showReferences),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (diagrams && doc.languageId === "vhdl" && doc.uri.scheme === "file") {
+      if (diagrams && LANGUAGES.includes(doc.languageId) && doc.uri.scheme === "file") {
         void refreshDiagrams();
       }
     }),
@@ -153,6 +153,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         void restart();
       } else if (
         e.affectsConfiguration("vfl.lint.preset") ||
+        e.affectsConfiguration("vfl.verilog") ||
         e.affectsConfiguration("vfl.config") ||
         e.affectsConfiguration("vfl.format") ||
         e.affectsConfiguration("vfl.inlayHints")
@@ -336,18 +337,22 @@ function runningClient(): LanguageClient | undefined {
   return client;
 }
 
-/** The `[format]` keys that have a `vfl.format.<key>` setting. */
-function formatKeys(): string[] {
+/** The `vfl.toml` sections whose keys have a `vfl.<section>.<key>` setting. */
+const KEY_SECTIONS = ["format", "verilog"];
+
+/** The keys of `[section]` that have a `vfl.<section>.<key>` setting. */
+function sectionKeys(section: string): string[] {
   const properties = extensionContext.extension.packageJSON.contributes.configuration.properties;
+  const prefix = `vfl.${section}.`;
   return Object.keys(properties)
-    .filter((name) => name.startsWith("vfl.format.") && name !== "vfl.format.onType")
-    .map((name) => name.slice("vfl.format.".length));
+    .filter((name) => name.startsWith(prefix) && name !== "vfl.format.onType")
+    .map((name) => name.slice(prefix.length));
 }
 
 /** `vfl.toml` keys as `section.key = value` lines' text, for the status. */
 function flatten(table: Record<string, unknown>, prefix = ""): string[] {
   return Object.entries(table).flatMap(([key, value]) =>
-    value !== null && typeof value === "object" && !(prefix === "format.blank_lines.")
+    value !== null && typeof value === "object" && !Array.isArray(value) && !(prefix === "format.blank_lines.")
       ? flatten(value as Record<string, unknown>, `${prefix}${key}.`)
       : [`${prefix}${key} = ${JSON.stringify(value)}`],
   );
@@ -389,12 +394,15 @@ function editorSettings(): {
   if (preset) {
     put(["lint", "preset"], preset);
   }
-  // Every `[format]` key has a `vfl.format.<key>` setting (`align.scope`...).
-  for (const key of formatKeys()) {
-    const value = settings.inspect(`format.${key}`);
-    const set = value?.workspaceFolderValue ?? value?.workspaceValue ?? value?.globalValue;
-    if (set !== undefined && set !== null && set !== "") {
-      put(["format", ...key.split(".")], set);
+  // Every `[format]` key has a `vfl.format.<key>` setting (`align.scope`...),
+  // and `mode`, `include_dirs` and `defines` of `[verilog]` a `vfl.verilog.<key>` one.
+  for (const section of KEY_SECTIONS) {
+    for (const key of sectionKeys(section)) {
+      const value = settings.inspect(`${section}.${key}`);
+      const set = value?.workspaceFolderValue ?? value?.workspaceValue ?? value?.globalValue;
+      if (set !== undefined && set !== null && set !== "") {
+        put([section, ...key.split(".")], set);
+      }
     }
   }
   return { config, inlayHints };
@@ -773,7 +781,7 @@ async function insertGenerated(kind: GenerateKind, entity?: string): Promise<voi
   // An instantiation is written in the language of the file it goes in.
   const id = editor.document.languageId;
   const language =
-    kind === "instance" && ["vhdl", "verilog", "systemverilog"].includes(id) ? id : undefined;
+    kind === "instance" && LANGUAGES.includes(id) ? id : undefined;
   const generated = await generate(kind, entity, language);
   if (!generated) {
     return;
@@ -937,7 +945,7 @@ function directoryOf(target: string): string {
 async function generateDocs(uri?: vscode.Uri): Promise<string | undefined> {
   const target = docTarget(uri instanceof vscode.Uri ? uri : undefined);
   if (!target) {
-    void vscode.window.showErrorMessage("vfl: open a folder or a VHDL file to document.");
+    void vscode.window.showErrorMessage("vfl: open a folder or a VHDL or Verilog file to document.");
     return undefined;
   }
   const stdout = await vscode.window.withProgress(
@@ -957,13 +965,13 @@ async function generateDocs(uri?: vscode.Uri): Promise<string | undefined> {
 /**
  * Writes the specification of the project around `uri` (or the active file,
  * or the workspace folder) where `[doc.spec]` in `vfl.toml` says, then
- * offers to open the specification of the file's entity, else the index.
+ * offers to open the specification of the file's entity or module, else the index.
  * Returns the page offered.
  */
 async function generateSpec(uri?: vscode.Uri): Promise<string | undefined> {
   const target = docTarget(uri instanceof vscode.Uri ? uri : undefined);
   if (!target) {
-    void vscode.window.showErrorMessage("vfl: open a folder or a VHDL file to specify.");
+    void vscode.window.showErrorMessage("vfl: open a folder or a VHDL or Verilog file to specify.");
     return undefined;
   }
   const args = ["spec", target];
@@ -1029,14 +1037,14 @@ async function drawDiagrams(source: string, dir: string): Promise<string | undef
 }
 
 /**
- * Shows the documentation page of the entity (else package) of `uri` or of
+ * Shows the documentation page of the entity or module (else package) of `uri` or of
  * the active file, with its diagrams, in a webview beside the editor.
  * Returns the page shown.
  */
 async function showDiagrams(uri?: vscode.Uri): Promise<string | undefined> {
   const source = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
   if (source?.scheme !== "file") {
-    void vscode.window.showErrorMessage("vfl: open a VHDL file to show its diagrams.");
+    void vscode.window.showErrorMessage("vfl: open a VHDL or Verilog file to show its diagrams.");
     return undefined;
   }
   const storage = extensionContext.storageUri ?? extensionContext.globalStorageUri;
@@ -1045,6 +1053,11 @@ async function showDiagrams(uri?: vscode.Uri): Promise<string | undefined> {
     return undefined;
   }
   const state = { source: source.fsPath, dir: path.dirname(page), page: path.basename(page) };
+  // Said once, when asked: a save draws the same page again silently.
+  const note = noPageNote(state.source, state.page);
+  if (note) {
+    void vscode.window.showInformationMessage(note);
+  }
   if (diagrams) {
     Object.assign(diagrams, state);
     diagrams.panel.reveal(vscode.ViewColumn.Beside, true);

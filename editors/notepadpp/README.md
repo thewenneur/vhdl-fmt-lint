@@ -144,6 +144,7 @@ commands when the plugin is upgraded.
 | My lint preset (over vfl.toml)... | Opens the **My settings** window on your own lint preset (`none`, `recommended`, `strict`), over the `vfl.toml` of the project; **not set** by default, so `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. |
 | My format style (over vfl.toml)... | Opens the same window on your own format style (`default`, `leading-comma`, `compact`, `classic`); **not set** by default. |
 | My format settings (over vfl.toml)... | Opens the same window on the `[format]` keys: it lists the lint preset, the format style and every `[format]` key of `vfl.toml` (alignment, `declaration_case`, `blank_lines` ranges included), each **not set** by default. Pick a value from the list, or type one (`3`, `{ min = 0, max = 1 }`); the key's help shows next to it, and OK checks the values. The preset and style are saved in `vfl_npp.ini`, the format keys in `vfl_npp.toml`, over the `vfl.toml` of every project. |
+| My Verilog mode (over vfl.toml)... | Opens the same window on your own `mode` of `[verilog]` (`off`, `names`, `full`), over the `vfl.toml` of the project; **not set** by default. With `full`, Verilog and SystemVerilog files are checked, formatted and outlined without a `vfl.toml` that says so. `include_dirs`, `defines` and the other `[verilog]` keys go in the settings file below. |
 | My settings file (over vfl.toml) | Opens `plugins\Config\vfl_npp.toml`, your own settings over each project's `vfl.toml`: any `vfl.toml` key works there (lint rules and their options, naming, ...), and saving it applies it. The format settings window writes the same file, without its comments. The two menu entries above win over the file for the lint preset and format style. |
 | Reload project | Re-reads the whole project from disk. Changed files are normally picked up by themselves, so this is rarely needed. |
 | Go to implementation | Opens the architectures of the entity at the caret, the entity a component binds to, the body of a package, or the body of a subprogram; lists them when there are several. |
@@ -161,7 +162,18 @@ written by the two commands above, never as you type.
 A file is VHDL when Notepad++ shows it as VHDL, or its extension is `.vhd`, `.vhdl`, `.vho`
 or `.vht`. It is Verilog when Notepad++ shows it as Verilog, or its extension is one of the
 `[verilog]` `extensions` and `sv_extensions` of its project (`.v`, `.vh`, `.sv` and `.svh`
-unless `vfl.toml` or the plugin's settings say otherwise); hover, parameter hints, completion, references and rename are for VHDL only.
+unless `vfl.toml` or the plugin's settings say otherwise). With `[verilog]` `mode = "full"`
+(in `vfl.toml`, or yours with **My Verilog mode (over vfl.toml)...**), a Verilog file is
+formatted, linted and fixed as a VHDL one, with its symbols, the colors of its names, the
+documentation, the diagrams, the testbench and the entity instantiation command, which
+writes a Verilog instantiation there. No name is resolved in a Verilog file yet, so these
+find nothing there and are for VHDL only: **Go to definition**, **Go to implementation**,
+**Go to type definition**, **Find references**, **Rename symbol**, **Show call hierarchy**,
+**Expand selection**, **Go to symbol in project** (it lists VHDL declarations), **Show type**,
+**Show parameters**, **Complete word** and **Code assistance** (so neither hovering nor
+typing in a Verilog file shows a type, parameter hints or completions), **Highlight uses**,
+**Insert component instantiation** and **Insert component declaration** (they write VHDL)
+and **Generate fixture values**.
 
 ## Install
 

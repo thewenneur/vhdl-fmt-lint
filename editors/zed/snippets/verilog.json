@@ -1,0 +1,140 @@
+{
+  "Module": {
+    "prefix": "module",
+    "description": "A module with a parameter list, a clock and a reset.",
+    "body": [
+      "module ${1:name} #(",
+      "\tparameter ${2:WIDTH} = ${3:8}",
+      ") (",
+      "\tinput wire clk,",
+      "\tinput wire rst_n$4",
+      ");",
+      "\t$0",
+      "endmodule"
+    ]
+  },
+  "Clocked block, asynchronous reset": {
+    "prefix": [
+      "always-ff-async",
+      "ff-async"
+    ],
+    "description": "An always block clocked on the rising edge, with an asynchronous reset, active low.",
+    "body": [
+      "always @(posedge ${1:clk} or negedge ${2:rst_n}) begin",
+      "\tif (!$2) begin",
+      "\t\t${3:q} <= ${4:0};",
+      "\tend else begin",
+      "\t\t$3 <= ${5:d};$0",
+      "\tend",
+      "end"
+    ]
+  },
+  "Clocked block, synchronous reset": {
+    "prefix": [
+      "always-ff-sync",
+      "ff-sync"
+    ],
+    "description": "An always block clocked on the rising edge, with a synchronous reset.",
+    "body": [
+      "always @(posedge ${1:clk}) begin",
+      "\tif (${2:rst}) begin",
+      "\t\t${3:q} <= ${4:0};",
+      "\tend else begin",
+      "\t\t$3 <= ${5:d};$0",
+      "\tend",
+      "end"
+    ]
+  },
+  "Combinational block": {
+    "prefix": [
+      "always-comb",
+      "comb"
+    ],
+    "description": "A combinational always block, sensitive to everything it reads (Verilog-2001).",
+    "body": [
+      "always @* begin",
+      "\t$0",
+      "end"
+    ]
+  },
+  "Case statement": {
+    "prefix": "case",
+    "description": "A case statement with a default item.",
+    "body": [
+      "case (${1:sel})",
+      "\t${2:0}: begin",
+      "\t\t$0",
+      "\tend",
+      "\tdefault: begin",
+      "\tend",
+      "endcase"
+    ]
+  },
+  "State machine": {
+    "prefix": [
+      "fsm",
+      "state-machine"
+    ],
+    "description": "State constants, a state register with an asynchronous reset, and a case on the state for the next one.",
+    "body": [
+      "localparam [1:0] ${1:IDLE} = 2'd0;",
+      "localparam [1:0] ${2:RUN} = 2'd1;",
+      "localparam [1:0] ${3:DONE} = 2'd2;",
+      "",
+      "reg [1:0] ${4:state_q};",
+      "reg [1:0] ${5:state_d};",
+      "",
+      "always @(posedge ${6:clk} or negedge ${7:rst_n}) begin",
+      "\tif (!$7) begin",
+      "\t\t$4 <= $1;",
+      "\tend else begin",
+      "\t\t$4 <= $5;",
+      "\tend",
+      "end",
+      "",
+      "always @* begin",
+      "\t$5 = $4;",
+      "\tcase ($4)",
+      "\t\t$1: begin",
+      "\t\t\t$5 = $2;$0",
+      "\t\tend",
+      "\t\t$2: begin",
+      "\t\t\t$5 = $3;",
+      "\t\tend",
+      "\t\t$3: begin",
+      "\t\t\t$5 = $1;",
+      "\t\tend",
+      "\t\tdefault: begin",
+      "\t\t\t$5 = $1;",
+      "\t\tend",
+      "\tendcase",
+      "end"
+    ]
+  },
+  "For generate": {
+    "prefix": [
+      "for-generate",
+      "generate"
+    ],
+    "description": "A generate loop, with its genvar and its block named.",
+    "body": [
+      "genvar ${1:i};",
+      "generate",
+      "\tfor ($1 = 0; $1 < ${2:WIDTH}; $1 = $1 + 1) begin : ${3:g_name}",
+      "\t\t$0",
+      "\tend",
+      "endgenerate"
+    ]
+  },
+  "Function": {
+    "prefix": "function",
+    "description": "A function (Verilog-2001).",
+    "body": [
+      "function ${1:[7:0]} ${2:name}(input ${3:[7:0]} ${4:a});",
+      "\tbegin",
+      "\t\t$2 = $4;$0",
+      "\tend",
+      "endfunction"
+    ]
+  }
+}

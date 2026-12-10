@@ -188,6 +188,10 @@ async function run() {
     folds?.some((f) => f.start === 0),
     `no fold for the module in ${JSON.stringify(folds)}`,
   );
+  // Diagrams: the page of the file's module.
+  const svPage = await vscode.commands.executeCommand("vfl.showDiagrams", svUri);
+  assert.equal(path.basename(svPage), "work.e2e_counter.html");
+  await until("the diagrams view of the module", () => webviewTab("e2e_counter"));
 
   // Without a vfl.toml, the preset and style settings apply, and become one
   // on request.
@@ -226,6 +230,18 @@ async function run() {
   assert.ok(!/\bentity\b/.test(upper), upper);
   await vfl.update("format.keyword_case", undefined, vscode.ConfigurationTarget.Workspace);
   await vfl.update("config", undefined, vscode.ConfigurationTarget.Workspace);
+
+  // The new `vfl.toml` leaves `[verilog]` `mode` at "names", so the module
+  // is not formatted; `vfl.verilog.mode` turns everything on for this editor.
+  const svFormat = () =>
+    vscode.commands.executeCommand("vscode.executeFormatDocumentProvider", svUri, {
+      tabSize: 2,
+      insertSpaces: true,
+    });
+  await until("no SystemVerilog formatting by default", async () => !(await svFormat())?.length);
+  await vfl.update("verilog.mode", "full", vscode.ConfigurationTarget.Workspace);
+  await until("SystemVerilog formatting from the setting", async () => (await svFormat())?.length > 0);
+  await vfl.update("verilog.mode", undefined, vscode.ConfigurationTarget.Workspace);
 }
 
 module.exports = { run };

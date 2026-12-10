@@ -19,7 +19,7 @@ function load() {
   return m.exports;
 }
 
-const { webviewHtml, pageTitle } = load();
+const { webviewHtml, pageTitle, noPageNote } = load();
 
 const PAGE = `<!DOCTYPE html>
 <html lang="en">
@@ -73,4 +73,17 @@ test("titles a page with the name of its unit", () => {
   assert.equal(pageTitle("work.uart.html"), "uart");
   assert.equal(pageTitle("lib_a.my.pkg.html"), "my.pkg");
   assert.equal(pageTitle("index.html"), "Documentation");
+});
+
+test("says why the index is shown for a file without a page", () => {
+  assert.equal(noPageNote("/p/rtl/top.sv", "work.top.html"), undefined);
+  assert.equal(noPageNote("/p/rtl/top.vhd", "work.top.html"), undefined);
+  // `[verilog]` `mode = "off"`: `vfl doc --page-for top.sv` prints the index.
+  const sv = noPageNote("C:\\p\\rtl\\top.sv", "index.html");
+  assert.match(sv, /^vfl: no page for top\.sv: /);
+  assert.match(sv, /`mode` is "off"/);
+  assert.match(sv, /vfl\.verilog\.\*/);
+  const vhdl = noPageNote("/p/rtl/body.vhd", "index.html");
+  assert.match(vhdl, /^vfl: no page for body\.vhd: /);
+  assert.doesNotMatch(vhdl, /verilog/i);
 });
