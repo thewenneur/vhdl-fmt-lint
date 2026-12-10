@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-10
+
 ### Added
 
 - Quick fixes (and `vfl lint --fix` fixes) for 32 more rules: `style/multiple-declarations`,
@@ -21,6 +23,11 @@
   Intel, Lattice, Microchip and Gowin; both when unknown). The rule now also sees the
   attribute in the package that declares the state type, and no longer reports a state
   machine whose `case` has a `when others` branch that does more than `null`.
+
+### Changed
+
+- [`style/case-others`](docs/lints.md#stylecase-others) (a `case` without `when others`, or a
+  Verilog `case` without `default`) is now `warn` in `recommended`, not only in `strict`.
 
 ## [0.20.0] - 2026-12-10
 

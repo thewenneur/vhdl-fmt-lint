@@ -559,6 +559,19 @@ fn lint_file(
                         || !protected_variable(decls, analysis, f.range)
                 });
             }
+            // A `case` that `sema/incomplete-case` reports is not reported
+            // again: its safe `when others => null;` would hide that error.
+            if enabled("style/case-others") {
+                let incomplete: Vec<TextRange> = (findings.iter())
+                    .filter(|f| f.rule == vfl_sema::codes::INCOMPLETE_CASE)
+                    .map(|f| f.range)
+                    .collect();
+                if !incomplete.is_empty() {
+                    findings.retain(|f| {
+                        f.rule != "style/case-others" || !incomplete.contains(&f.range)
+                    });
+                }
+            }
             naming::check(decls, &file.text, &root, &conventions, &mut findings);
             if enabled(hazards::LAYERING) {
                 hazards::layering(

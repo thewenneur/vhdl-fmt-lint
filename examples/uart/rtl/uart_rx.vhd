@@ -84,6 +84,7 @@ begin
                     valid                   <= rxd_sync(1)                              ;
                     error                   <= not rxd_sync(1)                          ;
                     engine_next.state       <= IDLE                                     ;
+                when others   => null                                                   ;
             end case;
         end if;
     end process comb;
