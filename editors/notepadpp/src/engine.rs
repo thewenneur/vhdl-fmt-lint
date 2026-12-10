@@ -1127,6 +1127,32 @@ end architecture;
         assert_eq!(names, ["top", "a"]);
     }
 
+    /// **My Verilog mode** turns Verilog on without a `vfl.toml`, and wins
+    /// over the one there is.
+    #[test]
+    fn my_verilog_mode_is_over_the_project() {
+        use crate::overrides::with_verilog_mode;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("top.sv");
+        let text = "module top;assign a=b;endmodule\n";
+        let mine = |mode| with_verilog_mode(toml::Table::new(), Some(mode)).unwrap();
+        let mut engine = Engine::default();
+        assert_eq!(engine.format(Some(&path), text), Ok(None));
+        engine.set_defaults(editor_config(None, None, &mine("full")));
+        let formatted = engine.format(Some(&path), text).expect("formats");
+        assert_eq!(
+            formatted.as_deref(),
+            Some("module top;\n    assign a = b;\nendmodule\n")
+        );
+        let output = engine.lint(Some(&path), "module top;\n  assign a = ;\nendmodule\n");
+        assert_eq!(output.notices, [vfl_config::VerilogConfig::IN_PROGRESS]);
+        assert_eq!(output.findings.len(), 1, "{:?}", output.findings);
+        std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+        let mut engine = Engine::default();
+        engine.set_defaults(editor_config(None, None, &mine("names")));
+        assert_eq!(engine.format(Some(&path), text), Ok(None));
+    }
+
     #[test]
     fn formats_a_selection() {
         let mut engine = Engine::default();

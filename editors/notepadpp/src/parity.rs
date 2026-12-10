@@ -122,8 +122,39 @@ pub const FEATURES: &[(&str, &[&str])] = &[
             "My format style (over vfl.toml)...",
             "My format settings (over vfl.toml)...",
             "My settings file (over vfl.toml)",
+            "My Verilog mode (over vfl.toml)...",
         ],
     ),
+];
+
+/// The commands that have nothing to give in a Verilog or SystemVerilog
+/// buffer, with why. Every other command of [`FEATURES`] works there as in
+/// a VHDL one (with `[verilog]` `mode = "full"`), so the plugin takes a
+/// buffer for one of them with `is_hdl`, not `is_vhdl`. The README says
+/// which these are; drop a line here when the language server answers the
+/// request in Verilog files.
+pub const VHDL_ONLY: &[(&str, &str)] = &[
+    (
+        "Show parameters",
+        "no signature help in Verilog files, so typing does not ask for it either",
+    ),
+    (
+        "Complete word",
+        "no completion in Verilog files, so typing does not ask for it either",
+    ),
+    (
+        "Show call hierarchy",
+        "no call hierarchy or code lens in Verilog files",
+    ),
+    (
+        "Insert component instantiation",
+        "writes VHDL, for an architecture",
+    ),
+    (
+        "Insert component declaration",
+        "writes VHDL, for an architecture",
+    ),
+    ("Generate fixture values", "reads VHDL declarations"),
 ];
 
 #[cfg(test)]
@@ -210,6 +241,38 @@ mod tests {
                 "new capability {name}: add it to the Notepad++ plugin and to FEATURES"
             );
         }
+    }
+
+    #[test]
+    fn the_vhdl_only_commands_are_commands_the_readme_names() {
+        let readme = include_str!("../README.md");
+        // The paragraph on which language a buffer is taken for.
+        let paragraph = readme
+            .split("\n\n")
+            .find(|p| p.starts_with("A file is VHDL when"))
+            .expect("the paragraph on languages")
+            .replace('\n', " ");
+        for (command, why) in VHDL_ONLY {
+            assert!(!why.is_empty(), "{command}");
+            assert!(
+                FEATURES.iter().any(|(_, c)| c.contains(command)),
+                "{command} is not a command of FEATURES"
+            );
+            assert!(
+                crate::menu::NAMES.contains(command),
+                "{command} is not in the menu"
+            );
+            assert!(
+                paragraph.contains(&format!("**{command}**")),
+                "the README does not say that {command} is for VHDL only"
+            );
+        }
+        // And it names no other command as for VHDL only.
+        let (_, only) = paragraph
+            .split_once("for VHDL only:")
+            .expect("the list of VHDL-only commands");
+        let named = only.matches("**").count() / 2;
+        assert_eq!(named, VHDL_ONLY.len(), "{only}");
     }
 
     #[test]

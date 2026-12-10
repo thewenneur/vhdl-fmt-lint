@@ -105,6 +105,7 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
         Some(cmd_format_settings),
     ),
     ("My settings file (over vfl.toml)", Some(cmd_settings_file)),
+    ("My Verilog mode (over vfl.toml)...", Some(cmd_verilog_mode)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -919,6 +920,10 @@ extern "C" fn cmd_format_style() {
 
 extern "C" fn cmd_format_settings() {
     guard(|| tools::my_settings(tools::Row::Format));
+}
+
+extern "C" fn cmd_verilog_mode() {
+    guard(|| tools::my_settings(tools::Row::Verilog));
 }
 
 extern "C" fn cmd_settings_file() {
@@ -1927,7 +1932,7 @@ fn show_info_at(sci: Hwnd, position: usize, trigger: Trigger) {
     if show_tip(sci, position, &parts) && trigger == Trigger::Auto {
         watch_tip_mouse();
     }
-    if !(with(|s| s.settings.get().assist) && is_vhdl(id)) {
+    if !(with(|s| s.settings.get().assist) && is_hdl(id)) {
         if parts.is_empty() && trigger == Trigger::Command {
             message_box(npp(), "Nothing to show here.", MB_ICONINFORMATION);
         }
@@ -2052,6 +2057,8 @@ fn on_char(ch: i32) {
 /// one being typed highlighted. Closes the hints when there is none.
 fn show_parameters(trigger: Trigger) {
     let id = current_buffer();
+    // Typing asks in VHDL only: the server has no parameter hints in
+    // Verilog files, where each `(` and `,` would ask for nothing.
     if trigger == Trigger::Auto && !is_vhdl(id) {
         return;
     }
@@ -2111,6 +2118,7 @@ struct CompletionList {
 /// contains; elsewhere, what is visible and keywords.
 fn complete(trigger: Trigger) {
     let id = current_buffer();
+    // As for the parameter hints: no completion in Verilog files yet.
     if trigger == Trigger::Auto && !is_vhdl(id) {
         return;
     }

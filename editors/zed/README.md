@@ -65,7 +65,9 @@ the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`
 }
 ```
 
-They win over a project's `vfl.toml` key by key, in Zed only. To write a `vfl.toml` from the settings in effect, run the code action **Generate project
+They win over a project's `vfl.toml` key by key, in Zed only; `"verilog": { "mode": "full" }`
+there has Verilog and SystemVerilog files checked, formatted and navigated without a
+`vfl.toml` that says so. To write a `vfl.toml` from the settings in effect, run the code action **Generate project
 config (vfl.toml) from the settings in effect** (offered while the project has no
 `vfl.toml`).
 
@@ -141,6 +143,13 @@ architecture with a state machine), `fsm-process`, `testbench`, `for-generate`,
 `~/.config/zed/snippets/vhdl.json` (**snippets: configure snippets** opens that directory).
 It is the VS Code extension's file without its choices and file-name variables, which
 become plain placeholders.
+
+[`snippets/verilog.json`](snippets/verilog.json) and
+[`snippets/systemverilog.json`](snippets/systemverilog.json) are copied the same way, to
+`~/.config/zed/snippets/verilog.json` and `systemverilog.json`: `module`,
+`always-ff-async`, `always-ff-sync`, `always-comb`, `case`, `fsm`, `for-generate` and
+`function`, in Verilog-2001 for `.v` files and with `always_ff`, `always_comb` and a
+`typedef enum` for `.sv` files, which have `package` and `interface` too.
 
 ## Grammars
 

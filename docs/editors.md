@@ -408,8 +408,8 @@ Every editor can override any `vfl.toml` key:
 
 | Editor | Your own `vfl.toml` keys | Generate the config file |
 |--------|--------------------------|--------------------------|
-| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, and `vfl.config` for any other key | **vfl: Generate Project Config (vfl.toml)** |
-| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, and **My settings file (over vfl.toml)** for any key | **Generate project config (vfl.toml)** |
+| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, `vfl.verilog.mode`, `vfl.verilog.include_dirs`, `vfl.verilog.defines`, and `vfl.config` for any other key | **vfl: Generate Project Config (vfl.toml)** |
+| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, **My Verilog mode**, and **My settings file (over vfl.toml)** for any key | **Generate project config (vfl.toml)** |
 | Zed | `lsp.vfl.initialization_options`, as above ([README](../editors/zed/README.md)) | The code action |
 | Neovim | `init_options` in `vim.lsp.config("vfl", { ... })` | The code action |
 | Others | The client's initialization options | The code action |

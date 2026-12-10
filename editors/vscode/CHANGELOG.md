@@ -6,7 +6,23 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+### Added
+
+- **Snippets for Verilog and SystemVerilog**: `module`, `always-ff-async`, `always-ff-sync`,
+  `always-comb`, `case`, `fsm`, `for-generate` and `function`, written in Verilog-2001 in a
+  `.v` file and with `always_ff`, `always_comb` and a `typedef enum` in a `.sv` file, where
+  `package` and `interface` are offered too.
+- **`vfl.verilog.mode`, `vfl.verilog.include_dirs` and `vfl.verilog.defines`**: your own
+  `[verilog]` keys, over the project's `vfl.toml` and not set by default. With
+  `"vfl.verilog.mode": "full"`, a Verilog or SystemVerilog file gets its diagnostics,
+  formatting and navigation without a `vfl.toml` that says so.
+
 ### Changed
+
+- **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification** are
+  offered on Verilog and SystemVerilog files (the editor's title bar and context menu, the
+  explorer), and show the page of the file's module; the diagrams are drawn again when a
+  Verilog file is saved.
 
 - **vfl: Insert Entity Instantiation...** writes the instantiation in the language of the
   file it is inserted in, and the generate commands list the Verilog modules of the project

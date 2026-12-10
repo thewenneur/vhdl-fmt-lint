@@ -22,6 +22,19 @@
   the testbench of a SystemVerilog module is Verilog: `int` becomes `integer`, and a type
   parameter, an import, a named type or a value such as `'0` is left out or replaced, with
   a `TODO`.
+- **VS Code and Zed have snippets for Verilog and SystemVerilog**: `module`,
+  `always-ff-async`, `always-ff-sync`, `always-comb`, `case`, `fsm`, `for-generate` and
+  `function`, written in Verilog-2001 in a `.v` file and with `always_ff`, `always_comb` and
+  a `typedef enum` in a `.sv` file, where `package` and `interface` are offered too.
+- **The editors have a setting for `[verilog]` `mode`**, over the project's `vfl.toml` and
+  not set by default: `vfl.verilog.mode` in VS Code (with `vfl.verilog.include_dirs` and
+  `vfl.verilog.defines`) and **My Verilog mode (over vfl.toml)...** in Notepad++. With
+  `full`, a Verilog file opened on its own is checked, formatted and navigated without a
+  `vfl.toml` that says so.
+- **VS Code shows the diagrams, the documentation and the specification of a Verilog
+  file**: **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification**
+  are offered on Verilog and SystemVerilog files, and the diagrams are drawn again when one
+  is saved.
 - **"Generate testbench" is offered on a Verilog module header** in the editors, as on an
   entity declaration (with `[verilog]` `mode = "full"`). The `vfl/generate` request of the
   language server takes a `language`, and `vfl/entities` lists the modules with theirs.
@@ -38,6 +51,10 @@
 - **Linting a Verilog file walks its tree fewer times**: the `` `default_nettype ``
   directives are read once for a file, not for each of its modules, and the rules share one
   walk for assignments, calls and selected names.
+- **Notepad++ shows the type on hover and highlights the uses of a name in Verilog files**
+  (with `[verilog]` `mode = "full"`), as the commands of the menu already work there.
+  **Insert component instantiation** and **Insert component declaration**, which write
+  VHDL, say so in a Verilog file instead of inserting it.
 - **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
   instantiate it.** The rename is refused, with the place, where it cannot be written:
   a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain

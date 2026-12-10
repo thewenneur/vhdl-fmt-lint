@@ -45,3 +45,30 @@ test("the icon and the changelog are packaged", () => {
   assert.ok(fs.statSync(path.join(root, "CHANGELOG.md")).isFile());
   assert.ok(ignore.includes("!snippets/**"));
 });
+
+test("the [verilog] settings are keys of vfl.toml, sent with the format ones", () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(root, "schemas", "vfl.schema.json"), "utf8"));
+  const keys = schema.properties.verilog.properties;
+  const settings = pkg.contributes.configuration.properties;
+  const own = Object.keys(settings).filter((name) => name.startsWith("vfl.verilog."));
+  assert.deepEqual(own, ["vfl.verilog.mode", "vfl.verilog.include_dirs", "vfl.verilog.defines"]);
+  for (const name of own) {
+    const key = keys[name.slice("vfl.verilog.".length)];
+    assert.ok(key, `${name} is not a [verilog] key`);
+    const setting = settings[name];
+    // Not set by default: the project's vfl.toml decides.
+    assert.ok(setting.default === "" || setting.default === null, name);
+    if (key.enum) {
+      assert.deepEqual(setting.enum, ["", ...key.enum], name);
+      assert.equal(setting.enumDescriptions.length, setting.enum.length, name);
+    } else {
+      assert.deepEqual(setting.type, [key.type, "null"], name);
+      assert.deepEqual(setting.items, key.items, name);
+    }
+  }
+  // The extension sends every `vfl.<section>.<key>` of these sections, and
+  // the server reads the settings again when one changes.
+  const source = fs.readFileSync(path.join(root, "src", "extension.ts"), "utf8");
+  assert.match(source, /const KEY_SECTIONS = \["format", "verilog"\];/);
+  assert.match(source, /affectsConfiguration\("vfl\.verilog"\)/);
+});

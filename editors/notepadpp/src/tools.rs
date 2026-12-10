@@ -23,8 +23,8 @@ use vfl_config::{Level, Preset, Style};
 use crate::engine::{BufferText, Severity};
 use crate::plugin::{
     Here, Trigger, USE_INDICATOR, WRITE_INDICATOR, buffer_path, c_string, caret, current_buffer,
-    current_scintilla, guard, here, indicators, is_vhdl, lint_current, npp, post, read_buffer,
-    replace_text, request, with,
+    current_scintilla, guard, here, indicators, is_hdl, is_vhdl, lint_current, npp, post,
+    read_buffer, replace_text, request, with,
 };
 use crate::win::*;
 use crate::worker::Key;
@@ -769,6 +769,13 @@ fn apply_rename(here: &Here, old: &str, new: &str, files: Vec<FileEdits>) {
 /// Asks which entity of the project to generate `kind` from, those of the
 /// current file first.
 pub(crate) fn generate(kind: Kind) {
+    // A component is VHDL code; in a Verilog buffer the instantiation is
+    // the Verilog one.
+    let id = current_buffer();
+    if matches!(kind, Kind::Component | Kind::ComponentInstance) && is_hdl(id) && !is_vhdl(id) {
+        tell("A component is VHDL code. In a Verilog file, use Insert entity instantiation.");
+        return;
+    }
     here().ask(
         Key::Command,
         |engine, path, buffer, _| engine.entities(path, &buffer.text),
@@ -860,13 +867,17 @@ const NOT_SET: &str = "not set (vfl.toml decides)";
 pub(crate) enum Row {
     Preset,
     Style,
+    Verilog,
     Format,
 }
 
-/// Shows the user's lint preset, format style and every `[format]` key, over
-/// `vfl.toml`, to change in one window. It needs no open file.
+/// Shows the user's lint preset, format style, Verilog mode and every
+/// `[format]` key, over `vfl.toml`, to change in one window. It needs no
+/// open file.
 pub(crate) fn my_settings(row: Row) {
-    use crate::overrides::{apply, format_keys, get};
+    use crate::overrides::{
+        apply, format_keys, get, verilog_mode, verilog_modes, with_verilog_mode,
+    };
     let keys = format_keys();
     let mine = with(|s| s.mine.borrow().clone());
     let current = with(|s| s.settings.get());
@@ -892,6 +903,15 @@ pub(crate) fn my_settings(row: Row) {
              The format keys below win over it.",
             current.format_style.map(Style::name),
         ),
+        crate::win::Setting {
+            name: "verilog mode".into(),
+            choices: verilog_modes(),
+            help: "How much of vfl works on Verilog and SystemVerilog files: off (they are \
+                   ignored), names (only read for the modules VHDL instantiates; vfl's default) \
+                   or full (checked, formatted and navigated as VHDL files are)."
+                .into(),
+            value: verilog_mode(&mine),
+        },
     ];
     settings.extend(keys.iter().map(|k| crate::win::Setting {
         name: k.path.clone(),
@@ -924,13 +944,15 @@ pub(crate) fn my_settings(row: Row) {
         Box::new(move |values: &[Option<String>]| {
             preset(&values[0])?;
             style(&values[1])?;
-            apply(&mine, &keys, &values[2..]).map(drop)
+            let table = apply(&mine, &keys, &values[3..])?;
+            with_verilog_mode(table, values[2].as_deref()).map(drop)
         })
     };
     let start = match row {
         Row::Preset => 0,
         Row::Style => 1,
-        Row::Format => 2,
+        Row::Verilog => 2,
+        Row::Format => 3,
     };
     let Some(values) = crate::win::settings_box(
         npp(),
@@ -948,7 +970,7 @@ pub(crate) fn my_settings(row: Row) {
         Ok::<_, String>((
             preset(&values[0])?,
             style(&values[1])?,
-            apply(&mine, &keys, &values[2..])?,
+            with_verilog_mode(apply(&mine, &keys, &values[3..])?, values[2].as_deref())?,
         ))
     })();
     match result {
@@ -1079,7 +1101,7 @@ fn highlight_uses() {
     let settings = with(|s| s.settings.get());
     let path = buffer_path(id);
     let library = path.as_deref().is_some_and(crate::engine::is_library_copy);
-    if !settings.highlight || !is_vhdl(id) || library {
+    if !settings.highlight || !is_hdl(id) || library {
         return;
     }
     // Only when the caret is on a name: nothing for a selection.

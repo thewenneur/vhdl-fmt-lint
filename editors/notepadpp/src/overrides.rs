@@ -1,6 +1,7 @@
 //! The user's own settings over `vfl.toml`: any `vfl.toml` key, kept in
 //! `plugins\Config\vfl_npp.toml`, which **My settings (over vfl.toml)** opens
-//! and **My format settings (over vfl.toml)...** edits key by key.
+//! and **My format settings (over vfl.toml)...** edits key by key, with
+//! `[verilog]` `mode` for **My Verilog mode (over vfl.toml)...**.
 
 use vfl_config::Config;
 
@@ -23,6 +24,11 @@ pub const TEMPLATE: &str = "\
 # align.assignment = false
 # blank_lines.before_begin = { min = 0, max = 1 }
 #
+# [verilog]
+# mode = \"full\"
+# include_dirs = [\"include\"]
+# defines = [\"SYNTHESIS\"]
+#
 # Only Notepad++ uses them: the command line, CI and git hooks keep checking
 # vfl.toml. Reference: https://github.com/thewenneur/vhdl-fmt-lint/blob/main/docs/configuration.md
 ";
@@ -42,13 +48,44 @@ pub struct FormatKey {
 /// never misses one. Not `style`, which **My format style** picks, nor
 /// `on_type`, which **Format on type** switches.
 pub fn format_keys() -> Vec<FormatKey> {
-    let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../vscode/schemas/vfl.schema.json"))
-            .expect("the schema is JSON");
     let mut keys = Vec::new();
-    walk(&schema["properties"]["format"], "", &mut keys);
+    walk(&schema()["properties"]["format"], "", &mut keys);
     keys.retain(|k| k.path != "style" && k.path != "on_type");
     keys
+}
+
+/// The schema of `vfl.toml`.
+fn schema() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../vscode/schemas/vfl.schema.json"))
+        .expect("the schema is JSON")
+}
+
+/// The values of `[verilog]` `mode`, as TOML (`"full"`), from the schema.
+pub fn verilog_modes() -> Vec<String> {
+    let mut keys = Vec::new();
+    walk(&schema()["properties"]["verilog"], "", &mut keys);
+    let mode = keys.into_iter().find(|k| k.path == "mode");
+    mode.map(|k| k.choices).unwrap_or_default()
+}
+
+/// `[verilog]` `mode` in `table`, as TOML text.
+pub fn verilog_mode(table: &toml::Table) -> Option<String> {
+    Some(table.get("verilog")?.as_table()?.get("mode")?.to_string())
+}
+
+/// `table` with `[verilog]` `mode` set to the window's value (TOML text,
+/// `None` for not set), once checked.
+pub fn with_verilog_mode(
+    mut table: toml::Table,
+    value: Option<&str>,
+) -> Result<toml::Table, String> {
+    let value = match value.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(text) => Some(parse_value(text)?),
+        None => None,
+    };
+    set_in(&mut table, &["verilog", "mode"], value);
+    check(&table).map_err(|e| format!("verilog mode: {e}"))?;
+    Ok(table)
 }
 
 fn walk(node: &serde_json::Value, prefix: &str, keys: &mut Vec<FormatKey>) {
@@ -269,6 +306,28 @@ mod tests {
                 .unwrap_err()
                 .starts_with("align.scope")
         );
+    }
+
+    #[test]
+    fn sets_and_removes_the_verilog_mode() {
+        assert_eq!(verilog_modes(), ["\"off\"", "\"names\"", "\"full\""]);
+        let mine = parse("[verilog]\ndefines = [\"SYNTHESIS\"]\n").unwrap();
+        assert_eq!(verilog_mode(&mine), None);
+        // Every choice is a value the config accepts, typed bare too.
+        for choice in verilog_modes() {
+            let table = with_verilog_mode(mine.clone(), Some(&choice)).unwrap();
+            assert_eq!(verilog_mode(&table), Some(choice));
+        }
+        let full = with_verilog_mode(mine.clone(), Some("full")).unwrap();
+        let config = Config::try_from(full.clone()).unwrap();
+        assert_eq!(config.verilog.mode, vfl_config::VerilogMode::Full);
+        assert_eq!(config.verilog.defines, ["SYNTHESIS"]);
+        // Not set: the other keys stay, and an empty section goes.
+        assert_eq!(with_verilog_mode(full.clone(), None).unwrap(), mine);
+        let only = with_verilog_mode(toml::Table::new(), Some("\"off\"")).unwrap();
+        assert!(with_verilog_mode(only, Some(" ")).unwrap().is_empty());
+        let err = with_verilog_mode(full, Some("\"some\"")).unwrap_err();
+        assert!(err.starts_with("verilog mode: "), "{err}");
     }
 
     #[test]

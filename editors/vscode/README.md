@@ -106,6 +106,14 @@ with a state machine), `fsm-process`, `testbench`, `for-generate`, `if-generate`
 `keyword_case` of `vfl.toml`. **vfl: Generate Testbench...** and the instantiation
 commands write code for a given entity.
 
+In Verilog and SystemVerilog files: `module` (with a parameter, a clock and a reset),
+`always-ff-async` and `always-ff-sync` (a clocked block with an asynchronous or synchronous
+reset; `ff-async`, `ff-sync`), `always-comb`, `case`, `fsm` (a state register and the case
+that gives the next state), `for-generate` and `function`, and in SystemVerilog files
+`package` and `interface` too. In a `.v` file they are written in Verilog-2001
+(`always @(posedge clk or negedge rst_n)`, `always @*`, `localparam` states), in a `.sv`
+file with `always_ff`, `always_comb` and a `typedef enum`.
+
 With [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml)
 installed, `vfl.toml` gets completion, hover documentation and checking of its keys and
 values, from the schema in [schemas/vfl.schema.json](schemas/vfl.schema.json) (fetched
@@ -120,6 +128,8 @@ from the release of the extension's version).
 | `vfl.lint.preset` | `""` (not set) | Your own lint preset, over the project's `vfl.toml`: `none`, `recommended` or `strict`. |
 | `vfl.format.style` | `""` (not set) | Your own format style, over the project's `vfl.toml`: `default`, `leading-comma`, `compact` or `classic`. |
 | `vfl.format.<key>` | not set | Your own value of each `[format]` key of `vfl.toml`, over the project's: `vfl.format.keyword_case`, `vfl.format.align.assignment`, `vfl.format.declaration_case.signal`, `vfl.format.blank_lines.before_begin` (a number or `{ "min": 0, "max": 1 }`), ... Search `vfl.format` in the Settings editor for all of them. |
+| `vfl.verilog.mode` | `""` (not set) | Your own `mode` of `[verilog]`, over the project's `vfl.toml`: `off`, `names` or `full`. With `full`, Verilog and SystemVerilog files get everything without a `vfl.toml` that says so. |
+| `vfl.verilog.include_dirs`, `vfl.verilog.defines` | not set | Your own `` `include `` directories (relative to the project root) and macros (`"NAME"` or `"NAME=value"`), over the project's `[verilog]` keys. |
 | `vfl.config` | `{}` | Any other `vfl.toml` key of your own, over the project's, as JSON: `{ "lint": { "rules": { "style/line-length": { "level": "warning", "max": 100 } } } }`. The settings above win over it. |
 | `vfl.format.onType` | `false` | Format the line you just finished as you type (`;` or Enter). |
 | `vfl.inlayHints.ports`, `.generics`, `.parameters` | `true` | Inlay hints with the formal name before positional port map, generic map and call actuals. |
@@ -132,7 +142,7 @@ The `vfl.inlayHints.*` settings you set win over `[lsp.inlay_hints]` in a projec
 `vfl.toml`; those you leave alone follow it. `editor.inlayHints.enabled` turns all inlay
 hints off, or shows them only while Ctrl+Alt is held.
 
-`vfl.lint.preset`, `vfl.format.*` and `vfl.config` are not set by default, so the project's
+`vfl.lint.preset`, `vfl.format.*`, `vfl.verilog.*` and `vfl.config` are not set by default, so the project's
 `vfl.toml` decides. Set one and it wins over `vfl.toml` for that key, in your editor only:
 the command line, CI and git hooks keep checking the team's `vfl.toml` (see
 [Team work](../../docs/configuration.md#team-work)). To share the settings in effect with
@@ -175,15 +185,16 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   Markdown or AsciiDoc one in the editor. Where and how it is written comes from `[doc]`
   in `vfl.toml`.
 - `vfl: Generate Specification` (also in the explorer context menu) runs `vfl spec` on
-  the project and offers to open the specification of the file's first entity, else the
+  the project and offers to open the specification of the file's first entity or module, else the
   index: the interface with the clock of each port, clocks and resets, behavior, state
   machines, registers, sub-blocks and requirements, from the code and its `@spec`, `@req`
   and `@verifies` comments. Where and how it is written comes from `[doc.spec]` in `vfl.toml`.
-- `vfl: Show Diagrams`, the diagram button in the title bar of a VHDL editor, shows the
-  documentation page of the first entity (else package) of the file, with its diagrams, in
+- `vfl: Show Diagrams`, the diagram button in the title bar of a VHDL, Verilog or
+  SystemVerilog editor, shows the
+  documentation page of the first entity or module (else package) of the file, with its diagrams, in
   a view beside the editor. Diagrams zoom with the buttons over them, Ctrl or Cmd + wheel,
   or `+` `-` `0`, and pan by dragging. Links to other entities open their pages in the view. The page
-  is drawn again when a VHDL file is saved, and follows the light or dark color theme. Its
+  is drawn again when a VHDL or Verilog file is saved, and follows the light or dark color theme. Its
   HTML is written to the extension's storage, not to the project.
 
 - `vfl: Select Hierarchy Top...` (the target button of the **VHDL Hierarchy** view) lists
