@@ -260,7 +260,10 @@ fn a_piece_of_code_another_file_includes_is_not_formatted() {
     // A file with an error is still refused.
     std::fs::write(dir.path().join("state_names.svh"), "IDLE,\nBUSY 3\n").unwrap();
     let (ok, _, stderr) = vfl(dir.path(), &["fmt", "--check"]);
-    assert!(!ok && stderr.contains("state_names.svh:1:1: error"), "{stderr}");
+    assert!(
+        !ok && stderr.contains("state_names.svh:1:1: error"),
+        "{stderr}"
+    );
 }
 
 /// `vfl lint --fix` leaves no more errors than it found: the `default`

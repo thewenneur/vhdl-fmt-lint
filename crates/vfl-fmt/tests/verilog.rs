@@ -837,7 +837,8 @@ fn a_piece_of_another_file_is_left_as_it_is() {
         "input logic a,\n  output logic y\n",
     ] {
         assert_eq!(format_verilog(piece, &config, &options).unwrap(), piece);
-        let edits = format_ranges_verilog(piece, &[0..piece.len()], &config, &options);
+        let whole = 0..piece.len();
+        let edits = format_ranges_verilog(piece, std::slice::from_ref(&whole), &config, &options);
         assert!(edits.unwrap().is_empty());
     }
     for broken in ["IDLE,\nBUSY, 3 +\n", "module m;\n  assign = ;\nendmodule\n"] {

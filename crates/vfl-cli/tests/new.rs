@@ -221,7 +221,10 @@ fn escaped_names_of_a_module() {
     assert!(out.status.success(), "{out:?}");
     let out = vfl(dir.path(), &["lint", "--output-format", "concise"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success() && !stdout.contains("error["), "{stdout}");
+    assert!(
+        out.status.success() && !stdout.contains("error["),
+        "{stdout}"
+    );
     // A port VHDL cannot name is still missing.
     let broken = std::fs::read_to_string(dir.path().join("t.vhd")).unwrap();
     write("t.vhd", &broken.replace("\\d-in\\    =>", "\\d_in\\    =>"));

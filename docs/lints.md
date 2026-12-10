@@ -1741,8 +1741,8 @@ fifo_sync u_fifo (.clk(clk));   // no file of the project declares the module `f
 
 A `typedef` of a module is named nowhere in it. An enumeration one of whose names is used
 is not reported, nor is a type with `unused` in its name, a type of a package or an
-interface (other files may use it), or a type of a module whose names are not checked
-([`verilog/unchecked-names`](#verilogunchecked-names)).
+interface (other files may use it), or a type of a module that includes a file in its body
+or has a macro that is not expanded where a declaration goes: either may name the type.
 
 ### `verilog/unconnected-input`
 
@@ -1788,9 +1788,11 @@ its macros may come from that file.
 The names of a module are not checked, because a name might come from something vfl cannot
 see: a package the module imports that no file of the project declares, a file it includes
 that is not found, or a macro nothing defines used where a declaration goes. In such a module
-[`sema/unresolved-name`](#semaunresolved-name), [`verilog/implicit-net`](#verilogimplicit-net)
-and the unused, unread and undriven checks stay silent; this finding says so once per module,
-at the cause, and `vfl lint` ends with the number of such modules.
+[`sema/unresolved-name`](#semaunresolved-name) and
+[`verilog/implicit-net`](#verilogimplicit-net) stay silent; this finding says so once per
+module, at the cause, and `vfl lint` ends with the number of such modules. The unused, unread
+and undriven checks still run there, as what the module declares itself is known: see
+[the table of the shared rules](#verilog-and-systemverilog) for where they do not.
 
 ### `verilog/case-default`
 
@@ -1800,6 +1802,27 @@ its selector. The block keeps the previous value for the missing values, a latch
 before the `case`. A `case` is taken as complete when it is `unique` or `priority`, has a
 `full_case` synthesis directive (`(* full_case *)` or `// synopsys full_case`), lists every
 member of an enumeration, or lists every value of a selector of up to 12 bits.
+
+### `verilog/casex`
+
+A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
+selector alike: a selector that is unknown in simulation takes the first item, and the
+simulation shows a value the hardware may not have. `casez` with `?` in the items says the
+same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
+
+### `verilog/defparam`
+
+A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
+instance does not show its own configuration, and the standard lists it for removal. Give
+the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
+
+### `verilog/empty-statement`
+
+A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
+an empty statement and changes nothing, but it is often what is left of an edit. The `;`
+after a macro use is not reported, as the macro may be the whole statement, and neither is
+the one that stands for the body of an `if` or a loop. The fix removes it, with its line
+when it is alone on it.
 
 ## `style`
 
@@ -2320,27 +2343,6 @@ convention's case (`dataValid` becomes `s_data_valid` for `{ prefix = "s_", case
 "snake" }`). There is none when no such name matches the `pattern`, or when the new name
 would clash with another declaration.
 
-### `verilog/casex`
-
-A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
-selector alike: a selector that is unknown in simulation takes the first item, and the
-simulation shows a value the hardware may not have. `casez` with `?` in the items says the
-same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
-
-### `verilog/defparam`
-
-A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
-instance does not show its own configuration, and the standard lists it for removal. Give
-the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
-
-### `verilog/empty-statement`
-
-A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
-an empty statement and changes nothing, but it is often what is left of an edit. The `;`
-after a macro use is not reported, as the macro may be the whole statement, and neither is
-the one that stands for the body of an `if` or a loop. The fix removes it, with its line
-when it is alone on it.
-
 ## Verilog and SystemVerilog
 
 With `[verilog]` `mode = "full"` (see [configuration.md](configuration.md#verilog)),
@@ -2357,15 +2359,15 @@ reported, and the rules that need a module do not run on it.
 | Rule | In Verilog |
 |------|-----------|
 | [`syntax/error`](#syntaxerror) | Parse errors, in the standard `[verilog]` sets for the file's extension. The rules that need the meaning of the code wait for the file to parse; an end label that names another construct (`end : other`) is reported and does not stop them. |
-| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). A name after `::` that the package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field after `.` that the `struct` or `union` does not have, a name an interface or the modport of a port does not have, and a name a labelled generate block does not declare. A port or parameter an instance names that the module or VHDL entity does not have, and more ports or parameter values connected by position than it has. Nothing is reported in a module that imports a package or includes a file the project does not have: [`verilog/unchecked-names`](#verilogunchecked-names) says so. Names reached through an instance (`u_core.state`) and the members of a class are not checked. |
+| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). A name after `::` that the package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field after `.` that the `struct` or `union` does not have, a name an interface or the modport of a port does not have, and a name a labelled generate block does not declare. A port or parameter an instance names that the module or VHDL entity does not have, and more ports or parameter values connected by position than it has. Nothing is reported in a module that imports a package or includes a file the project does not have: [`verilog/unchecked-names`](#verilogunchecked-names) says so. Names reached through an instance (`u_core.state`) and the members of a class are not checked: a name that starts with an instance of any module of the project is taken to be found through the modules above the one that uses it. A module whose port or parameter list holds a macro that is not expanded may have more ports than those written, so the ports an instance names are not checked against it. |
 | [`sema/no-matching-overload`](#semano-matching-overload) | A call of a function or task of the module, its file or a package with fewer or more arguments than it takes, arguments with a default value being optional. |
 | [`sema/duplicate-unit`](#semaduplicate-unit) | Two modules, interfaces, programs or primitives of one library with the same name, in one file or in two, or two packages: which one an instance or an import gets depends on the order the files are compiled in. Each is reported, with where the others are. |
 | [`sema/read-only-target`](#semaread-only-target) | An assignment to an input port, a parameter or `localparam`, a genvar in a procedure, or a net (`wire`) in a procedure. |
 | [`sema/duplicate-declaration`](#semaduplicate-declaration) | A name declared twice in one scope. `output q; reg q;` declares one port. |
-| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. A method called on a queue, an array or an object may change it (`q.push_back(x)`, `q.delete`), unless it is one of the built-in ones that only read (`size`, `exists`, `find`, `xor`, `unique`, the `next` of an enumeration, ...). Not reported in a module that uses a macro nothing defines as an item or includes a file. |
+| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. A method called on a queue, an array or an object may change it (`q.push_back(x)`, `q.delete`), unless it is one of the built-in ones that only read (`size`, `exists`, `find`, `xor`, `unique`, the `next` of an enumeration, ...). Not reported in a module that includes a file in its body, which may use anything. A macro that is not expanded where a declaration goes silences the checks of constants, genvars, functions, tasks, types and imports only: nets, variables, ports and parameters are still reported. |
 | [`sema/unused-variable`](#semaunused-variable), [`sema/unused-constant`](#semaunused-constant), [`sema/unused-subprogram`](#semaunused-subprogram), [`sema/unused-use`](#semaunused-use) | A genvar, a `localparam`, a function or task, and an `import` of a module that nothing in it uses; for a `typedef` see [`verilog/unused-type`](#verilogunused-type). Those of a package or an interface are not reported, as other files use them; with its `public` option `sema/unused-subprogram` looks for calls of a package's functions and tasks in every Verilog file. An `import` is not reported when the package is not in the project or exports what it imports. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
-| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
+| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A `default` that assigns less than the items do is not a path of a `case` that lists every value or has a `full_case` directive. A temporary nothing outside the block reads is not reported. |
 | [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. The width of a port sized by a parameter of its module (`input [W-1:0] d`) is computed with the values the instance gives, and with the defaults for the others; not for an instance a `defparam` of the module names. A connection of an array of instances (`sub u [3:0] (...)`) may have the width of the port or that of the ports of all the instances. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
 | [`sema/missing-reset`](#semamissing-reset), [`sema/mixed-reset`](#semamixed-reset), [`sema/reset-polarity`](#semareset-polarity) | Clocked blocks with a reset: asynchronous in the event list, synchronous as the first `if` assigning constants. |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state), [`sema/fsm-stuck-state`](#semafsm-stuck-state) | A `case` on a variable of an enumeration, or on one whose labels are parameters (`localparam IDLE = 0`). |

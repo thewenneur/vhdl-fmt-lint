@@ -190,7 +190,9 @@ defines = ["SYNTHESIS", "WIDTH=8"]
 ```
 
 - Without `mode = "full"`, nothing in the Verilog files is reported or formatted, whatever
-  the rules say; `vfl lint` and `vfl fmt` print a note that they skip them.
+  the rules say. `vfl check`, `vfl lint` and `vfl fmt` say that they skip a Verilog file
+  only when one is named on the command line (`vfl lint rtl/fifo.v`): run on a directory,
+  they pass over the Verilog files without a word.
 - A macro defined in one file and used in another (a `defines.vh` compiled first) needs
   `define_files = ["rtl/defines.vh"]`: each file is read on its own.
 - `vfl rules` has a `verilog` column, and `vfl rules --explain RULE` says what a rule

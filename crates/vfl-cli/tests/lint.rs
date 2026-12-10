@@ -571,7 +571,11 @@ fn a_byte_order_mark_is_not_an_error() {
         assert!(ok, "{args:?}: {stdout}{stderr}");
     }
     // Only at the start of a file.
-    std::fs::write(dir.path().join("e.vhd"), "entity e is\n\u{feff}end entity;\n").unwrap();
+    std::fs::write(
+        dir.path().join("e.vhd"),
+        "entity e is\n\u{feff}end entity;\n",
+    )
+    .unwrap();
     let (ok, stdout, _) = vfl(dir.path(), &["check"]);
     assert!(!ok && stdout.contains("e.vhd:2:1"), "{stdout}");
 }

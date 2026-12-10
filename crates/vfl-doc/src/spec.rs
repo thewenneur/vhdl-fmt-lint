@@ -1860,10 +1860,18 @@ fn objects<'e>(
     arch: &'e Architecture,
     e: &'e Entity,
 ) -> HashMap<String, (&'e str, &'e str, AnchorKind)> {
-    let signals = (arch.signals.iter())
-        .map(|s| (&s.name, (s.ty.as_str(), s.description.as_str(), AnchorKind::Signal)));
-    let ports = (e.ports.iter())
-        .map(|p| (&p.name, (p.ty.as_str(), p.description.as_str(), AnchorKind::Port)));
+    let signals = (arch.signals.iter()).map(|s| {
+        (
+            &s.name,
+            (s.ty.as_str(), s.description.as_str(), AnchorKind::Signal),
+        )
+    });
+    let ports = (e.ports.iter()).map(|p| {
+        (
+            &p.name,
+            (p.ty.as_str(), p.description.as_str(), AnchorKind::Port),
+        )
+    });
     let mut out = HashMap::new();
     for (name, object) in signals.chain(ports) {
         out.entry(identifier_key(name)).or_insert(object);
