@@ -257,7 +257,10 @@ pub(super) fn completion(
     let position = &params.text_document_position;
     // The character that asked, when one did: `:`, `` ` `` and `$` do for
     // Verilog files only, and `:` after another one (`pkg::`).
-    let typed = params.context.as_ref().and_then(|c| c.trigger_character.as_deref());
+    let typed = params
+        .context
+        .as_ref()
+        .and_then(|c| c.trigger_character.as_deref());
     let Some(file) = file_of(world, &position.text_document.uri) else {
         let (path, lines) = crate::verilog::document(world, &position.text_document.uri)?;
         let offset = lines.doc().offset(position.position);

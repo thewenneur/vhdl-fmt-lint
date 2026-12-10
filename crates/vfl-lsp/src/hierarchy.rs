@@ -80,7 +80,11 @@ pub(crate) fn routine_anchor(uri: &Url, offset: TextSize) -> Option<serde_json::
 pub fn code_lens(world: &mut World, params: CodeLensParams) -> Option<Vec<CodeLens>> {
     let uri = params.text_document.uri;
     let path = uri.to_file_path().ok()?;
-    let verilog = || world.any_file_id(&path).filter(|_| world.verilog_features(&path));
+    let verilog = || {
+        world
+            .any_file_id(&path)
+            .filter(|_| world.verilog_features(&path))
+    };
     let file = world.file_id(&path).or_else(verilog)?;
     let doc = world.doc(file);
     let mut seen = FxHashSet::default();
@@ -469,7 +473,9 @@ pub(crate) fn incoming_of(world: &World, (id, instances): Node) -> Calls {
         if !world.project.verilog.is_empty() {
             let found = Modules::new(world).instances_of(entity.unit);
             let own = |from: DeclId| analysis.units()[from.unit as usize].file;
-            let found = found.into_iter().filter(|(from, file, _)| own(*from) == *file);
+            let found = found
+                .into_iter()
+                .filter(|(from, file, _)| own(*from) == *file);
             sites.extend(found.map(|(from, file, range)| ((from, true), file, range)));
         }
     } else if is_subprogram(decl.kind) {

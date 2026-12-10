@@ -27,8 +27,8 @@ use vfl_lsp::generate::Kind;
 
 use crate::engine::{
     BufferText, Engine, FormatFailure, NameColor, Severity, buffer_edits, completes_after_dot,
-    completion_list, editor_config, is_library_copy, is_project_file, is_vendor_path,
-    is_verilog_path, is_vhdl_path, plain_text, signature_tip,
+    completes_in_verilog, completion_list, editor_config, is_library_copy, is_project_file,
+    is_vendor_path, is_verilog_path, is_vhdl_path, plain_text, signature_tip,
 };
 use crate::menu;
 use crate::tools;
@@ -1932,8 +1932,7 @@ fn show_info_at(sci: Hwnd, position: usize, trigger: Trigger) {
     if show_tip(sci, position, &parts) && trigger == Trigger::Auto {
         watch_tip_mouse();
     }
-    // In VHDL only, as the parameter hints below: `parity::VHDL_ONLY`.
-    if !(with(|s| s.settings.get().assist) && is_vhdl(id)) {
+    if !(with(|s| s.settings.get().assist) && is_hdl(id)) {
         if parts.is_empty() && trigger == Trigger::Command {
             message_box(npp(), "Nothing to show here.", MB_ICONINFORMATION);
         }
@@ -2044,6 +2043,8 @@ fn on_char(ch: i32) {
     }
     match ch {
         '.' => complete(Trigger::Auto),
+        // In a Verilog buffer: `pkg::`, a macro, a system task.
+        ':' | '`' | '$' if !is_vhdl(current_buffer()) => complete(Trigger::Auto),
         '(' | ',' => show_parameters(Trigger::Auto),
         // Typing in a call moves between parameters (`name =>`) and out
         // of it (`)`).
@@ -2054,13 +2055,11 @@ fn on_char(ch: i32) {
     }
 }
 
-/// Shows the parameters of the call or port map around the caret, the
-/// one being typed highlighted. Closes the hints when there is none.
+/// Shows the parameters of the call, port map or Verilog instance around
+/// the caret, the one being typed highlighted. Closes the hints when there is none.
 fn show_parameters(trigger: Trigger) {
     let id = current_buffer();
-    // Typing asks in VHDL only: the server has no parameter hints in
-    // Verilog files, where each `(` and `,` would ask for nothing.
-    if trigger == Trigger::Auto && !is_vhdl(id) {
+    if trigger == Trigger::Auto && !is_hdl(id) {
         return;
     }
     with(|s| s.parameters_pending.set(true));
@@ -2116,16 +2115,24 @@ struct CompletionList {
 }
 
 /// Lists what can be typed at the caret: after `name.`, what `name`
-/// contains; elsewhere, what is visible and keywords.
+/// contains; elsewhere, what is visible and keywords. In a Verilog buffer
+/// also the ports of an instance after `.`, what a package gives after
+/// `::`, the macros after a backtick and the system tasks after `$`.
 fn complete(trigger: Trigger) {
     let id = current_buffer();
-    // As for the parameter hints: no completion in Verilog files yet.
-    if trigger == Trigger::Auto && !is_vhdl(id) {
+    if trigger == Trigger::Auto && !is_hdl(id) {
         return;
     }
     let here = here();
-    if trigger == Trigger::Auto && !completes_after_dot(&here.buffer.text, here.offset()) {
-        return;
+    if trigger == Trigger::Auto {
+        let (text, offset) = (&here.buffer.text, here.offset());
+        let asks = match is_vhdl(id) {
+            true => completes_after_dot(text, offset),
+            false => completes_in_verilog(text, offset),
+        };
+        if !asks {
+            return;
+        }
     }
     here.ask(
         Key::Completion,

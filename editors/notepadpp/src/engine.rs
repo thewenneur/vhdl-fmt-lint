@@ -848,6 +848,40 @@ pub fn completes_after_dot(text: &str, offset: usize) -> bool {
     (after_name || before.ends_with(')')) && in_code(text, offset - 1)
 }
 
+/// Whether the character typed just before byte `offset` of a Verilog
+/// buffer should offer completions: a `.` after a name, an index or a
+/// call, or where a port is named (`(.`, `, .`); the second `:` of
+/// `pkg::`; the backtick of a macro; the `$` of a system task. In code
+/// only, and not in a number.
+pub fn completes_in_verilog(text: &str, offset: usize) -> bool {
+    let Some(before) = text.get(..offset) else {
+        return false;
+    };
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    let (mut in_string, mut previous) = (false, ' ');
+    for c in line.chars() {
+        match c {
+            '"' if previous != '\\' => in_string = !in_string,
+            '/' if !in_string && previous == '/' => return false,
+            _ => {}
+        }
+        previous = c;
+    }
+    if in_string {
+        return false;
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    if let Some(head) = before.strip_suffix('.') {
+        let name = &head[head.trim_end_matches(word).len()..];
+        let after_name = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+        return after_name || head.ends_with([')', ']']) || head.trim_end().ends_with(['(', ',']);
+    }
+    if let Some(head) = before.strip_suffix("::") {
+        return head.ends_with(word);
+    }
+    before.ends_with('`') || before.strip_suffix('$').is_some_and(|h| !h.ends_with(word))
+}
+
 /// Whether byte `offset` is in code rather than in a comment, a string or
 /// a character literal, judging from its line.
 pub fn in_code(text: &str, offset: usize) -> bool {
@@ -1154,13 +1188,11 @@ end architecture;
         assert_eq!(engine.format(Some(&path), text), Ok(None));
     }
 
-    /// What `parity::VHDL_ONLY` says of the commands that resolve a name:
-    /// nothing answers in a Verilog buffer, which is why the plugin does
-    /// not ask by itself there. When one of these fails, the server has
-    /// learned the request: drop the command from `VHDL_ONLY` and from the
-    /// README's list, and open its gate (`is_vhdl` to `is_hdl`) if it has one.
+    /// The commands that resolve a name answer in a Verilog buffer as in a
+    /// VHDL one, which is why the plugin asks by itself there too: only
+    /// those of `parity::VHDL_ONLY` find nothing.
     #[test]
-    fn the_vhdl_only_commands_find_nothing_in_a_verilog_file() {
+    fn the_commands_answer_in_a_verilog_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
         let path = dir.path().join("top.sv");
@@ -1181,58 +1213,117 @@ endmodule
 ";
         let mut engine = Engine::default();
         let p = Some(path.as_path());
-        // The file is analyzed: the commands that are not for VHDL only answer.
+        let at = |needle: &str| text.find(needle).unwrap();
         assert!(!engine.outline(p, text).is_empty());
         assert!(!engine.name_colors(p, text).is_empty());
-        let mut answered: Vec<(&str, usize)> = Vec::new();
+
+        // Show type, the go-to commands, the references and the rename.
+        let hover = engine.hover(p, text, at("r <= d")).unwrap();
+        assert!(hover.markdown.starts_with("variable `r`"), "{hover:?}");
+        let line = |locations: Vec<Location>| locations.iter().map(|l| l.line).collect::<Vec<_>>();
+        assert_eq!(line(engine.definition(p, text, at("r <= d"))), [5]);
+        assert_eq!(line(engine.implementation(p, text, at("sub u"))), [1]);
+        assert_eq!(line(engine.type_definition(p, text, at("u (.a"))), [1]);
+        assert_eq!(line(engine.references(p, text, at("r <= d"))), [5, 10, 11]);
+        assert_eq!(engine.highlights(p, text, at("r <= d")).len(), 3);
+        assert_eq!(
+            engine.prepare_rename(p, text, at("r <= d")),
+            Ok(at("r <= d")..at("r <= d") + 1)
+        );
+        assert_eq!(
+            engine.expand_selection(p, text, at("r <= d")..at("r <= d")),
+            Some(at("r <= d")..at("r <= d") + 1)
+        );
+        let found = engine.project_symbols(p, text, "sub");
+        assert_eq!(found.len(), 1, "{found:?}");
+
+        // Complete word: the names of the module, and the ports an
+        // instance has left.
+        let completions = engine.completion(p, text, at("r <= d") + 1).unwrap();
+        assert_eq!(completions.start, at("r <= d"));
+        let labels: Vec<&str> = completions.items.iter().map(|c| c.label.as_str()).collect();
+        for label in ["r", "clk", "f", "sub", "always_ff"] {
+            assert!(labels.contains(&label), "{label} missing");
+        }
+        let typed = text.replace(".y(w)", ".");
+        let completions = engine.completion(p, &typed, typed.find(".)").unwrap() + 1);
+        let ports = completions.unwrap().items;
+        assert_eq!(ports.len(), 1, "{ports:?}");
+        assert_eq!(
+            (
+                ports[0].label.as_str(),
+                ports[0].kind,
+                ports[0].detail.as_str()
+            ),
+            (
+                "y",
+                vfl_lsp::editor::CompletionKind::Field,
+                "output logic y"
+            )
+        );
+
+        // Show parameters: of a call, and of the instance around it.
+        let help = engine.signature_help(p, text, at("clk)), .y")).unwrap();
+        let (tip, highlight) = signature_tip(&help);
+        assert_eq!(tip, "function logic f(input logic x)");
+        assert_eq!(highlight.map(|h| &tip[h]), Some("input logic x"));
+        let help = engine.signature_help(p, text, at("w));")).unwrap();
+        let (tip, highlight) = signature_tip(&help);
+        assert_eq!(tip, "module sub (input logic a, output logic y)");
+        assert_eq!(highlight.map(|h| &tip[h]), Some("output logic y"));
+
+        // Show call hierarchy: of a function, and of a module.
+        let calls = engine.call_hierarchy(p, text, at("f(clk)"));
+        let shown = |calls: &[Call]| -> Vec<(bool, String, String, usize)> {
+            let call = |c: &Call| (c.incoming, c.name.clone(), c.detail.clone(), c.count);
+            calls.iter().map(call).collect()
+        };
+        assert_eq!(shown(&calls), [(true, "top".into(), "module".into(), 1)]);
+        assert_eq!(calls[0].location.line, 12);
+        let calls = engine.call_hierarchy(p, text, at("sub u"));
+        assert_eq!(shown(&calls), [(true, "top".into(), "module".into(), 1)]);
+        let calls = engine.call_hierarchy(p, text, at("top (input"));
+        assert_eq!(shown(&calls), [(false, "sub".into(), "module".into(), 1)]);
+
+        // Show design hierarchy: modules are tops and nodes.
+        let tree = engine.hierarchy(p, text);
+        let lines: Vec<String> = (hierarchy_lines(&tree).into_iter())
+            .map(|(line, _)| line)
+            .collect();
+        assert_eq!(lines, ["top", "    u : sub"]);
+
+        // The commands for VHDL only find nothing.
         for o in 0..text.len() {
-            let found = [
-                ("Show type", engine.hover(p, text, o).is_some()),
-                (
-                    "Show parameters",
-                    engine.signature_help(p, text, o).is_some(),
-                ),
-                ("Complete word", engine.completion(p, text, o).is_some()),
-                (
-                    "Go to definition",
-                    !engine.definition(p, text, o).is_empty(),
-                ),
-                (
-                    "Go to implementation",
-                    !engine.implementation(p, text, o).is_empty(),
-                ),
-                (
-                    "Go to type definition",
-                    !engine.type_definition(p, text, o).is_empty(),
-                ),
-                (
-                    "Show call hierarchy",
-                    !engine.call_hierarchy(p, text, o).is_empty(),
-                ),
-                (
-                    "Expand selection",
-                    engine.expand_selection(p, text, o..o).is_some(),
-                ),
-                (
-                    "Generate fixture values",
-                    !engine.fixtures(p, text, o..o).is_empty(),
-                ),
-                ("Find references", !engine.references(p, text, o).is_empty()),
-                ("Highlight uses", !engine.highlights(p, text, o).is_empty()),
-                ("Rename symbol", engine.prepare_rename(p, text, o).is_ok()),
-            ];
-            for (command, _) in found {
-                assert!(
-                    crate::parity::VHDL_ONLY.iter().any(|(c, _)| *c == command),
-                    "{command}"
-                );
-            }
-            answered.extend(found.iter().filter(|f| f.1).map(|f| (f.0, o)));
+            assert!(engine.fixtures(p, text, o..o).is_empty(), "{o}");
         }
-        assert_eq!(answered, [], "answered in a Verilog file, at these offsets");
-        for query in ["top", "sub", "clk"] {
-            assert_eq!(engine.project_symbols(p, text, query).len(), 0, "{query}");
-        }
+        // Nor does any without `mode = "full"`.
+        std::fs::write(dir.path().join("vfl.toml"), "").unwrap();
+        let mut engine = Engine::default();
+        assert!(engine.completion(p, text, at("r <= d") + 1).is_none());
+        assert!(engine.signature_help(p, text, at("w));")).is_none());
+        assert!(engine.call_hierarchy(p, text, at("sub u")).is_empty());
+    }
+
+    #[test]
+    fn completes_where_verilog_names_follow() {
+        let ok = |text: &str| completes_in_verilog(text, text.len());
+        // After a name, an index or a call, and where a port is named.
+        assert!(ok("assign x = bus."));
+        assert!(ok("assign x = mem[0]."));
+        assert!(ok("sub u (."));
+        assert!(ok("sub u (.a(a), ."));
+        assert!(ok("sub u (.a(a),\n  ."));
+        // After the two colons of a package, a backtick and a `$`.
+        assert!(ok("assign x = pkg::"));
+        assert!(!ok("assign x = c ? a :"));
+        assert!(!ok("begin : blk ::"));
+        assert!(ok("assign x = `"));
+        assert!(ok("initial $"));
+        // Not in a number, a comment or a string.
+        assert!(!ok("x = 1."));
+        assert!(!ok("// see bus."));
+        assert!(!ok("$display(\"bus."));
+        assert!(!ok("x = + ."));
     }
 
     #[test]

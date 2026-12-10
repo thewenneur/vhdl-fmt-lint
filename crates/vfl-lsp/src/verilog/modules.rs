@@ -9,7 +9,8 @@
 use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
-use vfl_sema::{DeclId, DeclKind, FileId, UnitId, foreign_key};use vfl_verilog_syntax::summary::{Instance, Module};
+use vfl_sema::{DeclId, DeclKind, FileId, UnitId, foreign_key};
+use vfl_verilog_syntax::summary::{Instance, Module};
 
 use crate::world::World;
 
@@ -76,7 +77,8 @@ impl<'w> Modules<'w> {
 
     /// The analyzed file of the Verilog file `index` of the project.
     pub(crate) fn file(&self, index: usize) -> Option<FileId> {
-        self.world.any_file_id(&self.world.project.verilog[index].path)
+        self.world
+            .any_file_id(&self.world.project.verilog[index].path)
     }
 
     /// What the module `unit` instantiates, with the Verilog file each
@@ -126,7 +128,9 @@ impl<'w> Modules<'w> {
         for unit in self.units() {
             let from = DeclId { unit, index: 0 };
             for (index, instance) in self.instances(unit) {
-                let names = self.resolve(&instance.module).is_some_and(|(u, _)| u == target);
+                let names = self
+                    .resolve(&instance.module)
+                    .is_some_and(|(u, _)| u == target);
                 if let Some(file) = self.file(index).filter(|_| names) {
                     out.push((from, file, instance.module_range));
                 }

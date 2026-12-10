@@ -31,11 +31,16 @@ are ready, and are dropped if the file changed in the meantime.
   underline to see the problem.
 - **Parameter hints**: typing `(` or `,` in a subprogram call, port map or generic map
   shows the signature, with the parameter being typed highlighted. Overloads are listed
-  one per line. The hint follows the caret and closes when it leaves the call.
+  one per line. The hint follows the caret and closes when it leaves the call. In a
+  Verilog file, it shows the ports or parameters of the module being instantiated and the
+  arguments of a function or task call.
 - **Completion** after a dot: the elements of a record, the methods of a protected type,
   the units of a library, the declarations of a package. Elsewhere, **Complete word** lists
   what is visible at the caret and the VHDL keywords. An icon shows what each item is, and
-  the status bar says more about the selected one.
+  the status bar says more about the selected one. In a Verilog file, the list opens
+  after the dot of a named connection (the ports or parameters not connected yet) or of a
+  struct or instance, after `::` (what a package declares), after a backtick (macros and
+  directives) and after `$` (system tasks).
 
 ![Parameter hints for a call in Notepad++](assist.png)
 - **Format document**, as one undo step that keeps the caret and scroll position.
@@ -52,7 +57,8 @@ are ready, and are dropped if the file changed in the meantime.
   **Go to implementation** (an entity's architectures, a component's entity, a package's or
   subprogram's body) and **Go to type definition**.
 - **Show call hierarchy** lists the callers and callees of a subprogram, or the
-  architectures that instantiate an entity and what it instantiates. **Expand selection**
+  architectures that instantiate an entity and what it instantiates; of a Verilog
+  function, task or module the same way. **Expand selection**
   grows the selection to the enclosing name, expression, statement or declaration.
 - **Find references** lists every use of a name across the project; choosing one opens it.
   **Highlight uses** (off by default, in the settings) marks the uses of the name at the
@@ -64,8 +70,9 @@ are ready, and are dropped if the file changed in the meantime.
   renamed too; a name that would clash with another is refused.
 - **Go to symbol in file** lists the file's declarations, nested; **Go to symbol in project**
   searches the declarations of the whole project.
-- **Show design hierarchy** lists the instantiation tree of the project, from each entity no
-  other entity instantiates, indented by depth, with generate statements and blocks as
+- **Show design hierarchy** lists the instantiation tree of the project, from each entity
+  or Verilog module nothing else instantiates, indented by depth, across the two
+  languages, with generate statements and blocks as
   groups and the instances that bind to nothing marked; choosing a line goes to the
   instance.
 - **Code generation**: insert an entity or component instantiation or a component
@@ -90,7 +97,8 @@ are ready, and are dropped if the file changed in the meantime.
   or as you type), their syntax errors and lint findings are shown as you type, their
   names are colored by meaning, **Go to symbol in file** lists their modules, ports,
   parameters, declarations, blocks and instances, and hover, go to definition, find
-  references, highlights and rename work in them.
+  references, highlights, rename, parameter hints, completion and the hierarchies work
+  in them.
 
 ## Commands
 
@@ -121,7 +129,7 @@ commands when the plugin is upgraded.
 | Go to symbol in file | Lists the declarations of the current file. |
 | Fold code | Notepad++ folds VHDL and Verilog itself, from the fold margin or the **View** menu; the language server's folding is for editors that have none. |
 | Go to symbol in project | Searches the declarations of the project by name, starting from the word at the caret. |
-| Show design hierarchy | Lists the instantiation tree of the project, with unsaved edits counted: each entity no other entity instantiates (testbenches included), then its instances as `label : entity (architecture)`, indented by depth. Generate statements and blocks group the instances inside them; instances of nothing in the project are marked `[not found]`. Choosing a line goes to the instance. It is a list rather than a docked tree panel: it is built from the same Scintilla list as the other commands, opens where you are, and filters as you type. |
+| Show design hierarchy | Lists the instantiation tree of the project, with unsaved edits counted: each entity or Verilog module nothing else instantiates (testbenches included), then its instances as `label : entity (architecture)` or `label : module`, indented by depth, whichever language instantiates which. Generate statements and blocks group the instances inside them; instances of nothing in the project are marked `[not found]`. Choosing a line goes to the instance. It is a list rather than a docked tree panel: it is built from the same Scintilla list as the other commands, opens where you are, and filters as you type. |
 | Insert entity instantiation, Insert component instantiation, Insert component declaration | Lists the entities and the Verilog modules of the project, those of the current file first, and inserts the code for the one picked at the caret. The instantiation is written in the language of the file: a Verilog one (`m u_m (.clk(clk), ...);`) in a Verilog or SystemVerilog file. |
 | Generate testbench | Lists the entities and the Verilog modules of the project and writes a testbench for the one picked next to it (`<entity>_tb.vhd`, or `<module>_tb.v` or `<module>_tb.sv` for a module, see `[generate]` in `vfl.toml`), then opens it. |
 | Generate fixture values | Gives the constant, signal and variable declarations the selection touches (or the one at the caret) an initial value of their type and size, for tests: a bit string as wide as the vector, an integer in its range, an enumeration literal, an aggregate for records and arrays. Widths that depend on generics use their default values. The values look random but depend only on the name, so asking again gives the same ones. Replaces an initial value already there. |
@@ -130,13 +138,13 @@ commands when the plugin is upgraded.
 | Generate project config (vfl.toml) | Writes the settings in effect at the root of the current file's project to its `vfl.toml`, and opens it. Keys at their default value are written as comments, to uncomment and change: the lint preset and format style below when the project has no `vfl.toml`. It asks before replacing one. |
 | Show diagrams | Writes the HTML documentation of the current file's project to a temporary folder (`%TEMP%\vfl_npp\diagrams`) and opens the page of the first entity (else package) of the file in the default browser. |
 | Show type | Shows what the name at the caret is, as hovering it does. |
-| Show parameters | Shows the parameter hints of the call around the caret. Notepad++ cannot show the formal names inline as other editors do (inlay hints); this shows them for one call or map. |
-| Complete word | Lists the completions at the caret. Notepad++ keeps **Ctrl+Space** for its own completion, so map this to another key if you use it often. |
+| Show parameters | Shows the parameter hints of the call around the caret, or of the module instance or function call in a Verilog file. Notepad++ cannot show the formal names inline as other editors do (inlay hints); this shows them for one call or map. |
+| Complete word | Lists the completions at the caret, in VHDL and Verilog files. Notepad++ keeps **Ctrl+Space** for its own completion, so map this to another key if you use it often. |
 | Format on type | Formats the line of a `;` just typed, or the line above a new line (off by default). `on_type = false` under `[format]` in `vfl.toml` turns it off for a project. |
 | Format on save | Formats VHDL and Verilog files when they are saved (off by default). With **Save All**, only the file in front is formatted. Files larger than 512 KB are saved unformatted, with a note in the status bar, so that saving stays quick; `format_on_save_max_kb` in the settings file changes the limit. |
 | Lint automatically | Lints VHDL and Verilog files as described above (on by default). |
 | Show messages under lines | Shows each message under its line (on by default); with it off, hover or use Next problem. |
-| Code assistance | Types on hover, parameter hints and completion after a dot (on by default). The three commands above work either way. |
+| Code assistance | Types on hover, parameter hints and completion after a dot (in a Verilog file also after `::`, a backtick and `$`), on by default. The three commands above work either way. |
 | Highlight uses | Highlights the uses of the name at the caret (off by default: filling the highlights could break double-click selection, so copying a word failed). |
 | Color names by meaning | Colors signals, ports, constants, variables, types and subprograms (on by default). Input ports are blue, output ports red, and `inout`/`buffer` ports pink. |
 | Update automatically | At startup, installs a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest) of the plugin, checked against its `SHA256SUMS` (on by default). The new DLL is used from the next start. See [Updates](#updates). |
@@ -149,7 +157,7 @@ commands when the plugin is upgraded.
 | Reload project | Re-reads the whole project from disk. Changed files are normally picked up by themselves, so this is rarely needed. |
 | Go to implementation | Opens the architectures of the entity at the caret, the entity a component binds to, the body of a package, or the body of a subprogram; lists them when there are several. |
 | Go to type definition | Opens the declaration of the type of the object, port, record element or function at the caret. |
-| Show call hierarchy | For a subprogram at the caret, lists what calls it (subprograms and processes) and what it calls. For an entity, component or architecture, lists the architectures that instantiate it, with how many times, and what it instantiates. Choosing one opens the call or instance. |
+| Show call hierarchy | For a subprogram at the caret, lists what calls it (subprograms and processes) and what it calls. For an entity, component, architecture or Verilog module, lists the architectures and modules that instantiate it, with how many times, and what it instantiates. Choosing one opens the call or instance. |
 | Expand selection | Grows the selection to the name, expression, statement, declaration or unit around it; repeat to grow it further. |
 
 The settings are kept in `plugins\Config\vfl_npp.ini`, and your settings over `vfl.toml`
@@ -166,14 +174,13 @@ unless `vfl.toml` or the plugin's settings say otherwise). With `[verilog]` `mod
 (in `vfl.toml`, or yours with **My Verilog mode (over vfl.toml)...**), a Verilog file is
 formatted, linted and fixed as a VHDL one, with its symbols, the colors of its names, the
 documentation, the diagrams, the testbench and the entity instantiation command, which
-writes a Verilog instantiation there. No name is resolved in a Verilog file yet, so these
-find nothing there and are for VHDL only: **Go to definition**, **Go to implementation**,
-**Go to type definition**, **Find references**, **Rename symbol**, **Show call hierarchy**,
-**Expand selection**, **Go to symbol in project** (it lists VHDL declarations), **Show type**,
-**Show parameters**, **Complete word** and **Code assistance** (so neither hovering nor
-typing in a Verilog file shows a type, parameter hints or completions), **Highlight uses**,
-**Insert component instantiation** and **Insert component declaration** (they write VHDL)
-and **Generate fixture values**.
+writes a Verilog instantiation there. Its names are resolved as those of a VHDL file, so
+the commands that go to a declaration, list or rename its uses, show a type, parameters,
+completions or a hierarchy work there as well. Without `mode = "full"` they find nothing
+in a Verilog file. These write or read VHDL and are for VHDL only:
+**Insert component instantiation** and **Insert component declaration** (in a Verilog
+file, the entity instantiation command writes the instance) and
+**Generate fixture values**.
 
 ## Install
 

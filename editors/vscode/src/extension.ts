@@ -130,7 +130,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("vfl.generateDocs", generateDocs),
     vscode.commands.registerCommand("vfl.generateSpec", generateSpec),
     vscode.commands.registerCommand("vfl.showDiagrams", showDiagrams),
-    // The VHDL Hierarchy view asks the running server.
+    // The Design Hierarchy view asks the running server.
     registerHierarchy(() => {
       const client = activeClient();
       return client?.isRunning() ? client : undefined;

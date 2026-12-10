@@ -19,6 +19,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ### Changed
 
+- **The VHDL Hierarchy view is the Design Hierarchy view**: it shows the Verilog modules of
+  the project with its entities, whichever language instantiates which. A module can be
+  picked or set as the top, opened with **Open Module** and given a testbench from its
+  context menu.
+- **Completion, signature help, inlay hints, instance counts and call hierarchy** work in
+  Verilog and SystemVerilog files, with `[verilog]` `mode = "full"`.
 - **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification** are
   offered on Verilog and SystemVerilog files (the editor's title bar and context menu, the
   explorer), and show the page of the file's module; the diagrams are drawn again when a

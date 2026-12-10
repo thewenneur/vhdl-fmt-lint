@@ -1101,9 +1101,7 @@ fn highlight_uses() {
     let settings = with(|s| s.settings.get());
     let path = buffer_path(id);
     let library = path.as_deref().is_some_and(crate::engine::is_library_copy);
-    // In VHDL only (`parity::VHDL_ONLY`): the engine finds no uses in a
-    // Verilog buffer, and every rest of the caret would ask it.
-    if !settings.highlight || !is_vhdl(id) || library {
+    if !settings.highlight || !is_hdl(id) || library {
         return;
     }
     // Only when the caret is on a name: nothing for a selection.

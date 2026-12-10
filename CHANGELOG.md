@@ -4,8 +4,37 @@
 
 ### Added
 
+- **Completion in Verilog and SystemVerilog files** (with `[verilog]` `mode = "full"`):
+  after the `.` of a named connection, the ports or parameters of the module that are not
+  connected yet, VHDL entities included; after the `.` of a struct, an interface port or an
+  instance, its members; after `::`, what the package declares; after a backtick, the
+  macros and the directives; after `$`, the system tasks; elsewhere, what is visible at
+  the cursor, the keywords of the file's standard and, where an item of a module goes, the
+  modules and entities of the project, which insert a whole instantiation.
+- **Signature help and inlay hints in Verilog files**: the ports or parameters of the
+  module being instantiated, and the arguments of the function or task being called, with
+  the one being typed highlighted; the formal name before each positional connection or
+  argument, as `[lsp.inlay_hints]` has it for VHDL.
+- **The design hierarchy crosses the languages**: `vfl/hierarchy` starts from the Verilog
+  modules nothing instantiates as well, shows the instances of a module (with its named
+  generate blocks as groups) under it, whichever language instantiates which, and takes a
+  module as `top`. Its `entities` list has the modules too.
+- **Instance counts and call hierarchy in Verilog files**: the "N instances" code lens is
+  on each module and counts its instances in both languages, the call hierarchy of a
+  module lists what instantiates it and what it instantiates, and that of a function or
+  task its callers and callees.
 
 ### Changed
+
+- **Notepad++: every command works in a Verilog file** but the three that write or read
+  VHDL (Insert component instantiation, Insert component declaration, Generate fixture
+  values): go to definition, implementation and type definition, find references, rename,
+  highlight uses, expand selection, the type on hover, parameter hints, completion (also
+  after `::`, a backtick and `$`), the call hierarchy and the design hierarchy, with
+  `[verilog]` `mode = "full"`.
+- **VS Code: the VHDL Hierarchy view is the Design Hierarchy view**: it shows Verilog
+  modules, which can be picked or set as the top, opened (**Open Module**) and given a
+  testbench from their context menu.
 
 - **Editing a Verilog header updates the files that include it**: they are read again
   with the header as it is in the editor, saved or not, once typing pauses and without
@@ -29,10 +58,7 @@
   directives are read once for a file, not for each of its modules, and the rules share one
   walk for assignments, calls and selected names.
 - **Notepad++: Insert component instantiation and Insert component declaration**, which
-  write VHDL, say so in a Verilog file instead of inserting it. The README lists the
-  commands that find nothing in a Verilog file yet (go to definition, find references,
-  rename, the type on hover, completion and the like, which are for VHDL); neither the
-  mouse, the caret nor typing asks for them there.
+  write VHDL, say so in a Verilog file instead of inserting it.
 - **VS Code: Show Diagrams says why it shows the index** for a file that has no page, such
   as a Verilog file of a project whose `[verilog]` `mode` is `"off"`.
 - **Renaming a VHDL entity, port or generic renames it in the Verilog modules that

@@ -430,7 +430,9 @@ fn verilog_calls(world: &World, path: &Path, offset: usize) -> Vec<Call> {
     let (home, at) = (&verilog[routine.file].path, routine.name_range.start());
     let incoming = assist::incoming_calls(world, home, at).into_iter();
     let outgoing = assist::outgoing_calls(world, home, at).into_iter();
-    let calls = incoming.map(|c| (true, c)).chain(outgoing.map(|c| (false, c)));
+    let calls = incoming
+        .map(|c| (true, c))
+        .chain(outgoing.map(|c| (false, c)));
     calls
         .filter_map(|(incoming, calls)| {
             let site = (verilog[calls.file].path.clone(), calls.ranges[0]);

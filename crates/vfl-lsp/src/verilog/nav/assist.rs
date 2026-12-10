@@ -200,7 +200,9 @@ fn declared(decl: &Decl) -> Formal {
         Some(statement) => one(&statement, &decl.node),
         None => decl.name.clone(),
     };
-    let ty = text.rfind(&decl.name).map_or("", |at| text[..at].trim_end());
+    let ty = text
+        .rfind(&decl.name)
+        .map_or("", |at| text[..at].trim_end());
     Formal {
         name: decl.name.clone(),
         ty: ty.to_owned(),
@@ -228,7 +230,8 @@ fn formals_in(scope: &Scope, region: &SyntaxNode, wanted: impl Fn(&Decl) -> bool
 /// in `node`.
 fn calling(node: &SyntaxNode) -> Option<SyntaxNode> {
     let calls = |n: &SyntaxNode| {
-        matches!(n.kind(), K::FUNCTION_DECL | K::TASK_DECL | K::PROCEDURE) || scope::is_unit(n.kind())
+        matches!(n.kind(), K::FUNCTION_DECL | K::TASK_DECL | K::PROCEDURE)
+            || scope::is_unit(n.kind())
     };
     node.ancestors().find(calls)
 }
@@ -292,7 +295,8 @@ fn caller(file: usize, node: &SyntaxNode) -> Option<Caller> {
 
 /// `calls` with one more, from or to `other`.
 fn add_call(calls: &mut Vec<Calls>, other: Caller, file: usize, range: TextRange) {
-    let same = |c: &&mut Calls| c.other.file == other.file && c.other.name_range == other.name_range;
+    let same =
+        |c: &&mut Calls| c.other.file == other.file && c.other.name_range == other.name_range;
     match calls.iter_mut().find(same) {
         Some(found) => found.ranges.push(range),
         None => calls.push(Calls {
@@ -416,7 +420,8 @@ impl Nav<'_> {
                     let port = |p: &summary::Port| {
                         let direction = p.direction.map_or("", Direction::as_str);
                         let parts = [direction, p.ty.as_str()];
-                        let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+                        let parts: Vec<&str> =
+                            parts.into_iter().filter(|p| !p.is_empty()).collect();
                         Formal {
                             name: p.name.clone(),
                             text: p.declaration(),
@@ -680,7 +685,9 @@ impl Nav<'_> {
         units.iter().enumerate().filter_map(|(i, unit)| {
             let file = &analysis.files()[unit.file as usize];
             let entity = unit.kind == DeclKind::Entity && !file.builtin && file.foreign.is_none();
-            let name = file.text.get(std::ops::Range::<usize>::from(unit.name_range))?;
+            let name = file
+                .text
+                .get(std::ops::Range::<usize>::from(unit.name_range))?;
             entity.then_some((name, i as vfl_sema::UnitId))
         })
     }
@@ -822,9 +829,15 @@ impl Nav<'_> {
                 let Some(formal) = formal else {
                     continue;
                 };
-                let (start, end) = (connection.text_range().start(), connection.text_range().end());
+                let (start, end) = (
+                    connection.text_range().start(),
+                    connection.text_range().end(),
+                );
                 let names = parameters || config.ports;
-                if !named && names && range.contains_inclusive(start) && connection.text() != *formal.name
+                if !named
+                    && names
+                    && range.contains_inclusive(start)
+                    && connection.text() != *formal.name
                 {
                     out.push(Hint {
                         offset: start,
@@ -889,7 +902,6 @@ impl Nav<'_> {
         let found = caller(file, &node)?;
         (found.name_range.start() == token.text_range().start()).then_some((found, node))
     }
-
 }
 
 /// Whether `token`, which names a routine, calls it. `inside` says that
@@ -954,7 +966,10 @@ pub(crate) fn completion_at(world: &World, path: &Path, offset: TextSize) -> Opt
             if last { Some(t.clone()) } else { previous(t) }
         });
         let ends_item = token.as_ref().is_some_and(|t| {
-            let label = || t.parent().is_some_and(|p| matches!(p.kind(), K::LABEL | K::END_LABEL));
+            let label = || {
+                t.parent()
+                    .is_some_and(|p| matches!(p.kind(), K::LABEL | K::END_LABEL))
+            };
             let ends = [
                 K::SEMI,
                 K::BEGIN_KW,
@@ -996,7 +1011,10 @@ pub(crate) fn signature_help_at(
     let source = nav.file(file);
     let call = around(&source.root, offset)?;
     let of_instance = |token: &SyntaxToken, list: K| {
-        let list = token.parent_ancestors().take(2).find(|n| n.kind() == list)?;
+        let list = token
+            .parent_ancestors()
+            .take(2)
+            .find(|n| n.kind() == list)?;
         let instantiation = list.parent().filter(|n| n.kind() == K::INSTANTIATION)?;
         nav.instantiated(&instantiation)
     };
@@ -1164,7 +1182,9 @@ pub(crate) fn outgoing_calls(world: &World, path: &Path, offset: TextSize) -> Ve
     let Some((nav, file, from)) = found else {
         return out;
     };
-    let tokens = from.descendants_with_tokens().filter_map(|e| e.into_token());
+    let tokens = from
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
     for token in tokens.filter(|t| scope::is_ident(t.kind())) {
         let name = token.parent().filter(|p| {
             // A call is made by the innermost that holds it.
@@ -1182,4 +1202,3 @@ pub(crate) fn outgoing_calls(world: &World, path: &Path, offset: TextSize) -> Ve
     }
     out
 }
-

@@ -1361,13 +1361,13 @@
           "type": "string",
           "default": "",
           "scope": "window",
-          "markdownDescription": "The top entity of the **VHDL Hierarchy** view, as `name` or `library.name`. Empty: every entity no other entity instantiates. **Select Top Entity** in the view sets it for the workspace."
+          "markdownDescription": "The top entity or Verilog module of the **Design Hierarchy** view, as `name` or `library.name`. Empty: every entity or module nothing else instantiates. **Select Top Entity** in the view sets it for the workspace."
         },
         "vfl.hierarchy.testbenches": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Without `#vfl.hierarchy.top#`, start the **VHDL Hierarchy** view from testbenches (entities without ports) too. Off, it starts from what they test."
+          "markdownDescription": "Without `#vfl.hierarchy.top#`, start the **Design Hierarchy** view from testbenches (entities without ports) too. Off, it starts from what they test."
         },
         "vfl.inlayHints.ports": {
           "type": "boolean",
@@ -1516,6 +1516,11 @@
         "category": "vfl"
       },
       {
+        "command": "vfl.hierarchy.openModule",
+        "title": "Open Module",
+        "category": "vfl"
+      },
+      {
         "command": "vfl.hierarchy.openArchitecture",
         "title": "Open Architecture",
         "category": "vfl"
@@ -1558,6 +1563,10 @@
         },
         {
           "command": "vfl.hierarchy.openEntity",
+          "when": "false"
+        },
+        {
+          "command": "vfl.hierarchy.openModule",
           "when": "false"
         },
         {
@@ -1642,18 +1651,23 @@
           "group": "navigation@1"
         },
         {
+          "command": "vfl.hierarchy.openModule",
+          "when": "view == vfl.hierarchy && viewItem == module",
+          "group": "navigation@1"
+        },
+        {
           "command": "vfl.hierarchy.openArchitecture",
           "when": "view == vfl.hierarchy && viewItem == entity",
           "group": "navigation@2"
         },
         {
           "command": "vfl.hierarchy.setTop",
-          "when": "view == vfl.hierarchy && viewItem == entity",
+          "when": "view == vfl.hierarchy && viewItem =~ /^(entity|module)$/",
           "group": "2_top@1"
         },
         {
           "command": "vfl.hierarchy.generateTestbench",
-          "when": "view == vfl.hierarchy && viewItem == entity",
+          "when": "view == vfl.hierarchy && viewItem =~ /^(entity|module)$/",
           "group": "3_generate@1"
         }
       ]
@@ -1662,7 +1676,7 @@
       "explorer": [
         {
           "id": "vfl.hierarchy",
-          "name": "VHDL Hierarchy",
+          "name": "Design Hierarchy",
           "when": "vfl.active",
           "icon": "$(type-hierarchy)",
           "contextualTitle": "vfl"

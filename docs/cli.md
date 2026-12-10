@@ -424,7 +424,15 @@ client. It offers:
   instantiates the other. Rename is refused, with the reason, where it could not change
   every place: a name that a macro expands to, a `.name` or `.*` connection.
   The document symbols, the workspace symbols, selection ranges and linked editing of
-  the name after `end` work there too;
+  the name after `end` work there too. Completion lists the ports or parameters not
+  connected yet after the `.` of a named connection, the members of a struct, interface
+  port or instance after its `.`, what a package declares after `::`, macros and
+  directives after a backtick, system tasks after `$`, and elsewhere what is visible, the
+  keywords of the file's standard and, where an item of a module goes, the modules and
+  entities of the project, each inserting its instantiation. Signature help and inlay
+  hints show the ports and parameters of an instance and the arguments of a function or
+  task call; the "N instances" code lens is on each module, and the call hierarchy is that
+  of a module (what instantiates it, what it instantiates) or of a function or task;
 - go to implementation (an entity's architectures, the entity a component binds to, a
   package's body, a subprogram's or protected type's body), go to type definition (the type
   mark of an object, alias, record element or function result) and go to declaration (from
@@ -456,7 +464,7 @@ client. It offers:
   and variable declarations it touches a fixture value of their type and size (vector
   widths through generics at their default values, integer ranges, enumerations, records
   and arrays), worked out when it is chosen;
-- the design hierarchy, with the custom `vfl/hierarchy` request
+- the design hierarchy, of entities and Verilog modules, with the custom `vfl/hierarchy` request
   ([editors.md](editors.md#design-hierarchy));
 - settings from the editor for projects without a config file: `vfl.toml` keys under
   `config` in the initialization options or in `workspace/didChangeConfiguration`
