@@ -6,6 +6,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-10
+
 ### Fixed
 
 - The update check no longer fails with HTTP 403 once GitHub's API limit (60 requests an hour

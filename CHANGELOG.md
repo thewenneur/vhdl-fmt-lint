@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-10
+
+### Fixed
+
+- VS Code extension: the update check no longer fails with HTTP 403 once GitHub's API limit
+  (60 requests an hour per address) is spent; it reads the latest version from the release
+  page's redirect instead (#136).
+
 ## [0.20.1] - 2026-12-10
 
 ### Added
