@@ -842,7 +842,7 @@ fn check_code(ctx: &Context, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Find
     style::file(&units, enabled, out);
     let directives = nettype_directives(ctx.root);
     if enabled("verilog/default-nettype") {
-        default_nettype(&directives, &units, out);
+        default_nettype(ctx.text, &directives, &units, out);
     }
     if enabled(vfl_sema::codes::DUPLICATE_UNIT) {
         duplicate_units(ctx, &units, out);
@@ -998,6 +998,7 @@ fn nettype_none(directives: &[(rowan::TextSize, bool)], offset: rowan::TextSize)
 }
 
 fn default_nettype(
+    text: &str,
     directives: &[(rowan::TextSize, bool)],
     units: &[SyntaxNode],
     out: &mut Vec<Finding>,
@@ -1009,11 +1010,30 @@ fn default_nettype(
         let Some(keyword) = all_tokens(unit).next() else {
             continue;
         };
-        out.push(Finding::new(
-            "verilog/default-nettype",
-            keyword.text_range(),
-            "`` `default_nettype none `` is not in effect here, so a name nothing declares becomes an implicit wire",
-        ));
+        // On the line before the module; a name the code left undeclared
+        // no longer compiles.
+        let start = usize::from(keyword.text_range().start());
+        let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        let newline = if text[start..].contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        out.push(
+            Finding::new(
+                "verilog/default-nettype",
+                keyword.text_range(),
+                "`` `default_nettype none `` is not in effect here, so a name nothing declares becomes an implicit wire",
+            )
+            .with_fix(vfl_sema::Fix {
+                title: "Add `` `default_nettype none ``".into(),
+                edits: vec![vfl_sema::Edit {
+                    range: TextRange::empty((line as u32).into()),
+                    text: format!("`default_nettype none{newline}"),
+                }],
+                safe: false,
+            }),
+        );
     }
 }
 

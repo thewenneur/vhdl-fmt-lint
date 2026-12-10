@@ -19,11 +19,13 @@ struct Step {
     at: i64,
     source: String,
     from: i64,
+    /// The range of the source's index, `j` of `s(j)`.
+    index: TextRange,
     text: String,
 }
 
-/// The name and static index of `x(3)`.
-fn indexed(node: &SyntaxNode) -> Option<(String, i64)> {
+/// The name and static index of `x(3)`, and the index's range.
+fn indexed(node: &SyntaxNode) -> Option<(String, i64, TextRange)> {
     let node = super::super::unparen(node);
     if node.kind() != SyntaxKind::CALL_EXPR {
         return None;
@@ -41,13 +43,17 @@ fn indexed(node: &SyntaxNode) -> Option<(String, i64)> {
     if token.kind() != SyntaxKind::DECIMAL_LITERAL {
         return None;
     }
-    Some((canonical(&prefix), token.text().parse().ok()?))
+    Some((
+        canonical(&prefix),
+        token.text().parse().ok()?,
+        token.text_range(),
+    ))
 }
 
 /// A formal with a number: `d2` is `(d, 2)`, `d(2)` too.
 fn numbered(node: &SyntaxNode) -> Option<(String, i64)> {
-    if let Some(found) = indexed(node) {
-        return Some(found);
+    if let Some((name, at, _)) = indexed(node) {
+        return Some((name, at));
     }
     if node.kind() != SyntaxKind::NAME {
         return None;
@@ -113,14 +119,15 @@ impl Hazards<'_, '_, '_> {
                 SyntaxKind::SIGNAL_ASSIGN_STMT | SyntaxKind::VARIABLE_ASSIGN_STMT
             )
             .then(|| {
-                let (target, at) = indexed(&child.children().next()?)?;
-                let (source, from) = indexed(&single_value(&child)?)?;
+                let (target, at, _) = indexed(&child.children().next()?)?;
+                let (source, from, index) = indexed(&single_value(&child)?)?;
                 Some(Step {
                     range: child.text_range(),
                     target,
                     at,
                     source,
                     from,
+                    index,
                     text: self.text(&child).trim_end_matches(';').trim().to_string(),
                 })
             })
@@ -158,7 +165,8 @@ impl Hazards<'_, '_, '_> {
             let (Some(formal), Some(actual)) = (parts.next(), parts.next()) else {
                 continue;
             };
-            let (Some((target, at)), Some((source, from))) = (numbered(&formal), indexed(&actual))
+            let (Some((target, at)), Some((source, from, index))) =
+                (numbered(&formal), indexed(&actual))
             else {
                 continue;
             };
@@ -172,6 +180,7 @@ impl Hazards<'_, '_, '_> {
                 at,
                 source,
                 from,
+                index,
                 text: self.text(&element).trim().to_string(),
             });
         }
@@ -202,7 +211,15 @@ impl Hazards<'_, '_, '_> {
             return;
         };
         let expected = odd.at - offset;
-        self.report(
+        let fix = Fix {
+            title: format!("Change to `{}({expected})`", odd.source),
+            edits: vec![Edit {
+                range: odd.index,
+                text: expected.to_string(),
+            }],
+            safe: false,
+        };
+        self.report_fix(
             codes::BROKEN_SEQUENCE,
             odd.range,
             format!(
@@ -218,7 +235,48 @@ impl Hazards<'_, '_, '_> {
                 },
                 odd.source
             ),
+            fix,
         );
+    }
+
+    /// Removing the `elsif` branch of `condition`, up to the next `elsif`,
+    /// `else` or `end`.
+    fn branch_removal(&self, node: &SyntaxNode, condition: &SyntaxNode) -> Option<Fix> {
+        use SyntaxKind::*;
+        let tokens: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .collect();
+        let at = condition.text_range().start();
+        let elsif = tokens
+            .iter()
+            .rev()
+            .find(|t| t.text_range().end() <= at && t.kind() == ELSIF_KW)?;
+        let next = tokens.iter().find(|t| {
+            t.text_range().start() >= at && matches!(t.kind(), ELSIF_KW | ELSE_KW | END_KW)
+        })?;
+        let text = self.c.text;
+        // From the start of a line when only spaces come before.
+        let line_start = |offset: TextSize| {
+            let o = usize::from(offset);
+            let start = text[..o].rfind('\n').map_or(0, |i| i + 1);
+            if text[start..o].trim().is_empty() {
+                TextSize::from(start as u32)
+            } else {
+                offset
+            }
+        };
+        Some(Fix {
+            title: "Remove the branch".into(),
+            edits: vec![Edit {
+                range: TextRange::new(
+                    line_start(elsif.text_range().start()),
+                    line_start(next.text_range().start()),
+                ),
+                text: String::new(),
+            }],
+            safe: false,
+        })
     }
 
     // ---- sema/unreachable-branch, sema/branch-clone -------------------------------------------------------
@@ -234,14 +292,19 @@ impl Hazards<'_, '_, '_> {
             let key = fingerprint([condition]);
             if let Some((_, first)) = seen.iter().find(|(k, _)| *k == key) {
                 let line = self.line(*first);
-                self.report(
-                    codes::UNREACHABLE_BRANCH,
-                    condition.text_range(),
-                    format!(
-                        "this condition is the same as the one on line {line}, so its branch \
-                         never runs"
-                    ),
+                let message = format!(
+                    "this condition is the same as the one on line {line}, so its branch \
+                     never runs"
                 );
+                match self.branch_removal(node, condition) {
+                    Some(fix) => self.report_fix(
+                        codes::UNREACHABLE_BRANCH,
+                        condition.text_range(),
+                        message,
+                        fix,
+                    ),
+                    None => self.report(codes::UNREACHABLE_BRANCH, condition.text_range(), message),
+                }
             } else {
                 seen.push((key, condition.text_range()));
             }
@@ -394,13 +457,31 @@ impl Hazards<'_, '_, '_> {
             .map(|l| l.text_range());
         let range =
             label.unwrap_or_else(|| TextRange::new(start, start + vfl_syntax::TextSize::from(7)));
-        self.report(
+        // `wait;` after the last statement, on a line of its own.
+        let text = self.c.text;
+        let end = crate::extra::trimmed(last).end();
+        let start = crate::extra::trimmed(last).start();
+        let line = text[..usize::from(start)].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = text[line..usize::from(start)]
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .collect();
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        self.report_fix(
             codes::PROCESS_RESTARTS,
             range,
             "this process has no sensitivity list and does not end with `wait;`, \
              `std.env.stop` or an endless loop: after its last statement it starts over and \
              plays its stimuli again"
                 .into(),
+            Fix {
+                title: "End it with `wait;`".into(),
+                edits: vec![Edit {
+                    range: TextRange::empty(end),
+                    text: format!("{newline}{indent}wait;"),
+                }],
+                safe: false,
+            },
         );
     }
 
@@ -497,7 +578,7 @@ impl Hazards<'_, '_, '_> {
     // ---- sema/swapped-association ---------------------------------------------------
 
     pub(super) fn swapped(&mut self, list: &SyntaxNode) {
-        let mut pairs: Vec<(String, String, TextRange)> = Vec::new();
+        let mut pairs: Vec<(String, String, TextRange, TextRange)> = Vec::new();
         for element in list
             .children()
             .filter(|n| n.kind() == SyntaxKind::ASSOCIATION_ELEMENT)
@@ -521,20 +602,40 @@ impl Hazards<'_, '_, '_> {
             }) {
                 continue;
             }
-            pairs.push((canonical(&formal), canonical(&actual), element.text_range()));
+            pairs.push((
+                canonical(&formal),
+                canonical(&actual),
+                element.text_range(),
+                crate::extra::trimmed(&actual),
+            ));
         }
         for i in 0..pairs.len() {
             for j in i + 1..pairs.len() {
-                let (fa, aa, _) = &pairs[i];
-                let (fb, ab, range) = &pairs[j];
+                let (fa, aa, _, xa) = &pairs[i];
+                let (fb, ab, range, xb) = &pairs[j];
                 if fits(aa, fb) && fits(ab, fa) && !fits(aa, fa) && !fits(ab, fb) {
-                    self.report(
+                    let fix = Fix {
+                        title: "Swap the two actuals".into(),
+                        edits: vec![
+                            Edit {
+                                range: *xa,
+                                text: self.c.text[std::ops::Range::<usize>::from(*xb)].to_string(),
+                            },
+                            Edit {
+                                range: *xb,
+                                text: self.c.text[std::ops::Range::<usize>::from(*xa)].to_string(),
+                            },
+                        ],
+                        safe: false,
+                    };
+                    self.report_fix(
                         codes::SWAPPED_ASSOCIATION,
                         *range,
                         format!(
                             "`{fa} => {aa}` and `{fb} => {ab}` look swapped: each actual's \
                              name fits the other formal"
                         ),
+                        fix,
                     );
                 }
             }

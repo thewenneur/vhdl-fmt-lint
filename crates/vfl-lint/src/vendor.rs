@@ -98,7 +98,17 @@ pub fn lint(
                 file,
                 range: f.range,
                 message: f.message,
-                fix: None,
+                fix: f.replacement.map(|(range, text)| vfl_sema::Fix {
+                    title: if text.is_empty() {
+                        "Remove the repeated command".into()
+                    } else {
+                        format!("Change to `{text}`")
+                    },
+                    // A repeated command does nothing; a corrected name
+                    // makes the tool act on it.
+                    safe: text.is_empty(),
+                    edits: vec![vfl_sema::Edit { range, text }],
+                }),
                 rename: None,
             })
         })
@@ -140,6 +150,52 @@ mod tests {
                 .0
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn misspellings_and_repeats_are_fixed() {
+        let text = "set_global_assignment -name FAMILY \"Cyclone V\"\n\
+                    set_global_assignmnt -name DEVICE 5CEBA4F23C7\n\
+                    set_global_assignment -name FAMILY \"Cyclone V\"\n\
+                    set_global_assignment -name VHLD_FILE a.vhd\n";
+        let (diagnostics, _) = lint(
+            Path::new("/nowhere/top.qsf"),
+            text,
+            &Config::default(),
+            None,
+            None,
+            0,
+        );
+        let fixes: Vec<(&str, String, bool)> = diagnostics
+            .iter()
+            .filter_map(|d| {
+                let fix = d.fix.as_ref()?;
+                Some((d.rule, crate::apply_fixes(text, [fix]).0, fix.safe))
+            })
+            .collect();
+        assert_eq!(fixes.len(), 3, "{diagnostics:#?}");
+        assert!(fixes.contains(&(
+            "vendor/unknown-command",
+            text.replace("assignmnt", "assignment"),
+            false
+        )));
+        assert!(
+            fixes.contains(&(
+                "vendor/duplicate-assignment",
+                text.replacen("set_global_assignment -name FAMILY \"Cyclone V\"\n", "", 2)
+                    .replacen(
+                        "set_global_assignmnt",
+                        "set_global_assignment -name FAMILY \"Cyclone V\"\nset_global_assignmnt",
+                        1
+                    ),
+                true
+            ))
+        );
+        assert!(fixes.contains(&(
+            "vendor/misspelled-name",
+            text.replace("VHLD_FILE", "VHDL_FILE"),
+            false
+        )));
     }
 
     #[test]

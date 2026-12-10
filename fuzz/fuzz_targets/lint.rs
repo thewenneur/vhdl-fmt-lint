@@ -12,8 +12,15 @@ use vfl_sema::{Analysis, FileInput};
 fuzz_target!(|data: &[u8]| {
     let (files, script) = vfl_fuzz::split(data);
     let pick = script.first().copied().unwrap_or(0);
-    let config = vfl_fuzz::config(pick);
     let std = vfl_fuzz::standard(pick / 4);
+    // Files are parsed with the standard the configuration names, as in
+    // the server: fixes may depend on it (`process (all)`).
+    let mut config = vfl_fuzz::config(pick);
+    config.project.standard = match std {
+        vfl_syntax::Standard::Vhdl1993 => vfl_config::StandardSetting::Vhdl1993,
+        vfl_syntax::Standard::Vhdl2008 => vfl_config::StandardSetting::Vhdl2008,
+        vfl_syntax::Standard::Vhdl2019 => vfl_config::StandardSetting::Vhdl2019,
+    };
     let vhdl: Vec<(usize, &str)> = files
         .iter()
         .enumerate()

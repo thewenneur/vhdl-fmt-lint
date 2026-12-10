@@ -8,7 +8,7 @@ use vfl_syntax::{SyntaxKind, SyntaxNode};
 
 use super::{Unit, extra_codes as codes, trimmed};
 use crate::decl::{Decl, DeclId, DeclKind, Mode, Target, TypeDef};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Edit, Fix};
 
 pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::HIDDEN_DECLARATION) {
@@ -431,13 +431,54 @@ fn unneeded_others(u: &Unit, case: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     if let Some(range) = others
         && literals.iter().all(|l| covered.contains(l))
     {
-        u.push(
-            out,
-            codes::UNNEEDED_OTHERS,
-            range,
-            "the other choices already cover every value: `when others` is never taken".into(),
-        );
+        let message =
+            "the other choices already cover every value: `when others` is never taken".into();
+        let alternative = case.children().find(|n| {
+            n.kind() == SyntaxKind::CASE_ALTERNATIVE && n.text_range().contains_range(range)
+        });
+        let text = u.analysis.files().get(u.file as usize).map(|f| &*f.text);
+        match (alternative, text) {
+            (Some(alternative), Some(text)) => u.push_fix(
+                out,
+                codes::UNNEEDED_OTHERS,
+                range,
+                message,
+                Fix {
+                    title: "Remove `when others`".into(),
+                    edits: vec![Edit {
+                        range: crate::checks::whole_lines(text, trimmed(&alternative)),
+                        text: String::new(),
+                    }],
+                    safe: false,
+                },
+            ),
+            _ => u.push(out, codes::UNNEEDED_OTHERS, range, message),
+        }
     }
+}
+
+/// Puts named associations in the order of the declarations, each element
+/// taking the place of another so the layout stays. `None` when one of
+/// them is positional or its formal unknown.
+fn reorder(u: &Unit, elements: &[SyntaxNode], positions: &[Option<usize>]) -> Option<Fix> {
+    let positions: Vec<usize> = positions.iter().copied().collect::<Option<_>>()?;
+    let text = &u.analysis.files().get(u.file as usize)?.text;
+    let mut order: Vec<usize> = (0..elements.len()).collect();
+    order.sort_by_key(|&i| positions[i]);
+    let edits = order
+        .iter()
+        .enumerate()
+        .filter(|(slot, from)| slot != *from)
+        .map(|(slot, &from)| Edit {
+            range: trimmed(&elements[slot]),
+            text: text[std::ops::Range::<usize>::from(trimmed(&elements[from]))].to_string(),
+        })
+        .collect();
+    Some(Fix {
+        title: "Put the associations in the order of the declarations".into(),
+        edits,
+        safe: true,
+    })
 }
 
 // ---- E27: associations in another order than the declarations -------------
@@ -453,10 +494,20 @@ fn association_order(u: &Unit, map: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         return;
     };
     let mut last: Option<(usize, String)> = None;
-    for element in list
+    // Every element and its formal's position, for the fix.
+    let mut positions: Vec<Option<usize>> = Vec::new();
+    let elements: Vec<SyntaxNode> = list
         .children()
         .filter(|n| n.kind() == SyntaxKind::ASSOCIATION_ELEMENT)
-    {
+        .collect();
+    let position_of = |element: &SyntaxNode| {
+        element
+            .has_child(|k| k == SyntaxKind::ARROW)
+            .then_some(())?;
+        let (id, _) = u.named(&element.children().next()?)?;
+        interface.iter().position(|&i| i == id)
+    };
+    for element in &elements {
         if !element.has_child(|k| k == SyntaxKind::ARROW) {
             continue;
         }
@@ -472,15 +523,21 @@ fn association_order(u: &Unit, map: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         if let Some((before, name)) = &last
             && position < *before
         {
-            u.push(
-                out,
-                codes::ASSOCIATION_ORDER,
-                trimmed(&element),
-                format!(
-                    "`{}` is associated after `{name}` but declared before it",
-                    d.spelling
-                ),
+            let message = format!(
+                "`{}` is associated after `{name}` but declared before it",
+                d.spelling
             );
+            positions.extend(elements.iter().map(position_of));
+            match reorder(u, &elements, &positions) {
+                Some(fix) => u.push_fix(
+                    out,
+                    codes::ASSOCIATION_ORDER,
+                    trimmed(element),
+                    message,
+                    fix,
+                ),
+                None => u.push(out, codes::ASSOCIATION_ORDER, trimmed(element), message),
+            }
             return;
         }
         if last.as_ref().is_none_or(|(p, _)| position > *p) {

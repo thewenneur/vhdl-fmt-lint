@@ -277,12 +277,41 @@ fn case_items(
         return;
     };
     if casex && keyword.kind() == K::CASEX_KW {
-        out.push(Finding::new(
-            CASEX,
-            keyword.text_range(),
-            "`casex` takes an `x` or `z` in the selector as matching anything, so an unknown \
-             selects an item in simulation: use `casez` with `?`, or `case ... inside`",
-        ));
+        // `casez`, with the `x` digits of the items written `?`: the
+        // items match as before, an unknown selector no longer does.
+        let mut edits = vec![Edit {
+            range: keyword.text_range(),
+            text: "casez".into(),
+        }];
+        for item in case.children().filter(|n| n.kind() == K::CASE_ITEM) {
+            for t in item
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+            {
+                if t.kind() == K::BASED_NUMBER
+                    && let Some((base, digits)) = t.text().split_once('\'')
+                    && digits.contains(['x', 'X'])
+                {
+                    edits.push(Edit {
+                        range: t.text_range(),
+                        text: format!("{base}'{}", digits.replace(['x', 'X'], "?")),
+                    });
+                }
+            }
+        }
+        out.push(
+            Finding::new(
+                CASEX,
+                keyword.text_range(),
+                "`casex` takes an `x` or `z` in the selector as matching anything, so an unknown \
+                 selects an item in simulation: use `casez` with `?`, or `case ... inside`",
+            )
+            .with_fix(Fix {
+                title: "Change to `casez`".into(),
+                edits,
+                safe: false,
+            }),
+        );
     }
     // `case ... matches` reads its items otherwise.
     if has_token(case, K::MATCHES_KW) {
@@ -454,14 +483,18 @@ fn delay(rtl: &Rtl, node: &SyntaxNode, out: &mut Vec<Finding>) {
         _ => return,
     };
     if rtl.synthesized(node.text_range()) {
-        out.push(Finding::new(
-            codes::SYNTHESIS_DELAY,
-            super::trimmed_range(node),
-            format!(
-                "a delay in {what} of a module with ports: synthesis ignores it, so the hardware \
-                 and the simulation differ"
-            ),
-        ));
+        let range = super::trimmed_range(node);
+        out.push(
+            Finding::new(
+                codes::SYNTHESIS_DELAY,
+                range,
+                format!(
+                    "a delay in {what} of a module with ports: synthesis ignores it, so the hardware \
+                     and the simulation differ"
+                ),
+            )
+            .with_fix(removal(rtl.unit.ctx.text, range, "Remove the delay", Side::After)),
+        );
     }
 }
 
@@ -715,7 +748,7 @@ fn initial_values(rtl: &Rtl, out: &mut Vec<Finding>) {
         {
             continue;
         }
-        out.push(Finding::new(
+        let mut finding = Finding::new(
             codes::SYNTHESIS_INITIAL_VALUE,
             decl.range,
             format!(
@@ -723,7 +756,52 @@ fn initial_values(rtl: &Rtl, out: &mut Vec<Finding>) {
                  ignore it, so a design that needs the value needs a reset",
                 decl.name
             ),
-        ));
+        );
+        // ` = value`, from the `=` before the value.
+        if let Some(value) = initializer(decl)
+            && let Some(eq) =
+                std::iter::successors(value.prev_sibling_or_token(), |e| e.prev_sibling_or_token())
+                    .find(|e| !e.kind().is_trivia())
+                    .filter(|e| e.kind() == K::EQ)
+        {
+            let range = TextRange::new(eq.text_range().start(), super::trimmed_range(&value).end());
+            finding = finding.with_fix(removal(
+                rtl.unit.ctx.text,
+                range,
+                "Remove the initial value",
+                Side::Before,
+            ));
+        }
+        out.push(finding);
+    }
+}
+
+/// Which spaces next to a removed range go with it.
+enum Side {
+    Before,
+    After,
+}
+
+/// A fix that removes `range` and the spaces on one `side` of it.
+fn removal(text: &str, range: TextRange, title: &str, side: Side) -> Fix {
+    let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+    let range = match side {
+        Side::Before => {
+            let start = text[..start].trim_end_matches([' ', '\t']).len();
+            TextRange::new((start as u32).into(), range.end())
+        }
+        Side::After => {
+            let end = text.len() - text[end..].trim_start_matches([' ', '\t']).len();
+            TextRange::new(range.start(), (end as u32).into())
+        }
+    };
+    Fix {
+        title: title.into(),
+        edits: vec![Edit {
+            range,
+            text: String::new(),
+        }],
+        safe: false,
     }
 }
 

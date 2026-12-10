@@ -3,7 +3,7 @@
 
 use rustc_hash::FxHashSet;
 use vfl_syntax::green_walk::ChildTokens;
-use vfl_syntax::{SyntaxKind, SyntaxNode};
+use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange};
 
 use super::{Unit, extra_codes as codes, statements, token, trimmed};
 use crate::decl::{Decl, DeclId, DeclKind};
@@ -92,12 +92,27 @@ fn waits(
     }
     // A called procedure may wait.
     if !has_list && waits.is_empty() && !calls && missing {
-        u.push(
-            out,
-            codes::MISSING_WAIT,
-            keyword,
-            "process without a sensitivity list or a `wait`: it loops forever at time 0".into(),
-        );
+        let message =
+            "process without a sensitivity list or a `wait`: it loops forever at time 0".into();
+        // Most often meant combinational: `process (all)`, from VHDL-2008.
+        let keyword_token = token(process, SyntaxKind::PROCESS_KW);
+        match keyword_token.filter(|_| u.standard >= vfl_syntax::Standard::Vhdl2008) {
+            Some(t) => u.push_fix(
+                out,
+                codes::MISSING_WAIT,
+                keyword,
+                message,
+                Fix {
+                    title: "Make it `process (all)`".into(),
+                    edits: vec![Edit {
+                        range: TextRange::empty(t.text_range().end()),
+                        text: " (all)".into(),
+                    }],
+                    safe: false,
+                },
+            ),
+            None => u.push(out, codes::MISSING_WAIT, keyword, message),
+        }
     }
 }
 
