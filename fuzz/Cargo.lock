@@ -804,6 +804,7 @@ dependencies = [
  "vfl-config",
  "vfl-fmt",
  "vfl-syntax",
+ "vfl-verilog-syntax",
 ]
 
 [[package]]
