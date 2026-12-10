@@ -245,3 +245,40 @@ end architecture;
     let full = Analysis::new(inputs(&split(&broken(TOP)))).dump();
     assert!(!full.contains("`std_logic` is not declared"), "{full}");
 }
+
+/// What a pass over the project read in a file stays with the file for as
+/// long as it is unchanged: an edit elsewhere does not read it again.
+#[test]
+fn a_file_is_read_again_only_when_it_changes() {
+    use std::cell::Cell;
+    let files = split(MIXED_TOP);
+    let vhdl = inputs(&files);
+    let leaf = verilog(LEAF);
+    let reads = Cell::new(0);
+    let read = |text: &str| {
+        reads.set(reads.get() + 1);
+        vec![text.len().to_string()]
+    };
+    let memo = |analysis: &Analysis, key: &str| -> Vec<Vec<String>> {
+        let files = analysis.files().iter().filter(|f| !f.builtin);
+        files.map(|f| f.memo(key, read).into_owned()).collect()
+    };
+    let first = Analysis::new(Vec::new()).update_with_foreign(vhdl.clone(), vec![leaf.clone()]);
+    let found = memo(&first, "REQ");
+    assert_eq!(reads.get(), 3);
+    assert_eq!(memo(&first, "REQ"), found);
+    assert_eq!(reads.get(), 3);
+    // Nothing changed.
+    let same = first.update_with_foreign(vhdl.clone(), vec![leaf.clone()]);
+    assert_eq!(memo(&same, "REQ"), found);
+    assert_eq!(reads.get(), 3);
+    // A new version of the Verilog file: that file only.
+    let edit = format!("// Leaf.\n{LEAF}");
+    let edited = same.update_with_foreign(vhdl, vec![verilog(&edit)]);
+    assert_eq!(memo(&edited, "REQ")[2], [edit.len().to_string()]);
+    assert_eq!(reads.get(), 4);
+    // Another key is read each time and does not replace the first.
+    memo(&edited, "SPEC");
+    memo(&edited, "REQ");
+    assert_eq!(reads.get(), 7);
+}

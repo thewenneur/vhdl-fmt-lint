@@ -125,15 +125,21 @@
 
 - **`sema/undriven-signal` on a queue or an array filled by its methods**: a variable
   that `q.push_back(x)`, `q.delete` or another method changes is no longer reported as
-  never assigned. The built-in methods that only read (`size`, `exists`, `find`, ...) still
-  leave it undriven.
+  never assigned. The built-in methods that only read (`size`, `exists`, `find`, `xor`,
+  `unique`, the `next` of an enumeration, ...) still leave it undriven.
+- **`sema/unresolved-name` on the iterator of an array method**: the name a call gives
+  its iterator, `x` in `q.find(x) with (x > 3)`, is no longer reported as not declared.
+- **`vfl doc` on two instances of one label**: the port maps of instances that two
+  branches of a generate give the same label were written to one file, the second over
+  the first. Each has its own file now.
 - **`sema/unused-constant` on a value given to a class**: a `localparam` used in
   `pkg::driver #(.TA(TA))` is no longer reported.
 - **`verilog/nonblocking-in-combinational` on a delayed assignment**: `y <= #5 a;` in an
   `always @(a)` block, which models a wire with a delay, is no longer reported.
 - **`doc/stale-reference` on a requirement a Verilog module defines**: a VHDL testbench
   whose `@verifies` comment names a requirement written in a `// @req` comment is no
-  longer told that nothing defines it.
+  longer told that nothing defines it. The editor reads a file for its requirements once,
+  not each time it lints a file with a `@verifies` comment.
 - **`sema/width-mismatch` on an array of Verilog instances**: `sub u [3:0] (.d(bus))`
   with a `bus` that has the bits of the four `d` ports is no longer reported.
 - **`vfl check`, `vfl fmt` and `vfl config show` with a relative path find the `vfl.toml`

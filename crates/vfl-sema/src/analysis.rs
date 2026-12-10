@@ -6,6 +6,7 @@
 //! [`Analysis::update`] analyzes a new version of the same project and
 //! reuses the results of every unit an edit cannot have affected.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -46,11 +47,30 @@ pub struct AnalyzedFile {
     /// then that of an empty VHDL file.
     pub foreign: Option<Arc<[ForeignModule]>>,
     pub line_index: LineIndex,
+    /// What a pass over the whole project last read in the file's text: a
+    /// key (what it looked for) and what it found. An unchanged file keeps
+    /// it from one analysis to the next, so such a pass reads a file once
+    /// and not on each run. See [`AnalyzedFile::memo`].
+    memo: Arc<OnceLock<(String, Vec<String>)>>,
 }
 
 impl AnalyzedFile {
     pub fn syntax(&self) -> SyntaxNode {
         SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// What `read` finds in the file's text for `key`, read once for as
+    /// long as the file is unchanged. A second key is not kept: it is read
+    /// each time.
+    pub fn memo(&self, key: &str, read: impl Fn(&str) -> Vec<String>) -> Cow<'_, [String]> {
+        let (kept, found) = self
+            .memo
+            .get_or_init(|| (key.to_string(), read(&self.text)));
+        if kept == key {
+            Cow::Borrowed(found)
+        } else {
+            Cow::Owned(read(&self.text))
+        }
     }
 }
 
@@ -469,16 +489,22 @@ impl Analysis {
                 && same_modules(&old.foreign, modules))
             .then_some(id)
         };
+        // What an unchanged file keeps.
+        let kept = |id: usize| {
+            let old = &previous.expect("unchanged").files[id];
+            (old.line_index.clone(), old.memo.clone())
+        };
         let mut files: Vec<AnalyzedFile> = inputs
             .into_par_iter()
             .enumerate()
             .map(|(id, input)| {
-                let line_index = match unchanged(id, &input.path, &input.green, &None) {
-                    Some(id) => previous.expect("unchanged").files[id].line_index.clone(),
-                    None => LineIndex::new(&input.text),
+                let (line_index, memo) = match unchanged(id, &input.path, &input.green, &None) {
+                    Some(id) => kept(id),
+                    None => (LineIndex::new(&input.text), Arc::default()),
                 };
                 AnalyzedFile {
                     line_index,
+                    memo,
                     path: input.path,
                     text: input.text,
                     green: input.green,
@@ -491,11 +517,12 @@ impl Analysis {
         for input in foreign {
             let modules = Some(input.modules);
             let green = empty_tree();
-            let line_index = match unchanged(files.len(), &input.path, green, &modules) {
-                Some(id) => previous.expect("unchanged").files[id].line_index.clone(),
-                None => LineIndex::new(&input.text),
+            let (line_index, memo) = match unchanged(files.len(), &input.path, green, &modules) {
+                Some(id) => kept(id),
+                None => (LineIndex::new(&input.text), Arc::default()),
             };
             files.push(AnalyzedFile {
+                memo,
                 path: input.path,
                 text: input.text,
                 green: green.clone(),
@@ -508,11 +535,12 @@ impl Analysis {
         let stub_files = stubs.iter().flat_map(|library| vendor_stubs(library));
         for (library, name, text, green) in bundled().iter().chain(stub_files) {
             let path = PathBuf::from(format!("<bundled>/{library}/{name}"));
-            let line_index = match unchanged(files.len(), &path, green, &None) {
-                Some(id) => previous.expect("unchanged").files[id].line_index.clone(),
-                None => LineIndex::new(text),
+            let (line_index, memo) = match unchanged(files.len(), &path, green, &None) {
+                Some(id) => kept(id),
+                None => (LineIndex::new(text), Arc::default()),
             };
             files.push(AnalyzedFile {
+                memo,
                 path,
                 line_index,
                 text: text.clone(),

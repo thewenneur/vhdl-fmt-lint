@@ -8,7 +8,7 @@ use vfl_syntax::green_walk::descendants_where;
 use vfl_verilog_syntax::summary::Direction;
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode, TextRange, TextSize};
 
-use super::scope::{self, Access, Decl, Kind, is_unit};
+use super::scope::{self, Access, Decl, Kind, Use, ident, is_unit, ref_name};
 use super::{Unit, instances, members};
 use crate::Finding;
 use crate::naming::Convention;
@@ -213,8 +213,7 @@ fn unresolved(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
         // A SystemVerilog keyword in a Verilog file (`assert` for a tool
         // that knows it) is not a name the file forgot to declare.
         let keyword = K::keyword(&u.name, vfl_verilog_syntax::Standard::Sv2023).is_some();
-        // `a.find(x) with (item > 0)`: the iterator an array method names.
-        let iterator = u.name == "item" && u.node.ancestors().any(|a| a.kind() == K::WITH_CLAUSE);
+        let iterator = is_iterator(u);
         // `randomize(x)` with no scope is `std::randomize` (1800-2017 18.12).
         let std =
             u.name == "randomize" && u.node.parent().is_some_and(|p| p.kind() == K::CALL_EXPR);
@@ -226,6 +225,50 @@ fn unresolved(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
             ));
         }
     }
+}
+
+/// Whether a use is the iterator of an array method: `item` in
+/// `a.find with (item > 0)`, or the name the call gives it, in
+/// `a.find(x) with (x > 0)` (1800-2017 7.12).
+fn is_iterator(u: &Use) -> bool {
+    let has = |node: &SyntaxNode, kind| node.children().find(|c| c.kind() == kind);
+    // `a.find(x)`: what the call names its iterator.
+    let named = |call: &SyntaxNode| {
+        let args = has(call, K::ARG_LIST)?;
+        let mut names = args.children();
+        let name = names.next().filter(|n| n.kind() == K::NAME_REF)?;
+        names.next().is_none().then(|| ref_name(&name))?
+    };
+    // The name where the call gives it.
+    let call = u
+        .node
+        .parent()
+        .filter(|p| p.kind() == K::ARG_LIST)
+        .and_then(|p| p.parent());
+    if let Some(call) = call {
+        let with = has(&call, K::WITH_CLAUSE).is_some()
+            || call
+                .next_sibling()
+                .is_some_and(|n| n.kind() == K::WITH_CLAUSE);
+        if with && named(&call).is_some_and(|t| t.text_range() == u.range) {
+            return true;
+        }
+    }
+    u.node
+        .ancestors()
+        .filter(|a| a.kind() == K::WITH_CLAUSE)
+        .any(|with| {
+            // The clause follows a call with arguments, and is in one
+            // without.
+            let call = with
+                .prev_sibling()
+                .or_else(|| with.parent())
+                .filter(|c| c.kind() == K::CALL_EXPR);
+            match call.as_ref().and_then(named) {
+                Some(name) => ident(&name) == u.name,
+                None => u.name == "item",
+            }
+        })
 }
 
 fn duplicates(unit: &Unit, out: &mut Vec<Finding>) {

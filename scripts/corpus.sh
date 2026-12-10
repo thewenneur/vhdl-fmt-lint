@@ -267,15 +267,22 @@ for project in ibex cva6 common_cells; do
   fi
 done
 # Documentation, specifications and a simulator script of the whole of ibex
-# and cva6: nothing may fail or panic.
+# and cva6: nothing may fail or panic, and each file counted is on disk (two
+# pages or diagrams of one name would overwrite each other).
 doc_out=$(mktemp -d)
 for project in ibex cva6; do
   for command in "doc --format html" "doc --format markdown" "spec"; do
     # shellcheck disable=SC2086 # $command is meant to split.
-    "$vfl" $command "$cache/$project" -o "$doc_out/out" >/dev/null 2>&1 || {
+    "$vfl" $command "$cache/$project" -o "$doc_out/out" >/dev/null 2>"$doc_out/log" || {
       echo "$project: vfl $command failed" >&2
       status=1
     }
+    counted=$(sed -n 's/.* \([0-9][0-9]*\) files written to .*/\1/p' "$doc_out/log")
+    written=$(find "$doc_out/out" -type f 2>/dev/null | wc -l)
+    if [ "${counted:-0}" -ne "$written" ]; then
+      echo "$project: vfl $command counts ${counted:-0} files and wrote $written" >&2
+      status=1
+    fi
     rm -rf "${doc_out:?}/out"
   done
   if ! "$vfl" order -f questa "$cache/$project" >/dev/null 2>&1; then

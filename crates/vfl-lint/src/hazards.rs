@@ -710,27 +710,37 @@ pub(crate) fn stale_references(
     }
 }
 
-/// The ids of the requirements the project's comments define.
+/// The ids of the requirements the project's comments define. Each file is
+/// read once for as long as it is unchanged: a `@verifies` in one file does
+/// not make every lint of it read the rest of the project again.
 fn requirement_ids(analysis: &Analysis, tag: &str) -> Vec<String> {
     let mut out = Vec::new();
     for file in analysis.files().iter().filter(|f| !f.builtin) {
         // A Verilog file writes the tag in a `//` comment or on any line of
         // a `/* */` one.
         let marker = if file.foreign.is_some() { tag } else { "--" };
-        for line in file.text.lines() {
-            let Some(comment) = line.find(marker).map(|i| &line[i..]) else {
-                continue;
-            };
-            let comment = comment.trim_start_matches(['-', '!']).trim_start();
-            if let Some(rest) = comment.strip_prefix(tag) {
-                let rest = rest.trim_start_matches(':').trim_start();
-                if let Some(id) = rest
-                    .split([' ', '\t', ','])
-                    .next()
-                    .filter(|s| !s.is_empty())
-                {
-                    out.push(id.trim_end_matches(':').to_string());
-                }
+        out.extend_from_slice(&file.memo(tag, |text| ids_in(text, marker, tag)));
+    }
+    out
+}
+
+/// The requirements the comments of one file define, a comment starting at
+/// `marker`.
+fn ids_in(text: &str, marker: &str, tag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some(comment) = line.find(marker).map(|i| &line[i..]) else {
+            continue;
+        };
+        let comment = comment.trim_start_matches(['-', '!']).trim_start();
+        if let Some(rest) = comment.strip_prefix(tag) {
+            let rest = rest.trim_start_matches(':').trim_start();
+            if let Some(id) = rest
+                .split([' ', '\t', ','])
+                .next()
+                .filter(|s| !s.is_empty())
+            {
+                out.push(id.trim_end_matches(':').to_string());
             }
         }
     }

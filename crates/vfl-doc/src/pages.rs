@@ -1,6 +1,8 @@
 //! The pages of the documentation: an index, one page per entity and one
 //! per package.
 
+use std::collections::HashSet;
+
 use vfl_config::DocConfig;
 use vfl_syntax::identifier_key;
 
@@ -349,6 +351,7 @@ fn port_maps(
         return;
     };
     let mut first = true;
+    let mut taken = HashSet::new();
     for (i, instance) in arch.instances.iter().enumerate() {
         let Some(svg) = crate::block::port_map(design, index, a, i) else {
             continue;
@@ -358,9 +361,17 @@ fn port_maps(
             first = false;
         }
         let path = instance.path();
+        // Two branches of a generate may give their instance the same
+        // label: each keeps its own file.
+        let mut file = file_safe(&path);
+        let mut n = 2;
+        while !taken.insert(file.clone()) {
+            file = format!("{}-{n}", file_safe(&path));
+            n += 1;
+        }
         blocks.push(heading(4, vec![code(path.clone())], None));
         blocks.push(Block::Diagram {
-            file: format!("{page}.{arch_key}.map-{}", file_safe(&path)),
+            file: format!("{page}.{arch_key}.map-{file}"),
             alt: format!("Port map of {path}"),
             svg,
             mermaid: None,

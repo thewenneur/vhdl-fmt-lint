@@ -702,6 +702,10 @@ const READING_METHODS: &[&str] = &[
     "exists",
     "len",
     "name",
+    "first",
+    "last",
+    "next",
+    "prev",
     "triggered",
     "sum",
     "product",
@@ -759,7 +763,8 @@ pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
         && top != *node
         && (parent.kind() == K::EXPR_STMT || parent.kind() == K::CALL_EXPR && first)
     {
-        let method = tokens(&top).filter(|t| is_ident(t.kind())).last();
+        // The last token: `and`, `or`, `xor` and `unique` are keywords.
+        let method = tokens(&top).filter(|t| !t.kind().is_trivia()).last();
         let reads = method.is_some_and(|m| READING_METHODS.contains(&m.text()));
         return if reads { Access::Read } else { Access::Both };
     }
