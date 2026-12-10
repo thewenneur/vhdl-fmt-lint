@@ -189,7 +189,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`style/line-length`](#styleline-length) | off | warn | |
 | [`style/trailing-whitespace`](#styletrailing-whitespace) | off | warn | safe |
 | [`style/tabs`](#styletabs) | off | warn | safe |
-| [`style/case-others`](#stylecase-others) | off | warn | safe |
+| [`style/case-others`](#stylecase-others) | warn | warn | safe |
 | [`style/process-label`](#styleprocess-label) | off | warn | |
 | [`style/positional-association`](#stylepositional-association) | off | warn | safe |
 | [`style/clock-edge`](#styleclock-edge) | off | warn | unsafe |
@@ -578,7 +578,7 @@ fix assigns the signals a default value before the statement: `'0'`, `(others =>
 design and is unsafe (`vfl lint --fix --unsafe-fixes`, or the quick fix in an editor).
 
 A `case` without `when others` is complete by the language's rules, so only its
-alternatives are compared; [`style/case-others`](#stylecase-others) reports it in `strict`.
+alternatives are compared; [`style/case-others`](#stylecase-others) reports it in both presets.
 Not reported: signals assigned only in part (an element or a slice), processes with `wait`
 (other than one trailing `wait on`) or `after` delays, and processes that do not parse.
 `warn` in `recommended`, `error` in `strict`. It takes precedence over
@@ -1895,8 +1895,8 @@ Fix (safe): replaces the indentation with spaces, a tab reaching the next multip
 A `case` statement has no `when others` alternative. The choices must still cover every
 value, but a `when others` keeps the statement complete when the selector's type grows, and
 makes the default explicit. Reported at `case`. The fix adds `when others => null;` before
-`end case`, which is legal even when the other choices cover every value (safe). `off` in
-`recommended`, `warn` in `strict`.
+`end case`, which is legal even when the other choices cover every value (safe). `warn` in
+both presets.
 
 ### `style/process-label`
 

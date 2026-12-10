@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [`style/case-others`](docs/lints.md#stylecase-others) (a `case` without `when others`, or a
+  Verilog `case` without `default`) is now `warn` in `recommended`, not only in `strict`.
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

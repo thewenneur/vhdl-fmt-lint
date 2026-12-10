@@ -93,6 +93,7 @@ begin
                         state         <= STOP                  ;
                     when STOP       =>
                         state         <= IDLE                  ;
+                    when others     => null                    ;
                 end case;
             else
                 timer                 <= timer + 1             ;

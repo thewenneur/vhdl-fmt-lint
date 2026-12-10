@@ -763,7 +763,7 @@ pub const RULES: &[Rule] = &[
     rule(
         "style/case-others",
         "A `case` statement has no `when others` alternative.",
-        Off,
+        Warn,
         Warn,
         true,
     ),
