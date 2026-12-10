@@ -229,11 +229,12 @@ done
 # signals and constants nothing uses, modules of the same name in the many
 # testbenches of picorv32 and the configurations of cva6, blocking assignments
 # and latches in simulation models, states nothing reaches, vectors
-# synchronized bit by bit, includes and macros only a build script provides.
+# synchronized bit by bit, includes and macros only a build script provides,
+# `case` statements without `default` (style/case-others, on in recommended).
 # A change that adds a warning here is a false positive until it is read the
 # same way; one that removes some lowers the number.
-for expected in "picorv32 0 161" "verilog-ethernet/rtl 2 143" "common_cells 1 26" \
-  "ibex/rtl 0 1" "cva6/core 3 76"; do
+for expected in "picorv32 0 203" "verilog-ethernet/rtl 2 202" "common_cells 1 27" \
+  "ibex/rtl 0 1" "cva6/core 3 99"; do
   read -r name known known_warnings <<<"$expected"
   findings=$(cd "$cache/$name" && "$vfl" lint --output-format concise 2>/dev/null || true)
   found=$(grep -c ': error\[sema/' <<<"$findings" || true)
