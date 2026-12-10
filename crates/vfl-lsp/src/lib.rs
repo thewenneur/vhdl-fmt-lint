@@ -532,6 +532,12 @@ impl<'a> Server<'a> {
             // Meanwhile edits are read and documents formatted, but not
             // past a request that waits: what follows it comes after it.
             if self.queue.is_empty() || waits {
+                // The files that include a header are analyzed a few at
+                // a time, with the requests answered in between.
+                let idle = !self.analyzing && !self.world.dirty;
+                if idle && self.world.take_reparsed(world::REPARSED_BATCH) {
+                    continue;
+                }
                 let headers = self.headers_left();
                 if headers.is_some_and(|left| left.is_zero()) {
                     self.reparse();

@@ -136,7 +136,7 @@ pub fn is_unit(kind: K) -> bool {
 }
 
 /// A node whose names are local to it.
-fn is_region(kind: K) -> bool {
+pub fn is_region(kind: K) -> bool {
     is_unit(kind)
         || matches!(
             kind,

@@ -166,7 +166,7 @@ pub struct Options<'a> {
 }
 
 /// The result of parsing a file: a syntax tree and the errors found.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Parse {
     green: GreenNode,
     errors: Vec<SyntaxError>,
@@ -181,7 +181,7 @@ pub struct Parse {
 /// the compiler sees. Its tree is not the file's text; [`Expanded::range`]
 /// gives where in the file a range of it comes from. Each line of the
 /// file is one line of it, so line numbers are the same in both.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Expanded {
     green: GreenNode,
     text: String,

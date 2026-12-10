@@ -2021,6 +2021,75 @@ endmodule
     assert_eq!(places(&found), [place("m.sv", 1)]);
 }
 
+/// What the code an `` `ifdef `` leaves out declares itself is not what
+/// the file declares under that name, unless both are declared at one
+/// level: one declaration, written for each configuration.
+#[test]
+fn names_declared_in_code_left_out_are_their_own() {
+    const M: &str = "\
+package p;
+  localparam int DEPTH = 4;
+endpackage
+module m import p::*; (input logic [DEPTH-1:0] d, output logic q);
+  logic x;
+`ifdef FPGA
+  logic [3:0] mem;
+`else
+  logic [7:0] mem;
+`endif
+  function automatic logic g(input logic a);
+    return a;
+  endfunction
+  assign x = d[0];
+  assign q = x ^ mem[0];
+`ifdef A
+  function automatic logic f(input logic z);
+    logic x;
+    x = z ^ d[1];
+    return x;
+  endfunction
+`endif
+`ifdef B
+  localparam int DEPTH = 2;
+  logic [DEPTH-1:0] y;
+`endif
+endmodule
+";
+    let (dir, mut client) = vnav_setup(&[("m.sv", M)]);
+    let m = url(&dir.path().join("m.sv"));
+    // The signal of the module, and not the variable of the function.
+    let edit = rename(&mut client, find(&m, M, "x;", 0, 0), "z");
+    assert_eq!(edit_lines(&edit, &m), [4, 13, 14]);
+    let mut params = find(&m, M, "x;", 2, 0);
+    params["context"] = json!({ "includeDeclaration": true });
+    let found = client.request("textDocument/references", params);
+    assert_eq!(found, Value::Null);
+    // The constant of the package, and not the one of the module.
+    let edit = rename(&mut client, find(&m, M, "DEPTH", 0, 0), "D");
+    assert_eq!(edit_lines(&edit, &m), [1, 3]);
+    // One signal, declared in each branch.
+    let edit = rename(&mut client, find(&m, M, "mem", 0, 0), "ram");
+    assert_eq!(edit_lines(&edit, &m), [6, 8, 14]);
+    // A name the code left out declares is taken there.
+    let refused = |client: &mut Client, position: Value, new_name: &str| {
+        let mut params = position;
+        params["newName"] = json!(new_name);
+        client.request_error("textDocument/rename", params)
+    };
+    assert_eq!(
+        refused(&mut client, find(&m, M, "d,", 0, 0), "x"),
+        "cannot rename to `x`: `x` is already declared there"
+    );
+    assert_eq!(
+        refused(&mut client, find(&m, M, "d,", 0, 0), "z"),
+        "cannot rename to `z`: `z` is already declared where `m.sv` names `d`"
+    );
+    assert_eq!(
+        refused(&mut client, find(&m, M, "x;", 0, 0), "y"),
+        "cannot rename to `y`: `y` is already declared there"
+    );
+}
+
 /// What a block, a module, a routine or a `struct` declares is named
 /// through it: `gen_a[i].t`, `u_sub.gen_s[0].v`, `f(.n(1))`, `s.a`.
 #[test]

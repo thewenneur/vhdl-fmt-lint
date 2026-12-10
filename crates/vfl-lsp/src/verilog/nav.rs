@@ -113,6 +113,18 @@ struct Fragment {
     start: TextSize,
     root: SyntaxNode,
     anchor: SyntaxNode,
+    /// What it declares itself: outside its units, then in each of them.
+    scopes: OnceCell<Vec<(SyntaxNode, Scope)>>,
+}
+
+impl Fragment {
+    fn scopes(&self) -> &[(SyntaxNode, Scope)] {
+        self.scopes.get_or_init(|| {
+            let units = descendants_where(&self.root, scope::is_unit);
+            let regions = std::iter::once(self.root.clone()).chain(units);
+            regions.map(|n| (n.clone(), Scope::collect(&n))).collect()
+        })
+    }
 }
 
 impl File {
@@ -509,6 +521,49 @@ impl<'w> Nav<'w> {
         .or_else(|| self.global(name))
     }
 
+    /// Whether the code left out that `token` of `file` is in declares
+    /// `name` itself, for where the token is; then, whether at its own
+    /// level, which is the level of the code around it.
+    fn left_out_decl(&self, file: usize, token: &SyntaxToken, name: &str) -> Option<bool> {
+        let source = self.file(file);
+        let parent = token.parent()?;
+        let root = parent.ancestors().last()?;
+        let fragment = source.fragments.get()?.iter().find(|f| f.root == root)?;
+        let around = |(region, _): &&(SyntaxNode, Scope)| {
+            region.text_range().contains_range(parent.text_range())
+        };
+        let mut scopes = fragment.scopes().iter().rev().filter(around);
+        let found = scopes.find_map(|(_, scope)| scope.visible(name, &parent).pop())?;
+        Some(found.region == fragment.root)
+    }
+
+    /// What `name`, written as `token`, stands for at `at`. In code left
+    /// out (with `anchor`), a name that code declares is another thing
+    /// than what the file declares, unless both are declared at one
+    /// level: one declaration, written for each configuration.
+    fn lookup_at(
+        &self,
+        file: usize,
+        token: &SyntaxToken,
+        name: &str,
+        at: &SyntaxNode,
+        anchor: Option<&SyntaxNode>,
+    ) -> Option<Symbol> {
+        let own = anchor.and_then(|_| self.left_out_decl(file, token, name));
+        if own == Some(false) {
+            return None;
+        }
+        let found = self.lookup(file, name, at)?;
+        let level = || match found {
+            Symbol::Decl(f, range) if f == file => {
+                let region = self.declared_at(f, range, |_, decl| decl.map(|d| d.1.region.clone()));
+                region.flatten() == at.ancestors().find(|n| scope::is_region(n.kind()))
+            }
+            _ => false,
+        };
+        (own.is_none() || level()).then_some(found)
+    }
+
     /// What a file of the project declares as `name` outside its units:
     /// for a name that nothing the file sees declares, as the files of
     /// one compilation unit see each other. Not what a header declares,
@@ -761,13 +816,13 @@ impl<'w> Nav<'w> {
                     // `modport master (output valid)`: a signal of the
                     // interface.
                     K::PORT if owner.parent().is_some_and(|p| modport(&p)) => {
-                        self.lookup(file, &name, anchor.unwrap_or(&owner))
+                        self.lookup_at(file, token, &name, anchor.unwrap_or(&owner), anchor)
                     }
                     K::DECLARATOR if owner.parent().is_some_and(member) => anchor
                         .is_none()
                         .then(|| Symbol::Decl(file, token.text_range())),
                     // Declared again where the file declares it.
-                    _ if anchor.is_some() => self.lookup(file, &name, at),
+                    _ if anchor.is_some() => self.lookup_at(file, token, &name, at, anchor),
                     kind if scope::is_unit(kind) => Some(Symbol::Decl(file, token.text_range())),
                     _ => {
                         let found = self.declared_at(file, token.text_range(), |_, decl| {
@@ -803,7 +858,7 @@ impl<'w> Nav<'w> {
                 match (instantiation, parts.get(1).map(|t| t.kind())) {
                     (_, Some(K::COLON2)) => self.unit(&name).map(|(f, r)| Symbol::Decl(f, r)),
                     (Some(instantiation), _) => self.module(&name, &instantiation),
-                    _ => self.lookup(file, &name, at),
+                    _ => self.lookup_at(file, token, &name, at, anchor),
                 }
             }
             K::LABEL | K::END_LABEL => {
@@ -814,7 +869,7 @@ impl<'w> Nav<'w> {
                     return self.resolve_at(file, &declared, anchor);
                 }
                 if anchor.is_some() {
-                    return self.lookup(file, &name, at);
+                    return self.lookup_at(file, token, &name, at, anchor);
                 }
                 // The first label of a block declares it.
                 let mut labels = owner.children();
@@ -845,7 +900,7 @@ impl<'w> Nav<'w> {
                     .then(|| self.declared_at(file, token.text_range(), |_, _| ()));
                 match own.flatten() {
                     Some(()) => Some(Symbol::Decl(file, token.text_range())),
-                    None => self.lookup(file, &name, at),
+                    None => self.lookup_at(file, token, &name, at, anchor),
                 }
             }
             // A name given to a macro: what it is where the macro puts
@@ -859,10 +914,12 @@ impl<'w> Nav<'w> {
                     made.peek()?;
                     Some(made.find_map(|t| self.resolve_at(file, t, Some(&outer))))
                 });
-                made.unwrap_or_else(|| self.lookup(file, &name, at))
+                made.unwrap_or_else(|| self.lookup_at(file, token, &name, at, anchor))
             }
             // Code that does not parse alone.
-            _ if anchor.is_some() && !is_selected(token) => self.lookup(file, &name, at),
+            _ if anchor.is_some() && !is_selected(token) => {
+                self.lookup_at(file, token, &name, at, anchor)
+            }
             _ => None,
         }
     }
@@ -903,6 +960,7 @@ impl<'w> Nav<'w> {
                         start,
                         root,
                         anchor,
+                        scopes: OnceCell::new(),
                     });
                 }
             }
@@ -1768,6 +1826,17 @@ impl<'w> Nav<'w> {
         } else if node.is_some_and(|node| self.lookup(file, new_name, &node).is_some()) {
             return Err(format!("{} there", taken()));
         }
+        // Or declared at its level by code an `` `ifdef `` leaves out.
+        let region = self.declared_at(file, range, |_, decl| decl.map(|d| d.1.region.clone()));
+        let region = region.flatten();
+        let declares = |f: &Fragment| {
+            let level = f.anchor.ancestors().find(|n| scope::is_region(n.kind()));
+            let own = f.scopes().first().map(|(_, scope)| scope.named(new_name));
+            level == region && own.is_some_and(|mut own| own.any(|d| d.region == f.root))
+        };
+        if region.is_some() && self.fragments(file, &source).iter().any(declares) {
+            return Err(format!("{} there", taken()));
+        }
         for occurrence in found.iter().filter(|o| !o.declaration) {
             let source = self.file(occurrence.file);
             let Some((token, anchor)) =
@@ -1790,7 +1859,11 @@ impl<'w> Nav<'w> {
             let plain = parent.kind() == K::NAME_REF && scope::is_simple_ref(&parent)
                 || scope::is_macro(parent.kind());
             let at = anchor.as_ref().unwrap_or(&parent);
-            if plain && !is_unit && self.lookup(occurrence.file, new_name, at).is_some() {
+            let found = || {
+                let own = self.left_out_decl(occurrence.file, &token, new_name);
+                own.is_some() || self.lookup(occurrence.file, new_name, at).is_some()
+            };
+            if plain && !is_unit && found() {
                 return Err(format!(
                     "{} where `{}` names `{name}`",
                     taken(),

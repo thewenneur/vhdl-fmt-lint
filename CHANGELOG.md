@@ -14,7 +14,8 @@
   for the arguments a call names (`f(.n(1))`), for what a package exports and what
   another file declares outside its units, and for an included file. The code that an
   `` `ifdef `` leaves out is read too: its names are found, listed and renamed with the
-  rest. Go to declaration, type definition and implementation, selection ranges and
+  rest, except those it declares itself in a routine, a block or a module of its own,
+  which are other things than what the file declares under the same name. Go to declaration, type definition and implementation, selection ranges and
   linked editing of the name after `end` work there too.
 - **Macros are names too**: hover shows the `` `define ``, go to definition goes to it
   from a use or from an `` `ifdef ``, find references lists every use and test of the
@@ -40,7 +41,9 @@
 
 - **Editing a Verilog header updates the files that include it**: they are read again
   with the header as it is in the editor, saved or not, once typing pauses and without
-  holding up the editor. Formatting a file reads the unsaved header too, and the headers
+  holding up the editor: those the change leaves as they were are not checked again, and
+  the others a few at a time, with the requests of the editor answered in between.
+  Formatting a file reads the unsaved header too, and the headers
   of the include directories, those of `include_dirs` and those the tool files give, are
   watched for changes on disk.
 - **Names from packages are colored in Verilog files**: a name that is imported, named
