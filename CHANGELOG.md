@@ -16,6 +16,11 @@
   `verilog/casex`, `verilog/default-nettype`, `verilog/unused-type`,
   `vendor/misspelled-name`, `vendor/unknown-command`, `vendor/unknown-option` and
   `vendor/duplicate-assignment`. docs/lints.md says what each fix does and whether it is safe.
+- Quick fix for `sema/unsafe-fsm`: adds the safe-state attribute of the project's FPGA
+  vendor, told by its vendor files (`fsm_safe_state` for AMD, `syn_encoding = "safe"` for
+  Intel, Lattice, Microchip and Gowin; both when unknown). The rule now also sees the
+  attribute in the package that declares the state type, and no longer reports a state
+  machine whose `case` has a `when others` branch that does more than `null`.
 
 ## [0.20.0] - 2026-12-10
 

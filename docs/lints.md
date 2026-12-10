@@ -1637,7 +1637,15 @@ Testbenches are not checked.
 
 A state machine has no safe encoding attribute. `info` in `strict`.
 
-The state register is of an enumeration type of the project with more than two values, and no safe-state or encoding attribute (`fsm_safe_state`, `safe_state`, `syn_encoding`, `fsm_encoding`, `enum_encoding`) is in the file.
+The state register is of an enumeration type of the project with more than two values, and no safe-state or encoding attribute (`fsm_safe_state`, `safe_state`, `syn_encoding`, `fsm_encoding`, `enum_encoding`) is in the file or in the file of the type. A `when others` branch that does more than `null` (a hand-written recovery, such as `when others => state <= idle;`) counts as safe.
+
+In an editor, a quick fix adds the attribute the project's FPGA vendor reads, told by its
+vendor files (the part or family they name, else their kind: `.xdc` is AMD, `.qsf` Intel,
+`.lpf` Lattice, `.cst` Gowin...): `fsm_safe_state` = `"reset_state"` on the signal for
+AMD Vivado, `syn_encoding` = `"safe"` on the type for Intel, Lattice, Microchip and Gowin
+synthesis. With no vendor told, both are offered. When the type is in a package, its
+attribute goes in the package file (Notepad++ only edits the open file, so offers the
+Vivado one alone there).
 
 ### `sema/wait-in-sensitized-process`
 

@@ -33,15 +33,74 @@ pub struct Target {
     pub multicycle: Vec<(String, u32)>,
     /// `set_false_path`: globs on the names of the objects.
     pub false_paths: Vec<String>,
+    /// The FPGA vendor: the part's, else the one all vendor and project
+    /// files belong to. `None` when unknown or mixed.
+    pub vendor: Option<Vendor>,
+}
+
+/// An FPGA vendor, for the synthesis attributes its tools read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vendor {
+    Amd,
+    Intel,
+    Lattice,
+    Microchip,
+    Gowin,
+}
+
+impl Vendor {
+    /// The vendor a file's extension alone tells: `.sdc`, `.tcl` and
+    /// `.pdc` (Libero and Radiant) do not.
+    fn of_file(path: &Path) -> Option<Vendor> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        Some(match extension.as_str() {
+            "xdc" | "xpr" => Vendor::Amd,
+            "qsf" | "qip" | "qpf" => Vendor::Intel,
+            "lpf" | "ldc" | "ldf" | "rdf" => Vendor::Lattice,
+            "prjx" => Vendor::Microchip,
+            "cst" | "gprj" => Vendor::Gowin,
+            _ => return None,
+        })
+    }
+
+    /// The vendor of a part or family, from the name vfl gives its family.
+    fn of_part(part: &str) -> Option<Vendor> {
+        let name = Device::named(part)?.name;
+        [
+            ("AMD", Vendor::Amd),
+            ("Intel", Vendor::Intel),
+            ("Lattice", Vendor::Lattice),
+            ("Microchip", Vendor::Microchip),
+            ("Gowin", Vendor::Gowin),
+        ]
+        .into_iter()
+        .find_map(|(prefix, vendor)| name.starts_with(prefix).then_some(vendor))
+    }
+
+    /// The vendor's name, as messages give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Vendor::Amd => "AMD",
+            Vendor::Intel => "Intel",
+            Vendor::Lattice => "Lattice",
+            Vendor::Microchip => "Microchip",
+            Vendor::Gowin => "Gowin",
+        }
+    }
 }
 
 impl Target {
-    /// Whether linting with `config` needs the target: `vendor/inference`
+    /// Whether linting with `config` needs the target: `vendor/inference`,
+    /// `sema/unsafe-fsm` (for the vendor of its quick fix)
     /// or `sema/logic-depth` is on.
     pub fn wanted(config: &Config) -> bool {
-        [codes::INFERENCE, codes::LOGIC_DEPTH]
-            .iter()
-            .any(|id| rules::level(&config.lint, id) != vfl_config::Level::Off)
+        [
+            codes::INFERENCE,
+            codes::LOGIC_DEPTH,
+            vfl_sema::extra_codes::UNSAFE_FSM,
+        ]
+        .iter()
+        .any(|id| rules::level(&config.lint, id) != vfl_config::Level::Off)
     }
 
     /// The target the vendor files under `root` describe; unreadable files
@@ -63,6 +122,7 @@ impl Target {
                 texts.push(text);
             }
         }
+        let mut found: Vec<PathBuf> = paths.to_vec();
         let mut dirs: Vec<&Path> = paths.iter().filter_map(|p| p.parent()).collect();
         dirs.dedup();
         for dir in dirs {
@@ -81,11 +141,18 @@ impl Target {
                 ) && let Ok(text) = std::fs::read_to_string(&path)
                 {
                     texts.push(text);
+                    found.push(path);
                 }
             }
         }
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        Target::parse(&texts)
+        let mut target = Target::parse(&texts);
+        if target.vendor.is_none() {
+            let mut vendors = found.iter().filter_map(|p| Vendor::of_file(p));
+            let first = vendors.next();
+            target.vendor = first.filter(|v| vendors.all(|w| w == *v));
+        }
+        target
     }
 
     /// The target vendor file texts describe.
@@ -118,6 +185,7 @@ impl Target {
                 target.command(&command);
             }
         }
+        target.vendor = target.part.as_deref().and_then(Vendor::of_part);
         target
     }
 
@@ -822,6 +890,27 @@ fn ids_in(text: &str, marker: &str, tag: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vendor_from_the_part_or_the_files() {
+        let qsf = "set_global_assignment -name FAMILY \"Cyclone V\"\n";
+        assert_eq!(Target::parse(&[qsf]).vendor, Some(Vendor::Intel));
+        let dir = std::env::temp_dir().join(format!("vfl-vendor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "").unwrap();
+            path
+        };
+        let (xdc, lpf, sdc) = (file("a.xdc"), file("b.lpf"), file("c.sdc"));
+        let vendor = |paths: &[PathBuf]| Target::from_files(paths).vendor;
+        assert_eq!(vendor(&[xdc.clone(), sdc.clone()]), Some(Vendor::Amd));
+        assert_eq!(vendor(std::slice::from_ref(&lpf)), Some(Vendor::Lattice));
+        // Mixed or untold.
+        assert_eq!(vendor(&[xdc, lpf]), None);
+        assert_eq!(vendor(&[sdc]), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn targets_from_vendor_files() {

@@ -872,22 +872,43 @@ fn state_machines(u: &Unit, clocked: &[Clocked], out: &mut Vec<Diagnostic>) {
             match def.as_deref() {
                 Some(TypeDef::Enum(literals)) if u.on(codes::UNSAFE_FSM) => {
                     // A safe-state attribute anywhere on the type or the
-                    // signal.
-                    let text = u.text.to_ascii_lowercase();
-                    let safe = [
-                        "fsm_safe_state",
-                        "safe_state",
-                        "syn_encoding",
-                        "fsm_encoding",
-                        "enum_encoding",
-                    ]
-                    .iter()
-                    .any(|a| text.contains(a));
-                    let user_type = u
+                    // signal: in this file or the type's (a package).
+                    let base = u
                         .analysis
                         .base_type(decl.subtype.unwrap_or(id))
-                        .and_then(|b| u.decl(b))
-                        .is_some_and(|b| !u.analysis.files()[b.file as usize].builtin);
+                        .and_then(|b| u.decl(b));
+                    let has_attribute = |text: &str| {
+                        let text = text.to_ascii_lowercase();
+                        [
+                            "fsm_safe_state",
+                            "safe_state",
+                            "syn_encoding",
+                            "fsm_encoding",
+                            "enum_encoding",
+                        ]
+                        .iter()
+                        .any(|a| text.contains(a))
+                    };
+                    let user_type =
+                        base.is_some_and(|b| !u.analysis.files()[b.file as usize].builtin);
+                    // A `when others` that does something recovers by hand.
+                    let recovers = case
+                        .children()
+                        .filter(|a| a.kind() == SyntaxKind::CASE_ALTERNATIVE)
+                        .any(|a| {
+                            let mut children = a.children();
+                            children.next().is_some_and(|c| {
+                                c.kind() == SyntaxKind::CHOICES
+                                    && c.children_with_tokens()
+                                        .any(|e| e.kind() == SyntaxKind::OTHERS_KW)
+                            }) && children.any(|n| n.kind() != SyntaxKind::NULL_STMT)
+                        });
+                    let safe = recovers
+                        || has_attribute(u.text)
+                        || base.is_some_and(|b| {
+                            b.file != u.file
+                                && has_attribute(&u.analysis.files()[b.file as usize].text)
+                        });
                     if !safe && user_type && literals.len() > 2 {
                         u.push(
                             out,
