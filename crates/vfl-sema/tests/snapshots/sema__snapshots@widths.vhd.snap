@@ -1,5 +1,6 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
+assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/widths.vhd
 ---
@@ -7,13 +8,13 @@ widths_pkg.vhd: work
 fifo.vhd: work
 top.vhd: work
 fifo.vhd:8:5: sema/unused-generic: generic `INIT` is never used
-fifo.vhd:20:10: sema/unread-signal: signal `other` is assigned but never read
-fifo.vhd:21:10: sema/unread-signal: signal `len` is assigned but never read
-top.vhd:12:14: sema/unread-signal: signal `c8` is assigned but never read
-top.vhd:14:10: sema/unread-signal: signal `b32` is assigned but never read
-top.vhd:15:10: sema/unread-signal: signal `lvl` is assigned but never read
-top.vhd:16:10: sema/unread-signal: signal `lvl4` is assigned but never read
-top.vhd:20:10: sema/unread-signal: signal `word` is assigned but never read
+fifo.vhd:20:10: sema/unread-signal: signal `other` is assigned but never read [fix: Remove `other` and its assignments]
+fifo.vhd:21:10: sema/unread-signal: signal `len` is assigned but never read [fix: Remove `len` and its assignments]
+top.vhd:12:14: sema/unread-signal: signal `c8` is assigned but never read [fix: Remove `c8` and its assignments]
+top.vhd:14:10: sema/unread-signal: signal `b32` is assigned but never read [fix: Remove `b32` and its assignments]
+top.vhd:15:10: sema/unread-signal: signal `lvl` is assigned but never read [fix: Remove `lvl` and its assignments]
+top.vhd:16:10: sema/unread-signal: signal `lvl4` is assigned but never read [fix: Remove `lvl4` and its assignments]
+top.vhd:20:10: sema/unread-signal: signal `word` is assigned but never read [fix: Remove `word` and its assignments]
 fifo.vhd:31:3: sema/multiple-drivers: `reg` is also driven by the statement at line 24; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 fifo.vhd:32:3: sema/multiple-drivers: `dout` is also driven by the statement at line 25; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 fifo.vhd:33:3: sema/multiple-drivers: `wide` is also driven by the statement at line 27; its type is resolved, but two drivers are rarely intended outside a tri-state bus

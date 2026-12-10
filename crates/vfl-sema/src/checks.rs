@@ -45,6 +45,8 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
     // only report the ones nothing outside the unit can see.
     let exported_parent = matches!(info.kind, DeclKind::Entity | DeclKind::Package);
     let mut diags = Vec::new();
+    // Signals assigned but never read, by their diagnostic's index.
+    let mut unread: Vec<(usize, DeclId)> = Vec::new();
     for (index, decl) in result.decls.iter().enumerate().skip(1) {
         let id = DeclId {
             unit,
@@ -87,6 +89,9 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
         )
         .then(|| remove_declaration(&ctx.files[info.file as usize].text, &result.decls, decl))
         .flatten();
+        if code == codes::UNREAD_SIGNAL {
+            unread.push((diags.len(), id));
+        }
         diags.push(Diagnostic {
             code,
             file: decl.file,
@@ -95,8 +100,109 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
             fix,
         });
     }
+    if !unread.is_empty() {
+        let file = &ctx.files[info.file as usize];
+        let root = file.syntax();
+        // The writes of each, in one pass over the references.
+        let mut writes: FxHashMap<DeclId, Vec<&crate::decl::Reference>> =
+            unread.iter().map(|&(_, id)| (id, Vec::new())).collect();
+        for r in result.refs.iter().filter(|r| r.access.writes()) {
+            for target in &r.targets {
+                if let Target::Decl(id) = target
+                    && let Some(list) = writes.get_mut(id)
+                {
+                    list.push(r);
+                }
+            }
+        }
+        for (at, id) in unread {
+            let decl = &result.decls[id.index as usize];
+            let refs = writes[&id].iter().copied();
+            diags[at].fix = remove_unread(&file.text, &root, &result.decls, decl, refs);
+        }
+    }
     result.diagnostics.extend(diags);
     result
+}
+
+/// Removes a signal nothing reads: its declaration, every assignment to it,
+/// and `open` in place of it as the actual of an output port. `None` when a
+/// write is anything else (a procedure argument, an aggregate target, part
+/// of an actual), since removing it would break the code.
+fn remove_unread<'r>(
+    text: &str,
+    root: &vfl_syntax::SyntaxNode,
+    decls: &[Decl],
+    decl: &Decl,
+    writes: impl Iterator<Item = &'r crate::decl::Reference>,
+) -> Option<Fix> {
+    use vfl_syntax::SyntaxKind::*;
+    let mut edits = remove_declaration(text, decls, decl)?.edits;
+    for write in writes {
+        // The name or indexed name the write is, right under its statement
+        // or association.
+        let target = root
+            .covering_element(write.range)
+            .parent()?
+            .ancestors()
+            .find(|n| {
+                n.parent().is_some_and(|p| {
+                    matches!(
+                        p.kind(),
+                        SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT | ASSOCIATION_ELEMENT
+                    )
+                })
+            })?;
+        let parent = target.parent()?;
+        if target.kind() == AGGREGATE || target.text_range().start() != write.range.start() {
+            return None;
+        }
+        let next = target
+            .siblings_with_tokens(rowan::Direction::Next)
+            .skip(1)
+            .find(|e| !e.kind().is_trivia())
+            .map(|e| e.kind());
+        let edit = match parent.kind() {
+            SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT if next == Some(LTE) => {
+                let stmt = parent.text_range();
+                let mut range = whole_lines(text, stmt);
+                if range == stmt {
+                    // A comment after it keeps its column.
+                    let rest = &text[usize::from(stmt.end())..];
+                    let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+                    range =
+                        TextRange::new(stmt.start(), stmt.end() + TextSize::from(spaces as u32));
+                }
+                Edit {
+                    range,
+                    text: String::new(),
+                }
+            }
+            // The whole actual of a port map association.
+            ASSOCIATION_ELEMENT
+                if target.text_range() == write.range
+                    && next.is_none()
+                    && parent
+                        .ancestors()
+                        .nth(2)
+                        .is_some_and(|n| n.kind() == PORT_MAP_ASPECT) =>
+            {
+                Edit {
+                    range: target.text_range(),
+                    text: "open".to_string(),
+                }
+            }
+            _ => return None,
+        };
+        if !edits.contains(&edit) {
+            edits.push(edit);
+        }
+    }
+    Some(Fix {
+        title: format!("Remove `{}` and its assignments", decl.spelling),
+        edits,
+        safe: false,
+    })
 }
 
 /// Removes an unused object: its name from a declaration of several, or
