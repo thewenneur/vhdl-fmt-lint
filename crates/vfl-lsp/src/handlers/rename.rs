@@ -48,6 +48,9 @@ pub(crate) fn rename_targets_at(
                 decl.spelling
             ));
         }
+        if let Some(refused) = crate::verilog::nav::unread(world, *id) {
+            return Err(refused);
+        }
         if matches!(symbol, Symbol::Decls(_))
             && (decl.spelling.starts_with('"') || decl.spelling.starts_with('\''))
         {
@@ -133,8 +136,15 @@ pub(crate) fn rename_edits(
         return Err(format!("cannot rename to `{new_name}`: {conflict}"));
     }
     let mut ranges = rename_ranges(world, symbol);
-    let verilog = verilog_ranges(world, symbol)?;
+    let mut verilog = verilog_ranges(world, symbol)?;
+    // What a Verilog file declares is renamed where the Verilog files name
+    // it too.
+    if let Symbol::Decls(ids) = symbol {
+        verilog.extend(crate::verilog::nav::foreign_ranges(world, ids, new_name)?);
+    }
     if !verilog.is_empty() {
+        // An extended identifier of VHDL (`\x\`) is an escaped one of
+        // Verilog that runs on to the next space: another name.
         let keyword =
             vfl_verilog_syntax::SyntaxKind::keyword(new_name, vfl_verilog_syntax::Standard::Sv2023);
         if new_name.starts_with('\\') || keyword.is_some() {
@@ -144,11 +154,6 @@ pub(crate) fn rename_edits(
             ));
         }
         ranges.extend(verilog);
-    }
-    // What a Verilog file declares is renamed where the Verilog files name
-    // it too.
-    if let Symbol::Decls(ids) = symbol {
-        ranges.extend(crate::verilog::nav::foreign_ranges(world, ids, new_name)?);
         ranges.sort_by_key(|(f, r)| (*f, r.start(), r.end()));
         ranges.dedup();
     }

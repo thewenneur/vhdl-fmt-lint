@@ -221,9 +221,14 @@ fn definitely(unit: &Unit, statement: &SyntaxNode) -> FxHashSet<String> {
             if !full_case(unit, statement) {
                 return FxHashSet::default();
             }
+            // A `default` after items that take every value is never
+            // taken: `default: ;` there leaves nothing unassigned.
+            let never = |item: &SyntaxNode| {
+                has_token(item, K::DEFAULT_KW) && lists_every_value(unit, statement)
+            };
             let mut sets = statement
                 .children()
-                .filter(|n| n.kind() == K::CASE_ITEM)
+                .filter(|n| n.kind() == K::CASE_ITEM && !never(n))
                 .map(|item| {
                     case_item(&item)
                         .1
@@ -314,6 +319,12 @@ pub fn full_case(unit: &Unit, case: &SyntaxNode) -> bool {
     {
         return true;
     }
+    lists_every_value(unit, case)
+}
+
+/// Whether the items of a `case` list every member of the enumeration it
+/// selects on, or every value of its few bits.
+fn lists_every_value(unit: &Unit, case: &SyntaxNode) -> bool {
     let Some(selector) = case_selector(case) else {
         return false;
     };

@@ -140,6 +140,35 @@ endmodule
 }
 
 #[test]
+fn a_default_that_is_never_taken_makes_no_latch() {
+    // What the fix of `style/case-others` writes must not be an error.
+    let text = "module m (input logic [1:0] sel, input logic [7:0] d, output logic [7:0] f);
+    always_comb begin
+        case (sel)
+            2'd0: f = d;
+            2'd1: f = ~d;
+            2'd2: f = d + 1;
+            2'd3: f = d - 1;
+        endcase
+    end
+endmodule
+";
+    check(text, LATCH);
+    let found = super::lint(text, &["style/case-others"]);
+    let fixed = crate::apply_fixes(text, [found[0].1.fix.as_ref().unwrap()]).0;
+    assert!(fixed.contains("default: ;"));
+    check(&fixed, LATCH);
+    // A `default` that some value takes still must assign.
+    check(
+        &fixed.replace("            2'd3: f = d - 1;\n", "").replace(
+            "2'd0: f = d;",
+            "2'd0: f = d; // expect: sema/inferred-latch",
+        ),
+        LATCH,
+    );
+}
+
+#[test]
 fn latches_are_reported_once_per_variable() {
     let text = "module m (input logic a, input logic b, input logic [7:0] d, output logic [7:0] y);
     always @* begin

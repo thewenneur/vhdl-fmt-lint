@@ -990,6 +990,14 @@ pub fn analysis_inputs(project: &vfl_project::Project) -> Vec<vfl_sema::FileInpu
         .collect()
 }
 
+/// Whether two edits cannot both be made: their ranges overlap, or one
+/// inserts at the edge of or inside what the other replaces.
+pub fn edits_overlap(a: TextRange, b: TextRange) -> bool {
+    a.start() < b.end() && b.start() < a.end()
+        || (b.is_empty() && a.contains_inclusive(b.start()))
+        || (a.is_empty() && b.contains_inclusive(a.start()))
+}
+
 /// Applies the fixes' edits to `text`, skipping any that overlap an edit
 /// already applied. Returns the new text and how many fixes were applied.
 pub fn apply_fixes<'a>(text: &str, fixes: impl IntoIterator<Item = &'a Fix>) -> (String, usize) {
@@ -999,13 +1007,7 @@ pub fn apply_fixes<'a>(text: &str, fixes: impl IntoIterator<Item = &'a Fix>) -> 
     let mut edits: Vec<&Edit> = Vec::new();
     let mut applied = 0;
     for fix in fixes {
-        let overlaps = fix.edits.iter().any(|e| {
-            taken.iter().any(|t| {
-                t.start() < e.range.end() && e.range.start() < t.end()
-                    || (e.range.is_empty() && t.contains_inclusive(e.range.start()))
-                    || (t.is_empty() && e.range.contains_inclusive(t.start()))
-            })
-        });
+        let overlaps = (fix.edits.iter()).any(|e| taken.iter().any(|t| edits_overlap(*t, e.range)));
         if overlaps {
             continue;
         }

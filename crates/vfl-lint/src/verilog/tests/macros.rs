@@ -107,17 +107,32 @@ fn a_macro_another_file_defines() {
             "legacy.v",
             "module legacy (input [`WIDTH-1:0] a);\nendmodule\n",
         ),
+        // A file that defines the macro after its use is not the one to
+        // include: the next file that defines it is.
+        (
+            "early.v",
+            "module early (input [`LATE-1:0] a);\nendmodule\n`define LATE 4\n",
+        ),
+        ("late.vh", "`define LATE 2\n"),
     ];
     let found = lint_with(&files, &["verilog/undefined-macro"], "");
-    let found: Vec<_> = (found.iter())
+    let mut found: Vec<_> = (found.iter())
         .map(|(f, _)| (f.file.as_str(), f.message.as_str()))
         .collect();
+    found.sort();
     assert_eq!(
         found,
-        [(
-            "legacy.v",
-            "the macro `WIDTH` is not defined: `defs.vh` defines it: include that file, or \
-             list it in `define_files` of `[verilog]`"
-        )],
+        [
+            (
+                "early.v",
+                "the macro `LATE` is not defined: `late.vh` defines it: include that file, or \
+                 list it in `define_files` of `[verilog]`"
+            ),
+            (
+                "legacy.v",
+                "the macro `WIDTH` is not defined: `defs.vh` defines it: include that file, or \
+                 list it in `define_files` of `[verilog]`"
+            )
+        ],
     );
 }

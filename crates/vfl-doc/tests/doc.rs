@@ -1834,3 +1834,37 @@ fn a_vhdl_entity_instantiated_from_verilog_is_an_entity() {
         "{page}"
     );
 }
+
+#[test]
+fn an_architecture_is_not_of_the_verilog_module_of_its_name() {
+    let (d, _) = loaded(&[
+        (
+            "sub.vhd",
+            "entity sub is end;\narchitecture rtl of sub is begin end;\n",
+        ),
+        (
+            "top.vhd",
+            "entity top is end;\narchitecture rtl of top is\nbegin\n  u_sub : entity work.sub;\n  \
+             p_out : process begin wait; end process;\nend;\n",
+        ),
+        (
+            "top.v",
+            "module top (input a, output y);\n  assign y = a;\nendmodule\n",
+        ),
+    ]);
+    let files = markdown(&d);
+    let pages: Vec<&str> = (files.iter())
+        .filter(|f| f.path.starts_with("work.top") && f.path.ends_with(".md"))
+        .map(|f| f.contents.as_str())
+        .collect();
+    assert_eq!(pages.len(), 2);
+    for page in pages {
+        // The process is on the page of the entity, under its own title.
+        let vhdl = page.contains("p_out");
+        assert_eq!(vhdl, page.contains("### Processes"), "{page}");
+        assert_eq!(vhdl, !page.contains("# Module `top`"), "{page}");
+        assert!(!page.contains("### Always blocks"), "{page}");
+    }
+    let page = file(&files, "work.sub.md");
+    assert!(page.contains("[`top(rtl)`]"), "{page}");
+}

@@ -531,6 +531,9 @@ impl<'a> Server<'a> {
                     continue;
                 }
             }
+            // A file on disk that reads as it did leaves nothing to wait
+            // for: the request is answered now, not at the next message.
+            let waits = waits && self.waits();
             // Meanwhile edits are read and documents formatted, but not
             // past a request that waits: what follows it comes after it.
             if self.queue.is_empty() || waits {
@@ -1462,6 +1465,36 @@ mod tests {
                 && n.params["uri"] == json!(Url::from_file_path(&path).unwrap())))
             .count();
         assert_eq!(count, 1);
+    }
+
+    /// A request that follows the notification of a file that did not
+    /// change is answered, without another message to wake the server.
+    #[test]
+    fn a_request_after_an_unchanged_file_is_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = world::tests::real_dir(dir.path());
+        let path = root.join("a.vhd");
+        std::fs::write(&path, "entity a is\nend entity;\n").unwrap();
+        let (server, client) = Connection::memory();
+        let (_, inbox) = mpsc::channel();
+        let mut server = Server::new(&server, inbox, World::new(&root));
+        server.publish().unwrap();
+        client.receiver.try_iter().for_each(drop);
+
+        let hover = Request::new(
+            7.into(),
+            "textDocument/hover".into(),
+            json!({
+                "textDocument": { "uri": Url::from_file_path(&path).unwrap() },
+                "position": { "line": 0, "character": 7 },
+            }),
+        );
+        let events = vec![watched(&[(&path, 2)]), Message::Request(hover)];
+        let messages = step(&mut server, &client, events);
+        assert!(
+            (messages.iter()).any(|m| matches!(m, Message::Response(r) if r.id == 7.into())),
+            "{messages:?}"
+        );
     }
 
     /// Library folders outside the root are watched too, and their new

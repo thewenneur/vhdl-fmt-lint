@@ -59,10 +59,42 @@ impl VerilogFile {
         standard: VerilogStandard,
         documents: Documents,
     ) -> Self {
-        let parse = with_verilog_documents(&path, config, root, standard, documents, |options| {
-            vfl_verilog_syntax::parse_expanded(&text, options)
-        });
-        // What the file declares is read with its macros expanded.
+        let whole = config.verilog.full();
+        Self::parsed(
+            path, text, encoding, config, root, standard, documents, whole,
+        )
+    }
+
+    /// With `whole`, the file is also parsed with its macros expanded, as
+    /// what checks or documents its code needs. Without, it is read for
+    /// the modules VHDL instantiates: one tree, as written, is enough,
+    /// and a project of many Verilog files loads as fast as it did
+    /// before macros were expanded.
+    #[allow(clippy::too_many_arguments)]
+    fn parsed(
+        path: PathBuf,
+        text: String,
+        encoding: Encoding,
+        config: &Config,
+        root: &Path,
+        standard: VerilogStandard,
+        documents: Documents,
+        whole: bool,
+    ) -> Self {
+        let parse =
+            with_verilog_documents(
+                &path,
+                config,
+                root,
+                standard,
+                documents,
+                |options| match whole {
+                    true => vfl_verilog_syntax::parse_expanded(&text, options),
+                    false => vfl_verilog_syntax::parse_with(&text, options),
+                },
+            );
+        // What the file declares is read with its macros expanded, when
+        // they are.
         let (modules, binds) = summary::summary_of(&parse);
         let modules: Arc<[Module]> = modules.into();
         let summary = file_summary(&modules, &binds, &parse, standard);
@@ -79,15 +111,21 @@ impl VerilogFile {
         }
     }
 
-    /// Reads, decodes and parses a file.
+    /// Reads, decodes and parses a file; with its macros expanded with
+    /// `[verilog]` `mode = "full"`, or when `whole` asks for it.
     pub fn read(
         path: PathBuf,
         config: &Config,
         root: &Path,
         standard: VerilogStandard,
+        whole: bool,
     ) -> std::io::Result<Self> {
         let (text, encoding) = decode(std::fs::read(&path)?);
-        Ok(Self::new(path, text, encoding, config, root, standard))
+        let whole = whole || config.verilog.full();
+        let documents: Documents = &|_| None;
+        Ok(Self::parsed(
+            path, text, encoding, config, root, standard, documents, whole,
+        ))
     }
 }
 

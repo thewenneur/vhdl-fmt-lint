@@ -41,7 +41,9 @@ pub struct Found {
 /// analyzed with them and not linted.
 pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Found, Finding)> {
     let root = Path::new("/project");
-    let config = Config::default();
+    // The files a rule checks are read whole, as with `mode = "full"`.
+    let mut config = Config::default();
+    config.verilog.mode = vfl_config::VerilogMode::Full;
     let (vhdl, files): (Vec<_>, Vec<_>) = files.iter().partition(|(n, _)| n.ends_with(".vhd"));
     let files = files.as_slice();
     let vhdl = vhdl

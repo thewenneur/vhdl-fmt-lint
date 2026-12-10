@@ -1801,6 +1801,27 @@ before the `case`. A `case` is taken as complete when it is `unique` or `priorit
 `full_case` synthesis directive (`(* full_case *)` or `// synopsys full_case`), lists every
 member of an enumeration, or lists every value of a selector of up to 12 bits.
 
+### `verilog/casex`
+
+A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
+selector alike: a selector that is unknown in simulation takes the first item, and the
+simulation shows a value the hardware may not have. `casez` with `?` in the items says the
+same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
+
+### `verilog/defparam`
+
+A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
+instance does not show its own configuration, and the standard lists it for removal. Give
+the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
+
+### `verilog/empty-statement`
+
+A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
+an empty statement and changes nothing, but it is often what is left of an edit. The `;`
+after a macro use is not reported, as the macro may be the whole statement, and neither is
+the one that stands for the body of an `if` or a loop. The fix removes it, with its line
+when it is alone on it.
+
 ## `style`
 
 These rules look at one file's text and syntax tree (`style/identifier-case` and
@@ -2320,27 +2341,6 @@ convention's case (`dataValid` becomes `s_data_valid` for `{ prefix = "s_", case
 "snake" }`). There is none when no such name matches the `pattern`, or when the new name
 would clash with another declaration.
 
-### `verilog/casex`
-
-A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
-selector alike: a selector that is unknown in simulation takes the first item, and the
-simulation shows a value the hardware may not have. `casez` with `?` in the items says the
-same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
-
-### `verilog/defparam`
-
-A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
-instance does not show its own configuration, and the standard lists it for removal. Give
-the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
-
-### `verilog/empty-statement`
-
-A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
-an empty statement and changes nothing, but it is often what is left of an edit. The `;`
-after a macro use is not reported, as the macro may be the whole statement, and neither is
-the one that stands for the body of an `if` or a loop. The fix removes it, with its line
-when it is alone on it.
-
 ## Verilog and SystemVerilog
 
 With `[verilog]` `mode = "full"` (see [configuration.md](configuration.md#verilog)),
@@ -2365,7 +2365,7 @@ reported, and the rules that need a module do not run on it.
 | [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. A method called on a queue, an array or an object may change it (`q.push_back(x)`, `q.delete`), unless it is one of the built-in ones that only read (`size`, `exists`, `find`, `xor`, `unique`, the `next` of an enumeration, ...). Not reported in a module that uses a macro nothing defines as an item or includes a file. |
 | [`sema/unused-variable`](#semaunused-variable), [`sema/unused-constant`](#semaunused-constant), [`sema/unused-subprogram`](#semaunused-subprogram), [`sema/unused-use`](#semaunused-use) | A genvar, a `localparam`, a function or task, and an `import` of a module that nothing in it uses; for a `typedef` see [`verilog/unused-type`](#verilogunused-type). Those of a package or an interface are not reported, as other files use them; with its `public` option `sema/unused-subprogram` looks for calls of a package's functions and tasks in every Verilog file. An `import` is not reported when the package is not in the project or exports what it imports. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
-| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
+| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. A `default` after items that list every value is never taken, so `default: ;` there is no path. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
 | [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. The width of a port sized by a parameter of its module (`input [W-1:0] d`) is computed with the values the instance gives, and with the defaults for the others; not for an instance a `defparam` of the module names. A connection of an array of instances (`sub u [3:0] (...)`) may have the width of the port or that of the ports of all the instances. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
 | [`sema/missing-reset`](#semamissing-reset), [`sema/mixed-reset`](#semamixed-reset), [`sema/reset-polarity`](#semareset-polarity) | Clocked blocks with a reset: asynchronous in the event list, synchronous as the first `if` assigning constants. |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state), [`sema/fsm-stuck-state`](#semafsm-stuck-state) | A `case` on a variable of an enumeration, or on one whose labels are parameters (`localparam IDLE = 0`). |

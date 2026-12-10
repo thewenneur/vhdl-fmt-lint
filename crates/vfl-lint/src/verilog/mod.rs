@@ -230,6 +230,13 @@ pub struct Project<'a> {
     included: FxHashSet<PathBuf>,
     /// Every name a file calls, gathered when a rule first asks.
     called: OnceLock<FxHashSet<String>>,
+    /// The files by file name, in order, built when an include is first
+    /// looked up: a scan of every file for each include of each file is
+    /// what a refresh after an edit must not cost.
+    by_name: OnceLock<FxHashMap<std::ffi::OsString, Vec<usize>>>,
+    /// The first two files that define each macro, built when a definer
+    /// is first looked up.
+    definers: OnceLock<FxHashMap<String, (usize, Option<usize>)>>,
     /// A hash of what every file sees: the globals and the units.
     shared: u64,
 }
@@ -380,6 +387,8 @@ impl<'a> Project<'a> {
             duplicates,
             included,
             called: OnceLock::new(),
+            by_name: OnceLock::new(),
+            definers: OnceLock::new(),
             shared: hasher.finish(),
         }
     }
@@ -393,10 +402,27 @@ impl<'a> Project<'a> {
     /// The first file, other than the one at `path`, that defines the
     /// macro `name`.
     fn definer(&self, path: &Path, name: &str) -> Option<&Path> {
-        let defines = |e: &Exports| e.defined.binary_search_by(|d| d.as_str().cmp(name)).is_ok();
-        (self.files.iter())
-            .find(|(file, exports)| file != path && defines(exports))
-            .map(|(file, _)| file.as_path())
+        let definers = self.definers.get_or_init(|| {
+            let mut definers: FxHashMap<String, (usize, Option<usize>)> = FxHashMap::default();
+            for (index, (_, exports)) in self.files.iter().enumerate() {
+                for name in &exports.defined {
+                    definers
+                        .entry(name.clone())
+                        .and_modify(|(first, second)| {
+                            if *first != index {
+                                second.get_or_insert(index);
+                            }
+                        })
+                        .or_insert((index, None));
+                }
+            }
+            definers
+        });
+        let &(first, second) = definers.get(name)?;
+        let file = |index: usize| self.files[index].0.as_path();
+        Some(file(first))
+            .filter(|file| *file != path)
+            .or_else(|| second.map(file))
     }
 
     /// What the package or interface `name` declares, when one unit of
@@ -413,8 +439,17 @@ impl<'a> Project<'a> {
             return None;
         }
         let wanted = Path::new(name);
-        self.files
-            .iter()
+        let by_name = self.by_name.get_or_init(|| {
+            let mut by_name: FxHashMap<std::ffi::OsString, Vec<usize>> = FxHashMap::default();
+            for (index, (path, _)) in self.files.iter().enumerate() {
+                if let Some(name) = path.file_name() {
+                    by_name.entry(name.to_owned()).or_default().push(index);
+                }
+            }
+            by_name
+        });
+        (by_name.get(wanted.file_name()?)?.iter())
+            .map(|&index| &self.files[index])
             .find(|(path, _)| path.ends_with(wanted))
             .map(|(_, e)| &**e)
     }

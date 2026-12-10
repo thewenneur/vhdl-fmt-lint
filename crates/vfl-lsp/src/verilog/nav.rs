@@ -226,10 +226,23 @@ fn field_names(fields: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     declarators.filter_map(|d| scope::name_token(&d))
 }
 
+/// The token that starts at or holds `offset`, found by a binary search
+/// among the children at each level: `token_at_offset` builds every child
+/// it passes over, which a search of each name of a long file cannot pay.
+fn token_at(root: &SyntaxNode, offset: TextSize) -> Option<SyntaxToken> {
+    let mut node = root.clone();
+    loop {
+        match node.child_or_token_at_range(TextRange::at(offset, 1.into()))? {
+            rowan::NodeOrToken::Node(child) => node = child,
+            rowan::NodeOrToken::Token(token) => return Some(token),
+        }
+    }
+}
+
 /// The member of a `struct` or a `union` whose name is at `range`: its
 /// declaration and its declarator.
 fn field_at(root: &SyntaxNode, range: TextRange) -> Option<(SyntaxNode, SyntaxNode)> {
-    let token = root.token_at_offset(range.start()).right_biased()?;
+    let token = token_at(root, range.start())?;
     let declarator = token.parent()?.parent()?;
     let member = declarator.parent()?;
     let field = token.text_range() == range
@@ -969,7 +982,7 @@ impl<'w> Nav<'w> {
                 }
             });
             for range in inactive {
-                let token = source.root.token_at_offset(range.start()).right_biased();
+                let token = token_at(&source.root, range.start());
                 let Some(anchor) = token.and_then(|t| t.parent()) else {
                     continue;
                 };
@@ -1018,7 +1031,7 @@ impl<'w> Nav<'w> {
                 }
             });
             for (range, used) in made {
-                if let Some(token) = root.token_at_offset(range.start()).right_biased() {
+                if let Some(token) = token_at(&root, range.start()) {
                     let entry = out.entry(used.start()).or_insert((used, Vec::new()));
                     entry.1.push(token);
                 }
@@ -1166,7 +1179,7 @@ impl<'w> Nav<'w> {
                     found.push(range);
                 }
             });
-            let token = |range: TextRange| root.token_at_offset(range.start()).right_biased();
+            let token = |range: TextRange| token_at(root, range.start());
             found.into_iter().filter_map(token).collect::<Vec<_>>()
         };
         let files = match within {
@@ -1806,7 +1819,7 @@ impl<'w> Nav<'w> {
                     if unknown || !scope::is_ident(kind) || ident_text(text) != name {
                         return;
                     }
-                    let token = root.token_at_offset(at.start()).right_biased();
+                    let token = token_at(&root, at.start());
                     let parent = token.as_ref().and_then(|t| t.parent());
                     let selects = parent.is_some_and(|p| p.kind() == K::FIELD_EXPR || is_key(&p));
                     unknown = selects && token.is_some_and(|t| self.resolve(f, &t).is_none());
@@ -2217,7 +2230,13 @@ pub(crate) fn sites(world: &World, ids: &[DeclId], declarations: bool) -> Vec<Si
     }
     let nav = Nav::new(world);
     let mut out = Vec::new();
-    for symbol in ids.iter().filter_map(|id| nav.symbol_of(*id)) {
+    // What a Verilog file declares is looked for in the Verilog files with
+    // `mode = "full"` only.
+    let read = |symbol: &Symbol| match symbol {
+        Symbol::Decl(file, _) => world.verilog_features(&verilog[*file].path),
+        _ => true,
+    };
+    for symbol in ids.iter().filter_map(|id| nav.symbol_of(*id).filter(read)) {
         let found = nav.occurrences(&symbol, None).into_iter();
         out.extend(
             found
@@ -2242,7 +2261,7 @@ pub(crate) fn left_out(world: &World, ids: &[DeclId]) -> Vec<(FileId, TextRange)
     for symbol in ids.iter().filter_map(|id| nav.symbol_of(*id).filter(vhdl)) {
         for found in nav.occurrences(&symbol, None) {
             let root = &nav.file(found.file).root;
-            let token = root.token_at_offset(found.range.start()).right_biased();
+            let token = token_at(root, found.range.start());
             let file = world.analysis.file_id(&verilog[found.file].path);
             if let (Some(file), Some(K::INACTIVE)) = (file, token.map(|t| t.kind())) {
                 out.push((file, found.range));
@@ -2250,6 +2269,22 @@ pub(crate) fn left_out(world: &World, ids: &[DeclId]) -> Vec<(FileId, TextRange)
         }
     }
     out
+}
+
+/// Why the declaration `id` of the analysis is not renamed, when a
+/// Verilog file declares it and the Verilog files are read for their
+/// modules only (without `[verilog]` `mode = "full"`): nothing changes
+/// them then.
+pub(crate) fn unread(world: &World, id: DeclId) -> Option<String> {
+    let decl = world.analysis.decl(id)?;
+    let path = &world.analysis.files()[decl.file as usize].path;
+    if world.is_vhdl(decl.file) || world.verilog_features(path) {
+        return None;
+    }
+    let name = &decl.spelling;
+    Some(format!(
+        "`{name}` is declared in a Verilog file, which renaming does not change"
+    ))
 }
 
 /// What renaming the declarations `ids` of the analysis to `new_name`
@@ -2267,6 +2302,9 @@ pub(crate) fn foreign_ranges(
     let mut out = Vec::new();
     let mut nav = None;
     for id in ids.iter().filter(foreign) {
+        if let Some(refused) = unread(world, *id) {
+            return Err(refused);
+        }
         let nav = nav.get_or_insert_with(|| Nav::new(world));
         // A name a macro makes, or one nothing here resolves.
         let symbol = nav.symbol_of(*id).ok_or_else(|| {
