@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use vfl_config::{Config, VerilogConfig, VerilogStandard};
+use vfl_config::{Config, VerilogStandard};
 use vfl_fmt::FormatError;
 use vfl_lint::report::Format;
 use vfl_project::{
@@ -24,7 +24,11 @@ use vfl_project::{
 };
 
 #[derive(Parser)]
-#[command(name = "vfl", version, about = "VHDL formatter and linter")]
+#[command(
+    name = "vfl",
+    version,
+    about = "VHDL, Verilog and SystemVerilog formatter and linter"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -533,18 +537,13 @@ enum Language {
     Skipped,
 }
 
-/// The language of the file at `path`, by its extension. The first Verilog
-/// file says, once, that Verilog support is in progress; the first skipped
-/// one, how to turn it on.
+/// The language of the file at `path`, by its extension. The first skipped
+/// Verilog file says, once, how to turn it on.
 fn language(config: &Config, path: &Path) -> Language {
-    static IN_PROGRESS: std::sync::Once = std::sync::Once::new();
     static SKIPPED: std::sync::Once = std::sync::Once::new();
     match verilog_standard(config, path) {
         None => Language::Vhdl,
-        Some(standard) if config.verilog.full() => {
-            IN_PROGRESS.call_once(|| eprintln!("warning: {}", VerilogConfig::IN_PROGRESS));
-            Language::Verilog(standard)
-        }
+        Some(standard) if config.verilog.full() => Language::Verilog(standard),
         Some(_) => {
             SKIPPED.call_once(|| {
                 eprintln!(

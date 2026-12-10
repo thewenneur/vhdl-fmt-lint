@@ -92,7 +92,7 @@ are ready, and are dropped if the file changed in the meantime.
 - **Verilog and SystemVerilog**: set by `mode` under `[verilog]` in `vfl.toml` (see
   [configuration](../../docs/configuration.md#verilog)). By default (`mode = "names"`),
   VHDL that instantiates their modules resolves their ports and
-  parameters. With `mode = "full"`, which is in progress and says so once in a message,
+  parameters. With `mode = "full"`,
   `.v`, `.sv` and their header files are also formatted (as a whole, a selection, on save
   or as you type), their syntax errors and lint findings are shown as you type, their
   names are colored by meaning, **Go to symbol in file** lists their modules, ports,

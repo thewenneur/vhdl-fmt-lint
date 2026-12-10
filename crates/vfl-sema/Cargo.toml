@@ -1,6 +1,6 @@
 [package]
 name = "vfl-sema"
-description = "Incremental semantic analysis of VHDL designs"
+description = "Incremental semantic analysis of VHDL, Verilog and SystemVerilog designs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

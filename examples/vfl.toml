@@ -1,7 +1,17 @@
 # Each folder of config/ is a lesson and a project of its own (its vfl.toml has
-# `root = true`), so the project here is uart/ alone: `vfl lint` run in this
-# directory checks the UART design, not the before/after copies of the lessons.
+# `root = true`), and so is mixed/, a VHDL design with a SystemVerilog block. The
+# project here is uart/ alone: `vfl lint` run in this directory checks the UART
+# design, not the before/after copies of the lessons.
 root = true
 
 [project]
-exclude = ["config/"]
+exclude = ["config/", "mixed/"]
+
+# The UART design is VHDL only. A project with Verilog or SystemVerilog files
+# sets how much vfl does with them (see mixed/vfl.toml and docs/configuration.md):
+#
+# [verilog]
+# mode = "full"                # "names" (default): only what VHDL instantiates; "off": nothing
+# include_dirs = ["include"]   # where `include files are looked for
+# defines = ["SYNTHESIS", "WIDTH=8"]
+# define_files = ["rtl/defines.vh"] # `defines every file sees, as if it included them

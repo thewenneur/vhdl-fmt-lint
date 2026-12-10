@@ -16,7 +16,9 @@ the language server work.
 - Measurably better than rust_hdl (`vhdl_ls`) on speed, memory, correctness and features.
 
 Non-goals for now: simulation, elaboration of generate loops with arbitrary generics.
-Verilog and SystemVerilog support is being added in phases (see below).
+Of Verilog and SystemVerilog, the synthesizable subset is supported (see below); what only
+verification uses (classes, covergroups, properties, sequences, constraints) is parsed
+and left alone.
 
 ## Architecture
 
@@ -649,7 +651,10 @@ and far fewer false errors, with zero configuration.
        without the VHDL analysis; hover, definitions, references and rename resolve a
        name with the scopes of the lint rules, one file at a time, and find its uses by
        looking only in the files that spell it (done).
-    4. Lint rules and semantic checks for the synthesizable subset.
+    4. Lint rules and semantic checks for the synthesizable subset, with the
+       preprocessor (includes, macros with arguments, the include directories and
+       macros of the tool files) and completion, signature help, inlay hints and the
+       hierarchies in the language server (done).
 
     Files are dispatched by extension when the project is collected; a project without
     Verilog files never runs Verilog code.

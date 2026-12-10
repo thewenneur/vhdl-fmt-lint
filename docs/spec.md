@@ -122,7 +122,9 @@ A comment applies to the module, interface or package, a parameter, a port, a
 declaration, an `always` block, an instance or another statement, as in VHDL. The body of
 a module stands for its one architecture, its `always` blocks for the processes
 (`initial` blocks are left out), and the size of a port follows its `typedef`, `enum`
-and packed `struct` and `union` types.
+and packed `struct` and `union` types. A requirement of a module can be verified by a
+VHDL testbench and the other way round, as in
+[examples/mixed](../examples/mixed/spec/index.md).
 
 A `/* */` comment of several lines may have a tag on any of its lines, also after a `*`
 that starts each line; the text of a tag runs to the next tag or the end of the comment:

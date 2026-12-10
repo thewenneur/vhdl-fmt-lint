@@ -28,6 +28,28 @@ endmodule
 }
 
 #[test]
+fn iterators_of_array_methods() {
+    check(
+        "module m (output int n);
+    int q [$];
+    int r [$];
+    initial begin
+        q.push_back(1);
+        r = q.find(x) with (x > 3);
+        r = q.find(x) with (item > 3); // expect: sema/unresolved-name
+        r = q.find with (x > 3); // expect: sema/unresolved-name
+        n = q.sum(y) with (y + y.index) + r.size();
+        q.sort(z) with (z);
+        // Without a `with` clause it is an argument like any other.
+        r = q.find(w); // expect: sema/unresolved-name
+    end
+endmodule
+",
+        &["sema/unresolved-name"],
+    );
+}
+
+#[test]
 fn names_from_packages_and_other_files() {
     check_files(
         &[
@@ -148,6 +170,62 @@ fn signals_never_used_read_or_driven() {
 endmodule
 ",
         USAGE,
+    );
+}
+
+#[test]
+fn methods_change_what_they_are_called_on() {
+    check(
+        "module m (output int n);
+    int filled [$];
+    int cleared [$];
+    int grid [2][$];
+    int empty [$]; // expect: sema/undriven-signal
+    string text; // expect: sema/undriven-signal
+    initial begin
+        filled.push_back(1);
+        cleared.delete;
+        grid[0].push_front(2);
+        n = filled.size() + cleared.size() + grid[1].size() + empty.size() + text.len();
+    end
+endmodule
+",
+        USAGE,
+    );
+    // Those spelled like a keyword, and those of an enumeration, only read.
+    check(
+        "module m (output logic [7:0] n);
+    typedef enum logic [1:0] {IDLE, RUN} state_e;
+    logic [7:0] a_xor [4]; // expect: sema/undriven-signal
+    logic [7:0] a_and [4]; // expect: sema/undriven-signal
+    logic [7:0] a_or [4]; // expect: sema/undriven-signal
+    logic [7:0] a_uniq [4]; // expect: sema/undriven-signal
+    logic [7:0] sorted [4];
+    logic [7:0] tmp [$];
+    state_e state; // expect: sema/undriven-signal
+    initial begin
+        sorted.rsort();
+        tmp = a_uniq.unique();
+        n = a_xor.xor() + a_and.and() + a_or.or() + 8'(state.next()) + tmp[0] + sorted[0];
+    end
+endmodule
+",
+        USAGE,
+    );
+}
+
+#[test]
+fn values_given_to_a_class_are_used() {
+    check(
+        "module m;
+    localparam time TA = 2ns;
+    localparam time TT = 8ns; // expect: sema/unused-constant
+    typedef pkg::driver #(.TA(TA)) driver_t;
+    driver_t driver;
+    initial driver = new();
+endmodule
+",
+        &["sema/unused-constant"],
     );
 }
 

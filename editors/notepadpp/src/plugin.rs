@@ -1125,7 +1125,8 @@ extern "C" fn cmd_about() {
             npp(),
             &format!(
                 "vfl {} for Notepad++\n\
-                 VHDL formatter, linter, navigation and code assistance.\n\n\
+                 VHDL, Verilog and SystemVerilog formatter, linter, navigation \
+                 and code assistance.\n\n\
                  Settings come from vfl.toml, found like the vfl command does; \
                  without one, from the lint preset and format style in this menu.\n\n\
                  https://github.com/thewenneur/vhdl-fmt-lint",
@@ -1405,7 +1406,6 @@ struct Linted {
     /// Ranges to color, with the index of their color in [`NameColor::ALL`].
     names: Vec<(usize, usize, usize)>,
     config_errors: Vec<String>,
-    notices: Vec<String>,
     delay: u32,
 }
 
@@ -1451,7 +1451,6 @@ fn lint(engine: &mut Engine, path: Option<&Path>, buffer: &BufferText, colors: b
         problems,
         names,
         config_errors: output.config_errors,
-        notices: output.notices,
         delay: engine.lint_delay_ms(path).unwrap_or(LINT_DELAY_MS),
     }
 }
@@ -1472,25 +1471,12 @@ fn show_lint(here: Here, trigger: Trigger, linted: Linted) {
         problems,
         names,
         config_errors,
-        notices,
         ..
     } = linted;
     quietly(sci, || show_problems(sci, view, id, &problems));
     show_name_colors(sci, id, here.edits, names);
     let count = problems.len();
     with(|s| s.problems.borrow_mut().insert(id, problems));
-
-    // Each notice once, like the language server.
-    let new: Vec<String> = with(|s| {
-        let mut shown = s.shown_errors.borrow_mut();
-        notices
-            .into_iter()
-            .filter(|n| shown.insert(n.clone()))
-            .collect()
-    });
-    if !new.is_empty() {
-        message_box(npp(), &new.join("\n\n"), MB_ICONWARNING);
-    }
 
     if trigger != Trigger::Command {
         // Show each configuration error once, like the language server.

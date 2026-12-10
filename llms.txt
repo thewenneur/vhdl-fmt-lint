@@ -1,6 +1,6 @@
 # vfl
 
-> VHDL (and Verilog/SystemVerilog) formatter, linter and language server in Rust. One binary, `vfl`; settings in an optional `vfl.toml` at the project root.
+> VHDL, Verilog and SystemVerilog formatter, linter and language server in Rust. One binary, `vfl`; settings in an optional `vfl.toml` at the project root.
 
 To create or change a project's `vfl.toml`, read docs/ai.md first: it says how to inspect the project, what to write and how to check the result.
 
@@ -15,4 +15,5 @@ To create or change a project's `vfl.toml`, read docs/ai.md first: it says how t
 ## Optional
 
 - [Configuration guide by example](examples/config/README.md): one folder per topic, with before/after code
+- [Mixed-language example](examples/mixed/README.md): a VHDL design with a SystemVerilog block, `[verilog]` `mode = "full"`, `include_dirs` and `defines`
 - [Editors](docs/editors.md): editor integrations and their settings

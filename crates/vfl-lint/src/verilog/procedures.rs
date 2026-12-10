@@ -424,6 +424,14 @@ fn assignments_of(body: &SyntaxNode, kind: K) -> impl Iterator<Item = SyntaxNode
 /// Non-blocking assignments in a combinational block.
 fn assignments(procedure: &Procedure, body: &SyntaxNode, kind: K, out: &mut Vec<Finding>) {
     for assign in assignments_of(body, kind) {
+        // `y <= #5 a;` models a wire that delays every change of `a`, which
+        // `=` would not.
+        if assign
+            .children()
+            .any(|c| matches!(c.kind(), K::DELAY | K::EVENT_CONTROL))
+        {
+            continue;
+        }
         let Some(operator) = tokens(&assign).find(|t| t.kind() == K::LTE) else {
             continue;
         };

@@ -1,15 +1,16 @@
 # vhdl-fmt-lint
 
-A fast, fully configurable VHDL formatter, linter and language server, in pure Rust.
+A fast, fully configurable VHDL, Verilog and SystemVerilog formatter, linter and language
+server, in pure Rust.
 
 - **Formatter**: every rule configurable, including column alignment of ports, generics,
   assignments, associations, declarations and comments. Idempotent and token-preserving.
   Formats a whole file, a range of lines, or the line you just typed.
-- **Linter**: 58 rules with autofixes: syntax, name resolution and type checking across the
-  whole project, unused objects, width mismatches, inferred latches, clock domain
-  crossings, design checks (missing or mixed resets, reset polarity, open inputs, `inout`
-  ports used one way, unreachable or stuck state machine states), naming conventions and
-  style. `recommended` and `strict` presets, every rule configurable.
+- **Linter**: nearly 200 rules, many with autofixes: syntax, name resolution and type
+  checking across the whole project, unused objects, width mismatches, inferred latches,
+  clock domain crossings, design checks (missing or mixed resets, reset polarity, open
+  inputs, `inout` ports used one way, unreachable or stuck state machine states), naming
+  conventions and style. `recommended` and `strict` presets, every rule configurable.
 - **FPGA vendor files**: Quartus settings (`.qsf`, `.qip`), SDC and Vivado XDC constraints,
   Vivado Tcl scripts, Microchip Libero and Lattice Radiant physical constraints (`.pdc`,
   `.ldc`), Lattice Diamond preferences (`.lpf`) and Gowin constraints (`.cst`) are linted too: syntax, misspelled commands, options, assignment
@@ -46,20 +47,24 @@ A fast, fully configurable VHDL formatter, linter and language server, in pure R
 - **Zero config**: the project root, sources and libraries are discovered from the code.
   No library list to maintain.
 - **VHDL-2008**, **VHDL-93** and **VHDL-2019**.
-- **Verilog and SystemVerilog** (in progress): by default (`[verilog]`
+- **Verilog and SystemVerilog**: by default (`[verilog]`
   `mode = "names"`), VHDL resolves the Verilog modules it instantiates and nothing else
   is done with them; with `mode = "full"`, `vfl check` parses Verilog-1995 to 2005 and
   SystemVerilog-2005 to 2023 files with a lossless, error-tolerant parser that follows
-  `` `ifdef `` branches, `vfl fmt` formats them with the same settings and alignment as
-  VHDL, and `vfl lint` checks them: undeclared and implicit nets, unused and undriven
-  signals, blocking assignments in clocked blocks, latches, incomplete sensitivity lists,
-  missing `default`s, multiple drivers, widths, resets, state machines and instance
-  connections. In the editor they get diagnostics, formatting, an outline, folding,
-  semantic highlighting, hover, go to definition, find references and rename. In mixed
-  projects, VHDL instantiates Verilog modules like
-  entities: port maps are checked, hover, go to definition, references and rename cross
-  languages, and the
-  generated documentation and diagrams include the modules.
+  `` `ifdef `` branches, includes and macros, `vfl fmt` formats them with the same
+  settings and alignment as VHDL, and `vfl lint` checks them: undeclared and implicit
+  nets, unused and undriven signals, blocking assignments in clocked blocks, latches,
+  incomplete sensitivity lists, missing `default`s, multiple drivers, widths, resets,
+  state machines, clock domain crossings, instance connections, missing includes and
+  undefined macros, and naming conventions. In the editor they get diagnostics with quick
+  fixes, formatting, an outline, folding, semantic highlighting, hover, completion,
+  signature help, inlay hints, go to definition, find references, rename and the call
+  and design hierarchies. In mixed projects, VHDL instantiates Verilog modules like
+  entities and Verilog instantiates VHDL entities: port maps are checked, hover, go to
+  definition, references and rename cross languages, and the generated documentation,
+  specifications and diagrams include the modules. The synthesizable subset is what is
+  checked: classes, covergroups, properties, sequences and constraints are read and left
+  alone. See [examples/mixed](examples/mixed/README.md) for a VHDL design with a SystemVerilog block.
 
 Status: early development; see the [changelog](CHANGELOG.md) for what each release brings.
 
@@ -164,7 +169,7 @@ vim.lsp.enable("vfl")
 ```sh
 vfl project            # show the root, the sources and why each is in its library
 vfl config show        # show the effective configuration and where it came from
-vfl check [paths]      # report syntax errors
+vfl check [paths]      # report syntax errors (Verilog files: with [verilog] mode = "full")
 vfl fmt [--check] ...  # format in place, or list the files that would change
 vfl fmt -              # format standard input to standard output
 vfl fmt --lines 10:20 f.vhd  # format only those lines (and the statements around them)

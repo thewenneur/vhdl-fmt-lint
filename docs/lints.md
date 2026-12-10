@@ -1680,7 +1680,9 @@ after assigning it.
 
 A combinational block assigns with `<=`. The block does not see its own assignments until it
 runs again, so a value read after being assigned is stale, and simulation can loop through
-extra delta cycles.
+extra delta cycles. An assignment with a delay or an event before its value
+(`y <= #5 a;`) is not reported: it models a wire that delays every change, which `=`
+would not.
 
 Fix (unsafe): replaces `<=` with `=`.
 
@@ -1996,7 +1998,8 @@ Comments that no longer match the code: a header line before the first unit that
 file (`-- File: uart_rx.vhd`) other than this one, or a unit (`-- Entity: uart_rx`) the file
 does not declare, usually a copy left unchanged or a rename; and a
 [`@verifies`](spec.md) comment naming a requirement no `@req` comment of the project
-defines. The tags are those of `[doc.spec]`.
+defines, in a VHDL file or in a comment of a Verilog one. The tags are those of
+`[doc.spec]`.
 
 ```vhdl
 -- File: uart_rx.vhd       (in uart_tx.vhd)
@@ -2359,7 +2362,7 @@ reported, and the rules that need a module do not run on it.
 | [`sema/duplicate-unit`](#semaduplicate-unit) | Two modules, interfaces, programs or primitives of one library with the same name, in one file or in two, or two packages: which one an instance or an import gets depends on the order the files are compiled in. Each is reported, with where the others are. |
 | [`sema/read-only-target`](#semaread-only-target) | An assignment to an input port, a parameter or `localparam`, a genvar in a procedure, or a net (`wire`) in a procedure. |
 | [`sema/duplicate-declaration`](#semaduplicate-declaration) | A name declared twice in one scope. `output q; reg q;` declares one port. |
-| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. Not reported in a module that uses a macro nothing defines as an item or includes a file. |
+| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. A method called on a queue, an array or an object may change it (`q.push_back(x)`, `q.delete`), unless it is one of the built-in ones that only read (`size`, `exists`, `find`, `xor`, `unique`, the `next` of an enumeration, ...). Not reported in a module that uses a macro nothing defines as an item or includes a file. |
 | [`sema/unused-variable`](#semaunused-variable), [`sema/unused-constant`](#semaunused-constant), [`sema/unused-subprogram`](#semaunused-subprogram), [`sema/unused-use`](#semaunused-use) | A genvar, a `localparam`, a function or task, and an `import` of a module that nothing in it uses; for a `typedef` see [`verilog/unused-type`](#verilogunused-type). Those of a package or an interface are not reported, as other files use them; with its `public` option `sema/unused-subprogram` looks for calls of a package's functions and tasks in every Verilog file. An `import` is not reported when the package is not in the project or exports what it imports. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
 | [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |

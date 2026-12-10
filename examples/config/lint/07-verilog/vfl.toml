@@ -1,0 +1,14 @@
+root = true # a project of its own, apart from the other examples
+
+[project]
+exclude = ["after.sv"] # keep the two copies of the example from clashing
+
+# Verilog and SystemVerilog files are linted only with mode = "full".
+[verilog]
+mode = "full"
+
+[lint.rules]
+"verilog/case-default" = "warn"          # off in "recommended"
+"verilog/blocking-in-clocked" = "error"  # "warn" in every preset
+"naming/module" = { case = "snake" }     # modules, interfaces and programs
+"naming/parameter" = { case = "upper" }

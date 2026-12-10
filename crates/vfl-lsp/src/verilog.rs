@@ -1643,10 +1643,9 @@ d port readonly in
     #[test]
     fn verilog_features_follow_the_mode() {
         let bad = "module m;\n  assign a = ;\nendmodule\n";
-        // In full: everything, and a notice that it is in progress.
+        // In full: everything.
         let (_dir, _, world) = world_in(bad, "full");
         assert!(!crate::handlers::diagnostics(&world).is_empty());
-        assert_eq!(world.notices, [vfl_config::VerilogConfig::IN_PROGRESS]);
         // Names only, or off: nothing in the Verilog file itself.
         for mode in ["names", "off"] {
             let (_dir, path, mut world) = world_in(TEXT, mode);
@@ -1693,7 +1692,6 @@ d port readonly in
             );
             assert!(edits.as_array().is_none_or(Vec::is_empty), "{mode} {edits}");
             world.refresh();
-            assert!(world.notices.is_empty(), "{mode}");
             let (_dir, _, world) = world_in(bad, mode);
             assert!(crate::handlers::diagnostics(&world).is_empty(), "{mode}");
         }

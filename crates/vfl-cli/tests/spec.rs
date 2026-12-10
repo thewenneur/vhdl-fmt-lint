@@ -158,33 +158,38 @@ title = \"Counter\"\n";
     );
 }
 
-/// The specification committed in `examples/uart/spec` matches what
-/// `vfl spec` writes now. To update it: `cd examples/uart && vfl spec .`.
+/// The specification committed in `examples/uart/spec` and
+/// `examples/mixed/spec` matches what `vfl spec` writes now. To update it:
+/// `cd examples/uart && vfl spec .`.
 #[test]
-fn uart_example_spec_is_up_to_date() {
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/uart");
-    let out = tempfile::tempdir().unwrap();
-    let (ok, _, err) = vfl(&example, &["spec", ".", "-o", out.path().to_str().unwrap()]);
-    assert!(ok, "{err}");
-    let committed = example.join("spec");
-    let mut names: Vec<_> = std::fs::read_dir(out.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    names.sort();
-    let mut stale = Vec::new();
-    for name in &names {
-        let fresh = std::fs::read_to_string(out.path().join(name)).unwrap();
-        let old = std::fs::read_to_string(committed.join(name)).unwrap_or_default();
-        // Git may check the files out with CRLF line ends.
-        if fresh != old.replace("\r\n", "\n") {
-            stale.push(name.to_string_lossy().into_owned());
+fn example_spec_is_up_to_date() {
+    for name in ["uart", "mixed"] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name);
+        let out = tempfile::tempdir().unwrap();
+        let (ok, _, err) = vfl(&example, &["spec", ".", "-o", out.path().to_str().unwrap()]);
+        assert!(ok, "{err}");
+        let committed = example.join("spec");
+        let mut names: Vec<_> = std::fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        let mut stale = Vec::new();
+        for name in &names {
+            let fresh = std::fs::read_to_string(out.path().join(name)).unwrap();
+            let old = std::fs::read_to_string(committed.join(name)).unwrap_or_default();
+            // Git may check the files out with CRLF line ends.
+            if fresh != old.replace("\r\n", "\n") {
+                stale.push(name.to_string_lossy().into_owned());
+            }
         }
+        assert!(
+            stale.is_empty(),
+            "examples/{name}/spec is out of date ({stale:?}): run `vfl spec .` in examples/{name}"
+        );
     }
-    assert!(
-        stale.is_empty(),
-        "examples/uart/spec is out of date ({stale:?}): run `vfl spec .` in examples/uart"
-    );
 }
 
 const COUNTER_V: &str = "\

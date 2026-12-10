@@ -64,7 +64,7 @@ fn reports_what_the_files_expect() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/verilog");
     let (ok, stdout, stderr) = vfl(&dir, &["lint", "--output-format", "concise"]);
     assert!(!ok, "{stderr}");
-    assert!(stderr.contains("in progress"), "{stderr}");
+    assert!(!stderr.contains("warning:"), "{stderr}");
     let expected = expected(&dir);
     let reported = reported(&stdout);
     let missing: Vec<_> = expected.difference(&reported).collect();
@@ -206,4 +206,31 @@ fn a_define_file_that_is_not_there_is_reported() {
         "{stderr}"
     );
     assert!(!stderr.contains("`defs.vh`"), "{stderr}");
+}
+
+/// A VHDL testbench verifies a requirement that a Verilog module defines, in
+/// a `//` comment or in a `/* */` one.
+#[test]
+fn a_requirement_of_a_verilog_module_is_known_to_vhdl() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("fifo.sv"),
+        "// @req FIFO-1: Words keep their order.\n/*\n * @req FIFO-2 Never overflows.\n */\n\
+         module fifo;\nendmodule\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("tb.vhd"),
+        "entity tb is\nend entity tb;\n\narchitecture sim of tb is\nbegin\n\
+         \x20   -- @verifies FIFO-1, FIFO-2, FIFO-9: all of it\n\
+         \x20   dut : entity work.fifo;\nend architecture sim;\n",
+    )
+    .unwrap();
+    let (_, stdout, stderr) = vfl(dir.path(), &["lint", "--output-format", "concise"]);
+    assert_eq!(
+        stdout,
+        "tb.vhd:6:5: info[doc/stale-reference] no `@req` comment of the project defines \
+         requirement `FIFO-9`\n",
+        "{stderr}"
+    );
 }

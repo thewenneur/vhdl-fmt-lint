@@ -827,6 +827,44 @@ fn index_draws_the_top_level_under_its_testbench() {
 }
 
 #[test]
+fn port_maps_of_instances_of_one_label_keep_their_files() {
+    let config = DocConfig {
+        format: DocFormat::Markdown,
+        ..DocConfig::default()
+    };
+    let wrap = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity wrap is
+  generic (WIDE : boolean := true);
+  port (clk, rst, en : in std_logic);
+end entity wrap;
+architecture str of wrap is
+begin
+  gen : if WIDE generate
+    u_c : entity work.counter generic map (WIDTH => 16) port map (clk => clk, rst => rst, en => en);
+  else generate
+    u_c : entity work.counter generic map (WIDTH => 4) port map (clk => clk, rst => rst, en => en);
+  end generate gen;
+end architecture str;
+";
+    let d = design(&[("rtl/counter.vhd", COUNTER), ("wrap.vhd", wrap)]);
+    let files = vfl_doc::generate(&d, &config);
+    let page = file(&files, "work.wrap.md");
+    assert!(page.contains("](work.wrap.str.map-gen_u_c.svg)"), "{page}");
+    assert!(
+        page.contains("](work.wrap.str.map-gen_u_c-2.svg)"),
+        "{page}"
+    );
+    assert!(file(&files, "work.wrap.str.map-gen_u_c.svg").contains(">WIDTH =&gt; 16<"));
+    assert!(file(&files, "work.wrap.str.map-gen_u_c-2.svg").contains(">WIDTH =&gt; 4<"));
+    // No file is written twice.
+    let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    paths.sort_unstable();
+    assert!(paths.windows(2).all(|w| w[0] != w[1]), "{paths:?}");
+}
+
+#[test]
 fn writes_asciidoc_pages() {
     let config = DocConfig {
         format: DocFormat::Asciidoc,

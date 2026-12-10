@@ -1,0 +1,13 @@
+# A VHDL design with a SystemVerilog block. The documentation in doc/ is
+# generated from these sources with `vfl doc`, the specification in spec/ with
+# `vfl spec`.
+root = true
+
+[verilog]
+mode = "full"               # check, format and lint the .sv files too
+include_dirs = ["include"]  # where `include "stream_defs.svh" is found
+defines = ["STREAM_CHECKS"] # as the simulator is given +define+STREAM_CHECKS
+
+[doc]
+format = "markdown"
+title = "Mixed-language example"
