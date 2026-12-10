@@ -136,7 +136,7 @@ pub fn is_unit(kind: K) -> bool {
 }
 
 /// A node whose names are local to it.
-fn is_region(kind: K) -> bool {
+pub fn is_region(kind: K) -> bool {
     is_unit(kind)
         || matches!(
             kind,
@@ -691,7 +691,8 @@ fn is_type_position(node: &SyntaxNode) -> bool {
     }
 }
 
-fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
+/// How the `NAME_REF` `node` is used: read, written or both.
+pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
     // Climb through what an assignment target can be made of.
     let mut top = node.clone();
     while let Some(parent) = top.parent() {

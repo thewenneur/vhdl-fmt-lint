@@ -467,7 +467,8 @@ fn formatted(
 ) -> Option<Vec<(TextRange, String)>> {
     let range = usize::from(stmt.start())..usize::from(stmt.end());
     let no_root = std::path::PathBuf::new;
-    let before = crate::format::range(Some(path), text, range.clone(), config, no_root).ok()?;
+    let before =
+        crate::format::range(Some(path), text, range.clone(), config, no_root, &|_| None).ok()?;
     if !before.is_empty() {
         return None;
     }
@@ -487,6 +488,7 @@ fn formatted(
         range.start..range.end + grown,
         config,
         no_root,
+        &|_| None,
     )
     .ok()?;
     let result = vfl_fmt::apply_edits(&fixed, &after);

@@ -15,7 +15,7 @@ mod instances;
 mod members;
 mod names;
 mod procedures;
-mod scope;
+pub mod scope;
 mod statements;
 mod style;
 #[cfg(test)]

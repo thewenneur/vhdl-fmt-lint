@@ -113,7 +113,9 @@ pub(super) fn definition(
     params: GotoDefinitionParams,
 ) -> Option<GotoDefinitionResponse> {
     let position = &params.text_document_position_params;
-    let file = file_of(world, &position.text_document.uri)?;
+    let Some(file) = file_of(world, &position.text_document.uri) else {
+        return crate::verilog::goto(world, position, crate::verilog::nav::Goto::Definition);
+    };
     let offset = world.doc(file).offset(position.position);
     let locations: Vec<Location> = definitions(world, file, offset)
         .into_iter()
@@ -190,22 +192,39 @@ pub(crate) fn occurrences(
 
 pub(super) fn references(world: &mut World, params: ReferenceParams) -> Option<Vec<Location>> {
     let position = &params.text_document_position;
-    let file = file_of(world, &position.text_document.uri)?;
+    let declarations = params.context.include_declaration;
+    let Some(file) = file_of(world, &position.text_document.uri) else {
+        let (path, lines) = crate::verilog::document(world, &position.text_document.uri)?;
+        let offset = lines.doc().offset(position.position);
+        let found = crate::verilog::nav::references_at(world, &path, offset, declarations)?;
+        return Some(crate::verilog::locations(world, found));
+    };
     let offset = world.doc(file).offset(position.position);
     let (_, symbol) = refactor::symbol_at(world, file, offset, None)?;
-    let found = refactor::occurrences(world, &symbol, params.context.include_declaration, None);
-    Some(
-        found
-            .into_iter()
-            .filter(|(file, _, _)| !world.analysis.files()[*file as usize].builtin)
-            .filter_map(|(file, range, _)| {
-                Some(Location {
-                    uri: uri(&world.analysis.files()[file as usize].path)?,
-                    range: world.doc(file).range(range),
-                })
+    let found = refactor::occurrences(world, &symbol, declarations, None);
+    let mut locations: Vec<Location> = found
+        .into_iter()
+        .filter(|(file, _, _)| !world.analysis.files()[*file as usize].builtin)
+        .filter_map(|(file, range, _)| {
+            Some(Location {
+                uri: uri(&world.analysis.files()[file as usize].path)?,
+                range: world.doc(file).range(range),
             })
-            .collect(),
-    )
+        })
+        .collect();
+    // What the Verilog files name of it: the instances of an entity or of
+    // a module, and what they connect.
+    if let Symbol::Decls(ids) = &symbol
+        && !world.project.verilog.is_empty()
+    {
+        let sites = crate::verilog::nav::sites(world, ids, declarations);
+        for location in crate::verilog::locations(world, sites) {
+            if !locations.contains(&location) {
+                locations.push(location);
+            }
+        }
+    }
+    Some(locations)
 }
 
 pub(super) fn highlight(
@@ -213,7 +232,21 @@ pub(super) fn highlight(
     params: DocumentHighlightParams,
 ) -> Option<Vec<DocumentHighlight>> {
     let position = &params.text_document_position_params;
-    let file = file_of(world, &position.text_document.uri)?;
+    let Some(file) = file_of(world, &position.text_document.uri) else {
+        let (path, lines) = crate::verilog::document(world, &position.text_document.uri)?;
+        let doc = lines.doc();
+        let offset = doc.offset(position.position);
+        let found = crate::verilog::nav::highlights_at(world, &path, offset)?;
+        let highlights = found.into_iter().map(|(range, access)| DocumentHighlight {
+            range: doc.range(range),
+            kind: Some(match access {
+                Some(access) if access.writes() => DocumentHighlightKind::WRITE,
+                Some(_) => DocumentHighlightKind::READ,
+                None => DocumentHighlightKind::TEXT,
+            }),
+        });
+        return Some(highlights.collect());
+    };
     let doc = world.doc(file);
     let (_, symbol) = refactor::symbol_at(world, file, doc.offset(position.position), Some(file))?;
     Some(

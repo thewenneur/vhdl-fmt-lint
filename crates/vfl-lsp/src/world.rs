@@ -52,6 +52,12 @@ pub struct World {
     inferred_from: Vec<(PathBuf, FileSummary)>,
     /// Files whose text changed since the last analysis.
     pub dirty: bool,
+    /// The Verilog files that changed since the files that include them
+    /// were last parsed, and when the last of them did.
+    stale_headers: Vec<PathBuf>,
+    stale_since: Option<std::time::Instant>,
+    /// The files parsed again that the project does not have yet.
+    reparsed: Vec<(Arc<str>, VerilogFile)>,
     /// The semantic tokens last sent, for answering with deltas.
     pub(crate) semantic: crate::semantic::Sent,
     /// Whether every file has the project's config.
@@ -115,6 +121,9 @@ impl World {
             sources: None,
             inferred_from: Vec::new(),
             dirty: true,
+            stale_headers: Vec::new(),
+            stale_since: None,
+            reparsed: Vec::new(),
             semantic: Default::default(),
             fixed_config: false,
             settings,
@@ -158,6 +167,9 @@ impl World {
             sources: None,
             inferred_from: Vec::new(),
             dirty: true,
+            stale_headers: Vec::new(),
+            stale_since: None,
+            reparsed: Vec::new(),
             semantic: Default::default(),
             inlay_overrides: Default::default(),
         }
@@ -271,8 +283,117 @@ impl World {
                 self.outside.insert(path.clone());
             }
         }
-        self.overlays.insert(path, text);
+        self.overlays.insert(path.clone(), text);
+        self.header_changed(path);
+        self.semantic.packages.changed();
         self.dirty = true;
+    }
+
+    /// Whether the Verilog file `file` includes the file at `path`. A
+    /// file is taken to include it when it names the end of its path, as
+    /// the include directories are not searched; the names a file gives
+    /// hold those of the files it includes.
+    fn includes(file: &VerilogFile, path: &Path) -> bool {
+        file.path != path
+            && (file.parse.includes().iter()).any(|name| {
+                let name = name.trim_start_matches(['.', '/', '\\']);
+                !name.is_empty() && path.ends_with(name)
+            })
+    }
+
+    /// The Verilog file at `path` changed: the files that include it are
+    /// to be parsed again, as its macros decide what they compile. That
+    /// is [`World::start_reparse`], which the server runs off the thread
+    /// that takes the edits, once they pause: an edit costs no more than
+    /// its own file.
+    fn header_changed(&mut self, path: PathBuf) {
+        let included = (self.project.verilog.iter()).any(|file| World::includes(file, &path));
+        if included {
+            // What was parsed with the header as it was is parsed again.
+            self.reparsed
+                .retain(|(_, file)| !World::includes(file, &path));
+            self.stale_headers.push(path);
+            self.stale_since = Some(std::time::Instant::now());
+        }
+    }
+
+    /// Parses again, now, the files that include the headers changed
+    /// since they were parsed.
+    pub fn reparse_headers(&mut self) {
+        if let Some(job) = self.start_reparse() {
+            self.finish_reparse(job.run());
+            self.take_reparsed(usize::MAX);
+        }
+    }
+
+    /// When the last header changed, if files that include one are yet
+    /// to be parsed again.
+    pub fn stale_since(&self) -> Option<std::time::Instant> {
+        self.stale_since
+    }
+
+    /// Starts parsing again the files that include the headers changed
+    /// since they were parsed, with the headers open in an editor as
+    /// they are there: what is left to do needs nothing of the world.
+    pub fn start_reparse(&mut self) -> Option<Reparse> {
+        self.stale_since = None;
+        let headers = std::mem::take(&mut self.stale_headers);
+        if headers.is_empty() {
+            return None;
+        }
+        let stale = |file: &&VerilogFile| headers.iter().any(|h| World::includes(file, h));
+        let stale: Vec<PathBuf> = (self.project.verilog.iter().filter(stale))
+            .map(|file| file.path.clone())
+            .collect();
+        for path in &stale {
+            self.config(path);
+        }
+        let open = |path: &&PathBuf| self.project.file_index(path).is_none();
+        let documents: FxHashMap<PathBuf, String> = (self.overlays.iter())
+            .filter(|(path, _)| open(path))
+            .map(|(path, text)| (path.clone(), text.clone()))
+            .collect();
+        let files = stale.into_iter().filter_map(|path| {
+            let file = &self.project.verilog[self.project.verilog_index(&path)?];
+            let config = self.configs.get(&config_dir(&path))?;
+            Some(ReparseFile {
+                text: file.text.clone(),
+                parse: file.parse.clone(),
+                encoding: file.encoding,
+                standard: verilog_standard(config, &path)?,
+                config: config.clone(),
+                path,
+            })
+        });
+        Some(Reparse {
+            files: files.collect(),
+            documents,
+            root: self.root.dir.clone(),
+        })
+    }
+
+    /// Keeps the files a [`Reparse`] parsed for [`World::take_reparsed`].
+    pub fn finish_reparse(&mut self, done: Reparsed) {
+        self.reparsed.extend(done.files);
+    }
+
+    /// Gives the project up to `most` of the files parsed again, unless
+    /// edited meanwhile: the next refresh reads them. The server takes a
+    /// few at a time ([`REPARSED_BATCH`]), so that a request never waits
+    /// for the analysis of every file that includes a header. Returns
+    /// whether there were any.
+    pub fn take_reparsed(&mut self, most: usize) -> bool {
+        let most = most.min(self.reparsed.len());
+        let from = self.reparsed.len() - most;
+        for (text, file) in self.reparsed.split_off(from) {
+            let index = self.project.verilog_index(&file.path);
+            if let Some(i) = index.filter(|&i| Arc::ptr_eq(&self.project.verilog[i].text, &text)) {
+                self.project.verilog[i] = file;
+                self.semantic.packages.changed();
+                self.dirty = true;
+            }
+        }
+        most > 0
     }
 
     /// Parses a Verilog file with the settings that apply to it.
@@ -282,14 +403,22 @@ impl World {
         text: String,
         encoding: Encoding,
     ) -> Option<VerilogFile> {
-        let root = self.root.dir.clone();
-        let config = self.config(&path);
+        self.config(&path);
+        let config = &self.configs[&config_dir(&path)];
         if !config.verilog.loaded() {
             return None;
         }
         let standard = verilog_standard(config, &path)?;
-        Some(VerilogFile::new(
-            path, text, encoding, config, &root, standard,
+        // An included file that is open is read as it is in the editor.
+        let open = |path: &Path| self.overlays.get(path).cloned();
+        Some(VerilogFile::with_documents(
+            path,
+            text,
+            encoding,
+            config,
+            &self.root.dir,
+            standard,
+            &open,
         ))
     }
 
@@ -319,8 +448,11 @@ impl World {
             (Some(i), None) => {
                 self.project.verilog.remove(i);
             }
-            (None, None) => return,
+            // A header that is not a file of the project.
+            (None, None) => return self.header_changed(path.to_owned()),
         }
+        self.header_changed(path.to_owned());
+        self.semantic.packages.changed();
         self.dirty = true;
     }
 
@@ -440,6 +572,11 @@ impl World {
 
     /// Re-analyzes and re-lints the project if anything changed.
     pub fn refresh(&mut self) {
+        // Without a server that does it on a thread of its own: once
+        // the changes of the headers pause, not at each.
+        if (self.stale_since).is_some_and(|since| since.elapsed() >= HEADER_PAUSE) {
+            self.reparse_headers();
+        }
         if let Some(job) = self.start_refresh() {
             self.finish_refresh(job.run());
         }
@@ -646,11 +783,20 @@ impl World {
     /// Whether the Verilog file at `path` gets editor features: with
     /// `[verilog]` `mode = "full"` only.
     pub fn verilog_features(&self, path: &Path) -> bool {
+        self.config_of(path).verilog.full()
+    }
+
+    /// The config of the file at `path` as last loaded, or the project's.
+    pub(crate) fn config_of(&self, path: &Path) -> &Config {
         self.configs
             .get(&config_dir(path))
             .map_or(&self.project.config, |c| &**c)
-            .verilog
-            .full()
+    }
+
+    /// The standard the Verilog file at `path` is read with.
+    pub(crate) fn verilog_standard(&self, path: &Path) -> Option<vfl_verilog_syntax::Standard> {
+        let standard = verilog_standard(self.config_of(path), path)?;
+        standard.as_str().parse().ok()
     }
 
     /// Whether an analyzed file is a VHDL one.
@@ -681,6 +827,63 @@ pub struct Refresh {
     root: PathBuf,
     cache: vfl_lint::LintCache,
     target: Option<Arc<vfl_lint::Target>>,
+}
+
+/// How long the changes of a Verilog header pause before the files that
+/// include it are parsed again: once for a burst of keys, not for each.
+pub const HEADER_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// How many of the files parsed again the server has analyzed at a time.
+pub const REPARSED_BATCH: usize = 4;
+
+/// Parsing again the Verilog files that include a header that changed,
+/// which needs nothing of the world: [`World::start_reparse`] gives it,
+/// [`Reparse::run`] does it and [`World::finish_reparse`] takes the
+/// result.
+pub struct Reparse {
+    files: Vec<ReparseFile>,
+    /// The documents open in an editor, by path.
+    documents: FxHashMap<PathBuf, String>,
+    root: PathBuf,
+}
+
+struct ReparseFile {
+    path: PathBuf,
+    text: Arc<str>,
+    /// As it was parsed before.
+    parse: vfl_verilog_syntax::Parse,
+    encoding: Encoding,
+    standard: vfl_config::VerilogStandard,
+    config: Arc<Config>,
+}
+
+/// The files a [`Reparse`] parsed that read otherwise than before, each
+/// with the text it was parsed from.
+pub struct Reparsed {
+    files: Vec<(Arc<str>, VerilogFile)>,
+}
+
+impl Reparse {
+    pub fn run(self) -> Reparsed {
+        let open = |path: &Path| self.documents.get(path).cloned();
+        let parse = |file: ReparseFile| {
+            let parsed = VerilogFile::with_documents(
+                file.path,
+                file.text.to_string(),
+                file.encoding,
+                &file.config,
+                &self.root,
+                file.standard,
+                &open,
+            );
+            // A file that the change of the header leaves as it was,
+            // most of them at most keys, is not linted again.
+            (parsed.parse != file.parse).then_some((file.text, parsed))
+        };
+        Reparsed {
+            files: self.files.into_iter().filter_map(parse).collect(),
+        }
+    }
 }
 
 /// What linting a file needs.
@@ -1241,5 +1444,77 @@ pub(crate) mod tests {
         std::fs::write(root.join("files.f"), "+define+W=6\nm.v\n").unwrap();
         world.reload();
         assert_eq!(width(&world), Some(6));
+    }
+
+    /// An edit of a header parses its own file alone: the files that
+    /// include it are parsed again apart, once its changes pause, and an
+    /// edit of one of them meanwhile is kept.
+    #[test]
+    fn an_edited_header_parses_its_includers_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("defs.svh"), "`define W 4\n").unwrap();
+        let text = "`include \"defs.svh\"\nmodule m (input [`W-1:0] a);\nendmodule\n";
+        for name in ["m.sv", "n.sv"] {
+            std::fs::write(
+                root.join(name),
+                text.replace(" m ", &format!(" {} ", &name[..1])),
+            )
+            .unwrap();
+        }
+        let mut world = World::new(&root);
+        let width = |world: &World, name: &str| {
+            let file = world.project.verilog_index(&root.join(name)).unwrap();
+            world.project.verilog[file].modules[0].ports[0].width
+        };
+        assert_eq!(width(&world, "m.sv"), Some(4));
+        world.set_text(root.join("defs.svh"), "`define W 6\n".into());
+        world.refresh();
+        assert_eq!(width(&world, "m.sv"), Some(4));
+        assert!(world.stale_since().is_some());
+        // What parses them needs nothing of the world.
+        let job = world.start_reparse().unwrap();
+        assert!(world.stale_since().is_none());
+        world.set_text(
+            root.join("n.sv"),
+            format!("{}// edited\n", text.replace(" m ", " n ")),
+        );
+        let edited = world.project.verilog_index(&root.join("n.sv")).unwrap();
+        let edited = world.project.verilog[edited].text.clone();
+        world.finish_reparse(job.run());
+        // The project takes them a few at a time.
+        assert!(world.take_reparsed(1));
+        assert_eq!(width(&world, "m.sv"), Some(4));
+        assert!(world.take_reparsed(REPARSED_BATCH));
+        assert!(!world.take_reparsed(REPARSED_BATCH));
+        assert_eq!(width(&world, "m.sv"), Some(6));
+        // Edited meanwhile: parsed by its edit, with the header as it is.
+        assert_eq!(width(&world, "n.sv"), Some(6));
+        let file = world.project.verilog_index(&root.join("n.sv")).unwrap();
+        assert!(Arc::ptr_eq(&world.project.verilog[file].text, &edited));
+        assert!(world.dirty);
+        // A synchronous refresh waits for the pause too.
+        world.set_text(root.join("defs.svh"), "`define W 8\n".into());
+        world.refresh();
+        assert_eq!(width(&world, "m.sv"), Some(6));
+        std::thread::sleep(HEADER_PAUSE);
+        world.refresh();
+        assert_eq!(width(&world, "m.sv"), Some(8));
+        // A change that leaves the files that include it as they were
+        // parses them and no more: they are not analyzed again.
+        world.set_text(root.join("defs.svh"), "`define W 8\n// width\n".into());
+        world.refresh();
+        let job = world.start_reparse().unwrap();
+        world.finish_reparse(job.run());
+        assert!(!world.take_reparsed(REPARSED_BATCH));
+        assert!(!world.dirty);
+        // A header that changes again leaves what was parsed with it as
+        // it was to be parsed again.
+        world.set_text(root.join("defs.svh"), "`define W 9\n".into());
+        let job = world.start_reparse().unwrap();
+        world.finish_reparse(job.run());
+        world.set_text(root.join("defs.svh"), "`define W 10\n".into());
+        assert!(!world.take_reparsed(REPARSED_BATCH));
+        assert_eq!(width(&world, "m.sv"), Some(8));
     }
 }

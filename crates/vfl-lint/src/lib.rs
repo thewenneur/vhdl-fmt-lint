@@ -36,6 +36,9 @@ use vfl_syntax::{GreenNode, SyntaxError, TextRange};
 pub use hazards::Target;
 pub use rules::{NAMING_KINDS, RULES, Rule, VERILOG_NAMING_KINDS};
 pub use suppress::{Suppressions, matches as rule_matches};
+/// What a Verilog design unit declares and how its names are used: the
+/// editor features resolve names as the rules do.
+pub use verilog::scope as verilog_scope;
 pub use vfl_sema::{Edit, Fix};
 
 /// A problem found by a rule, before its level is applied.

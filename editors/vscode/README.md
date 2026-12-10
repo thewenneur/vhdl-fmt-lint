@@ -59,7 +59,8 @@ by default (`mode = "names"`), VHDL that instantiates their modules resolves the
 parameters, with hover and go to definition; with `mode = "full"`, which is in progress and
 says so once in a message, they also get syntax errors and lint findings as you type,
 formatting (whole file, selection and on type), semantic highlighting, an outline of their
-modules, parameters, ports, declarations and instances, and folding. vfl is their default
+modules, parameters, ports, declarations, blocks and instances, folding, and hover, go to
+definition, find references and rename, also across to VHDL. vfl is their default
 formatter, as for VHDL; set another `editor.defaultFormatter` under `"[verilog]"` and
 `"[systemverilog]"` to keep using another extension's.
 

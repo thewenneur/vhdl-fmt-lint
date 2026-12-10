@@ -4,30 +4,20 @@
 
 ### Added
 
-- **`vfl new` and the editors' generate commands take a Verilog module as they take an
-  entity.** `vfl new component fifo` and `component-instance` write what a VHDL architecture
-  needs to instantiate the module `fifo`; `vfl new instance fifo` writes its Verilog
-  instantiation, with every parameter and port connected by name; `vfl new tb fifo` writes
-  a Verilog or SystemVerilog testbench next to it (`fifo_tb.v`, `fifo_tb.sv`), with the
-  clock, the reset and the design under test. Bits become `std_logic`, packed vectors
-  `std_logic_vector` and parameters `integer` generics; what VHDL cannot say (an interface
-  port, a width it cannot compute, a default above the range of `integer`) is marked with
-  a `TODO` or left open, and the second of two names that differ by their case only is an
-  extended identifier. A Verilog testbench declares the `localparam`s of the module body
-  that its parameters and port types use, and an escaped name stays escaped.
-- **`vfl new --lang vhdl|verilog|sv`** chooses the language of an instantiation or a
-  testbench: `vfl new instance alu --lang verilog` instantiates the VHDL entity `alu` in a
-  Verilog module, `vfl new tb alu --lang sv` writes its SystemVerilog testbench, and
-  `--lang vhdl` gives a module a VHDL instantiation or testbench. With `--lang verilog`,
-  the testbench of a SystemVerilog module is Verilog: `int` becomes `integer`, and a type
-  parameter, an import, a named type or a value such as `'0` is left out or replaced, with
-  a `TODO`.
-- **"Generate testbench" is offered on a Verilog module header** in the editors, as on an
-  entity declaration (with `[verilog]` `mode = "full"`). The `vfl/generate` request of the
-  language server takes a `language`, and `vfl/entities` lists the modules with theirs.
 
 ### Changed
 
+- **Editing a Verilog header updates the files that include it**: they are read again
+  with the header as it is in the editor, saved or not, once typing pauses and without
+  holding up the editor: those the change leaves as they were are not checked again, and
+  the others a few at a time, with the requests of the editor answered in between.
+  Formatting a file reads the unsaved header too, and the headers
+  of the include directories, those of `include_dirs` and those the tool files give, are
+  watched for changes on disk.
+- **Names from packages are colored in Verilog files**: a name that is imported, named
+  as `pkg::name` or declared in an enclosing scope gets the color of its declaration,
+  also on the `import` line itself. Asking for the colors of a part of a file that has
+  not changed costs nothing more.
 - **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
   `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
   and interfaces apart from entities, and a port of a named type has a *Type* column.

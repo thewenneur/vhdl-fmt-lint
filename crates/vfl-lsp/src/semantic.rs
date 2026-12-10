@@ -302,6 +302,8 @@ fn encode(doc: Doc, tokens: &[Token]) -> Vec<SemanticToken> {
 pub struct Sent {
     files: FxHashMap<PathBuf, (String, Vec<SemanticToken>)>,
     next_id: u64,
+    /// How the names of the Verilog packages are colored.
+    pub(crate) packages: crate::verilog::Packages,
 }
 
 impl Sent {
@@ -341,7 +343,7 @@ fn encoded(
         text: &file.text,
         index: &index,
     };
-    let tokens = crate::verilog::tokens(&file.parse.syntax(), range(doc));
+    let tokens = crate::verilog::file_tokens(world, file, range(doc));
     Some(encode(doc, &tokens))
 }
 

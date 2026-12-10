@@ -90,7 +90,7 @@ impl Expansion {
 /// From `expanded` on, the expanded text is the original text from
 /// `original` on, or the expansion of the macro use at
 /// `original..use_end`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Segment {
     pub expanded: u32,
     pub original: u32,

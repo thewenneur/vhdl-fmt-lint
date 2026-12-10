@@ -227,7 +227,7 @@ impl Engine {
         text: &str,
     ) -> Result<Option<String>, FormatFailure> {
         let config = self.config(path);
-        let out = vfl_lsp::format::document(path, text, config, || root_of(path))
+        let out = vfl_lsp::format::document(path, text, config, || root_of(path), &|_| None)
             .map_err(format_failure)?;
         Ok((out != text).then_some(out))
     }
@@ -242,7 +242,7 @@ impl Engine {
         range: Range<usize>,
     ) -> Result<Option<String>, FormatFailure> {
         let config = self.config(path);
-        let edits = vfl_lsp::format::range(path, text, range, config, || root_of(path))
+        let edits = vfl_lsp::format::range(path, text, range, config, || root_of(path), &|_| None)
             .map_err(format_failure)?;
         Ok((!edits.is_empty()).then(|| vfl_fmt::apply_edits(text, &edits)))
     }
@@ -260,7 +260,8 @@ impl Engine {
     ) -> Option<String> {
         let config = self.config(path);
         let edits =
-            vfl_lsp::format::typed(path, text, cursor, ch, config, || root_of(path)).ok()?;
+            vfl_lsp::format::typed(path, text, cursor, ch, config, || root_of(path), &|_| None)
+                .ok()?;
         (!edits.is_empty()).then(|| vfl_fmt::apply_edits(text, &edits))
     }
 

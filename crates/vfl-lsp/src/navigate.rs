@@ -17,6 +17,7 @@ use vfl_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize};
 use crate::handlers::{hit_at, openable_path};
 use crate::refactor::{self, Symbol};
 use crate::types::reference_at;
+use crate::verilog::nav::Goto;
 use crate::world::World;
 
 /// The file and offset of a position, in an analyzed VHDL file.
@@ -182,7 +183,9 @@ pub fn implementation(
     world: &mut World,
     params: TextDocumentPositionParams,
 ) -> Option<GotoDefinitionResponse> {
-    let (file, offset) = file_offset(world, &params)?;
+    let Some((file, offset)) = file_offset(world, &params) else {
+        return crate::verilog::goto(world, &params, Goto::Implementation);
+    };
     response(world, implementations(world, file, offset))
 }
 
@@ -191,8 +194,13 @@ pub(crate) fn implementations(
     file: FileId,
     offset: TextSize,
 ) -> Vec<(FileId, TextRange)> {
+    implementations_of(world, &targets(world, file, offset))
+}
+
+/// Where the declarations `ids` are implemented.
+pub(crate) fn implementations_of(world: &World, ids: &[DeclId]) -> Vec<(FileId, TextRange)> {
     let mut out = Vec::new();
-    for id in targets(world, file, offset) {
+    for &id in ids {
         let Some(decl) = world.analysis.decl(id) else {
             continue;
         };
@@ -213,7 +221,9 @@ pub fn declaration(
     world: &mut World,
     params: TextDocumentPositionParams,
 ) -> Option<GotoDefinitionResponse> {
-    let (file, offset) = file_offset(world, &params)?;
+    let Some((file, offset)) = file_offset(world, &params) else {
+        return crate::verilog::goto(world, &params, Goto::Definition);
+    };
     let found = targets(world, file, offset)
         .into_iter()
         .map(|id| name_of(world, completed(world, id).unwrap_or(id)))
@@ -228,7 +238,9 @@ pub fn type_definition(
     world: &mut World,
     params: TextDocumentPositionParams,
 ) -> Option<GotoDefinitionResponse> {
-    let (file, offset) = file_offset(world, &params)?;
+    let Some((file, offset)) = file_offset(world, &params) else {
+        return crate::verilog::goto(world, &params, Goto::Type);
+    };
     response(world, type_definitions(world, file, offset))
 }
 
@@ -388,7 +400,10 @@ pub fn linked_editing(
     world: &mut World,
     params: LinkedEditingRangeParams,
 ) -> Option<LinkedEditingRanges> {
-    let (file, offset) = file_offset(world, &params.text_document_position_params)?;
+    let position = &params.text_document_position_params;
+    let Some((file, offset)) = file_offset(world, position) else {
+        return crate::verilog::linked_editing(world, position);
+    };
     let doc = world.doc(file);
     let [start, end] = linked_names(world, file, offset)?;
     // Two ranges with the same text: an edit that changes the case of one
@@ -402,16 +417,19 @@ pub fn linked_editing(
 }
 
 /// A node's range without its leading and trailing comments and spaces.
-fn trimmed(node: &SyntaxNode) -> Option<TextRange> {
+fn trimmed<L: rowan::Language>(
+    node: &rowan::SyntaxNode<L>,
+    is_trivia: fn(L::Kind) -> bool,
+) -> Option<TextRange> {
     let range = node.text_range();
     let mut first = node.first_token()?;
-    while first.kind().is_trivia() {
+    while is_trivia(first.kind()) {
         first = first
             .next_token()
             .filter(|t| t.text_range().end() <= range.end())?;
     }
     let mut last = node.last_token()?;
-    while last.kind().is_trivia() {
+    while is_trivia(last.kind()) {
         last = last
             .prev_token()
             .filter(|t| t.text_range().start() >= range.start())?;
@@ -425,18 +443,28 @@ fn trimmed(node: &SyntaxNode) -> Option<TextRange> {
 /// The ranges around `offset`, innermost first: the token, then each
 /// syntax node around it.
 pub(crate) fn selection_ranges(root: &SyntaxNode, offset: TextSize) -> Vec<TextRange> {
+    selection_ranges_in(root, offset, SyntaxKind::is_trivia, is_ident)
+}
+
+/// [`selection_ranges`] in a tree of either language.
+pub(crate) fn selection_ranges_in<L: rowan::Language>(
+    root: &rowan::SyntaxNode<L>,
+    offset: TextSize,
+    is_trivia: fn(L::Kind) -> bool,
+    is_ident: fn(L::Kind) -> bool,
+) -> Vec<TextRange> {
     let token = root
         .token_at_offset(offset)
-        .max_by_key(|t| (!t.kind().is_trivia(), is_ident(t.kind())));
+        .max_by_key(|t| (!is_trivia(t.kind()), is_ident(t.kind())));
     let mut out: Vec<TextRange> = Vec::new();
     let Some(token) = token else {
         return out;
     };
-    if !token.kind().is_trivia() {
+    if !is_trivia(token.kind()) {
         out.push(token.text_range());
     }
     for node in token.parent_ancestors() {
-        let Some(range) = trimmed(&node) else {
+        let Some(range) = trimmed(&node, is_trivia) else {
             continue;
         };
         if out
@@ -458,16 +486,30 @@ pub fn selection_range(
     world: &mut World,
     params: SelectionRangeParams,
 ) -> Option<Vec<SelectionRange>> {
-    let file = world.file_id(&params.text_document.uri.to_file_path().ok()?)?;
-    let doc = world.doc(file);
-    let root = world.analysis.files()[file as usize].syntax();
+    let lines;
+    type Ranges<'a> = Box<dyn Fn(TextSize) -> Vec<TextRange> + 'a>;
+    let (doc, ranges_at): (_, Ranges) =
+        match world.file_id(&params.text_document.uri.to_file_path().ok()?) {
+            Some(file) => {
+                let root = world.analysis.files()[file as usize].syntax();
+                let ranges = move |offset| selection_ranges(&root, offset);
+                (world.doc(file), Box::new(ranges))
+            }
+            None => {
+                let path;
+                (path, lines) = crate::verilog::document(world, &params.text_document.uri)?;
+                let root = crate::verilog::file(world, &path)?.parse.syntax();
+                let ranges = move |offset| crate::verilog::selection_ranges(&root, offset);
+                (lines.doc(), Box::new(ranges))
+            }
+        };
     Some(
         params
             .positions
             .iter()
             .map(|&position| {
                 let offset = doc.offset(position);
-                let mut ranges = selection_ranges(&root, offset);
+                let mut ranges = ranges_at(offset);
                 if ranges.is_empty() {
                     ranges.push(TextRange::empty(offset));
                 }

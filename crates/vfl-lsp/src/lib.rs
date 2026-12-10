@@ -397,6 +397,8 @@ struct Server<'a> {
     /// Whether the analyzer is analyzing. The world has no analysis
     /// meanwhile: requests that need one wait for it.
     analyzing: bool,
+    /// Whether the files that include a changed header are being parsed.
+    reparsing: bool,
     /// Until when the problems wait for typing to pause (`lint_delay_ms`).
     quiet_until: Option<std::time::Instant>,
     /// Whether problems wait to be shown at `quiet_until`.
@@ -420,19 +422,41 @@ struct Analyzer {
     jobs: mpsc::Sender<world::Refresh>,
     /// The result of each job, or the message of the panic it hit.
     done: mpsc::Receiver<Result<world::Refreshed, String>>,
+    /// The same for the thread that parses again the Verilog files that
+    /// include a header that changed.
+    headers: mpsc::Sender<world::Reparse>,
+    parsed: mpsc::Receiver<Result<world::Reparsed, String>>,
 }
 
 impl Analyzer {
-    /// Starts the thread, which sends `ANALYZED` to `wake` after each job.
+    /// Starts the threads, which send `ANALYZED` to `wake` after each
+    /// job.
     fn spawn(wake: mpsc::Sender<Message>) -> Analyzer {
-        let (jobs, inbox) = mpsc::channel::<world::Refresh>();
+        let (jobs, done) = Analyzer::worker("vfl-analysis", wake.clone(), world::Refresh::run);
+        let (headers, parsed) = Analyzer::worker("vfl-headers", wake, world::Reparse::run);
+        Analyzer {
+            jobs,
+            done,
+            headers,
+            parsed,
+        }
+    }
+
+    /// A thread that runs the jobs sent to it and gives the result of
+    /// each back.
+    fn worker<J: Send + 'static, R: Send + 'static>(
+        name: &'static str,
+        wake: mpsc::Sender<Message>,
+        run: fn(J) -> R,
+    ) -> (mpsc::Sender<J>, mpsc::Receiver<Result<R, String>>) {
+        let (jobs, inbox) = mpsc::channel::<J>();
         let (outbox, done) = mpsc::channel();
         // Without the thread, sending a job fails, and the server runs it.
         let _ = std::thread::Builder::new()
-            .name("vfl-analysis".into())
+            .name(name.into())
             .spawn(move || {
                 for job in inbox {
-                    if outbox.send(guard("analysis", || job.run())).is_err() {
+                    if outbox.send(guard(name, || run(job))).is_err() {
                         return;
                     }
                     let wakeup = Notification::new(ANALYZED.into(), serde_json::Value::Null);
@@ -441,7 +465,7 @@ impl Analyzer {
                     }
                 }
             });
-        Analyzer { jobs, done }
+        (jobs, done)
     }
 }
 
@@ -460,6 +484,7 @@ impl<'a> Server<'a> {
             reload: false,
             analyzer: None,
             analyzing: false,
+            reparsing: false,
             quiet_until: None,
             late: false,
             vendor: vendor::Documents::default(),
@@ -490,6 +515,7 @@ impl<'a> Server<'a> {
         loop {
             self.receive_waiting();
             self.take_analysis()?;
+            self.take_reparse();
             // Analyze once the burst of edits is over: typing faster than
             // the project analyzes must not queue one analysis per key.
             // Files changed on disk are re-read once a burst of them is
@@ -506,11 +532,23 @@ impl<'a> Server<'a> {
             // Meanwhile edits are read and documents formatted, but not
             // past a request that waits: what follows it comes after it.
             if self.queue.is_empty() || waits {
-                let message = match self.late_left() {
-                    Some(left) if left.is_zero() => {
-                        self.publish()?;
-                        continue;
-                    }
+                // The files that include a header are analyzed a few at
+                // a time, with the requests answered in between.
+                let idle = !self.analyzing && !self.world.dirty;
+                if idle && self.world.take_reparsed(world::REPARSED_BATCH) {
+                    continue;
+                }
+                let headers = self.headers_left();
+                if headers.is_some_and(|left| left.is_zero()) {
+                    self.reparse();
+                    continue;
+                }
+                let late = self.late_left();
+                if late.is_some_and(|left| left.is_zero()) {
+                    self.publish()?;
+                    continue;
+                }
+                let message = match late.into_iter().chain(headers).min() {
                     Some(left) => match self.inbox.recv_timeout(left) {
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
                         received => received.map_err(drop),
@@ -545,6 +583,53 @@ impl<'a> Server<'a> {
     fn late_left(&self) -> Option<std::time::Duration> {
         let until = self.quiet_until.filter(|_| self.late && !self.analyzing)?;
         Some(until.saturating_duration_since(std::time::Instant::now()))
+    }
+
+    /// How long the changes of the Verilog headers still have to pause
+    /// before the files that include them are parsed again, if any are
+    /// to be.
+    fn headers_left(&self) -> Option<std::time::Duration> {
+        let since = self.world.stale_since().filter(|_| !self.reparsing)?;
+        Some((since + world::HEADER_PAUSE).saturating_duration_since(std::time::Instant::now()))
+    }
+
+    /// Parses again the files that include the headers that changed: on
+    /// its thread, or, without one, now.
+    fn reparse(&mut self) {
+        let Ok(Some(job)) = guard("headers", || self.world.start_reparse()) else {
+            return;
+        };
+        let job = match &self.analyzer {
+            Some(analyzer) => match analyzer.headers.send(job) {
+                Ok(()) => {
+                    self.reparsing = true;
+                    return;
+                }
+                Err(mpsc::SendError(job)) => job,
+            },
+            None => job,
+        };
+        if let Ok(done) = guard("headers", || job.run()) {
+            self.world.finish_reparse(done);
+        }
+    }
+
+    /// Takes the files parsed again, if they are: the analysis that
+    /// follows reads them.
+    fn take_reparse(&mut self) {
+        let Some(analyzer) = self.analyzer.as_ref().filter(|_| self.reparsing) else {
+            return;
+        };
+        match analyzer.parsed.try_recv() {
+            Ok(done) => {
+                self.reparsing = false;
+                if let Ok(done) = done {
+                    self.world.finish_reparse(done);
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => self.reparsing = false,
+        }
     }
 
     /// Whether the next message is a request that waits for the analysis
@@ -747,8 +832,14 @@ impl<'a> Server<'a> {
     fn register_watchers(&mut self) -> Result<()> {
         const SOURCES: &str = "**/*.{vhd,vhdl,vho,vht,v,vh,sv,svh}";
         let project = &self.world.project;
-        let outside =
-            vfl_project::outside_dirs(&self.world.root.dir, &project.config, &project.tool_files);
+        let root = &self.world.root.dir;
+        let mut outside = vfl_project::outside_dirs(root, &project.config, &project.tool_files);
+        // The headers of the include directories outside the root: a
+        // change of one parses the Verilog files that include it again.
+        let include_dirs = vfl_project::include_dirs(root, &project.config);
+        outside.extend(include_dirs.into_iter().filter(|d| !d.starts_with(root)));
+        outside.sort();
+        outside.dedup();
         match self.watched_outside.replace(outside.clone()) {
             Some(previous) if previous == outside => return Ok(()),
             Some(_) => self.send_request(
@@ -1067,7 +1158,14 @@ mod tests {
         // An analyzer the test runs the jobs of.
         let (jobs, started) = mpsc::channel();
         let (finished, done) = mpsc::channel();
-        server.analyzer = Some(Analyzer { jobs, done });
+        let (headers, _) = mpsc::channel();
+        let (_, parsed) = mpsc::channel();
+        server.analyzer = Some(Analyzer {
+            jobs,
+            done,
+            headers,
+            parsed,
+        });
 
         let notify = |method: &str, params: serde_json::Value| {
             let message = Message::Notification(Notification::new(method.into(), params));
