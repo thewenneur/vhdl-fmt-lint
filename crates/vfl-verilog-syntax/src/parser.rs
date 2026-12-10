@@ -83,8 +83,9 @@ const MAX_DEPTH: u32 = 128;
 
 /// How many `else if` and `? :` branches around one place are parsed
 /// without counting as nesting. The tree still nests one level each, and
-/// what walks it must have the stack for that.
-pub(crate) const MAX_ELSE_IF: u32 = 1000;
+/// what walks it must have the stack for that: 1000 overflowed the 1 MB
+/// main stack of Windows in a debug build.
+pub(crate) const MAX_ELSE_IF: u32 = 250;
 
 impl<'t> Parser<'t> {
     pub(crate) fn new(

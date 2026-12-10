@@ -394,7 +394,7 @@
 - **Long `else if` chains and `? :` chains parse**: 125 branches or more (an address
   decoder, a priority mux) were the syntax error `nesting too deep`, in statements, in
   generate constructs and in expressions. The branches of a chain are no longer nesting,
-  up to 1000 of them around one place.
+  up to 250 of them around one place.
 - **`vfl lint --fix` no longer leaves a latch behind**: the `default: ;` that the fix of
   `style/case-others` adds to a `case` that lists every value made `sema/inferred-latch`
   report an error. A `default` that assigns less than the items do is not a path of a `case`

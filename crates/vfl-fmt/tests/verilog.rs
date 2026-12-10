@@ -851,7 +851,7 @@ fn a_piece_of_another_file_is_left_as_it_is() {
 /// branch, and are laid out like short ones.
 #[test]
 fn long_chains_are_formatted() {
-    let n = 1100;
+    let n = 300;
     let branches: String = (1..n)
         .map(|i| format!("    else if (a == {i}) b = {i};\n"))
         .collect();
@@ -861,5 +861,5 @@ fn long_chains_are_formatted() {
          end\n  assign c = {conditions}0;\nendmodule\n"
     );
     let out = fmt(&text);
-    assert!(out.contains("\n    else if (a == 1099) b = 1099;\n    else b = 1;\n"));
+    assert!(out.contains("\n    else if (a == 299) b = 299;\n    else b = 1;\n"));
 }

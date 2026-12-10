@@ -301,7 +301,7 @@ fn a_long_else_if_chain_is_not_nesting() {
         "[verilog]\nmode = \"full\"\n[lint]\npreset = \"strict\"\n",
     )
     .unwrap();
-    let n = 1000;
+    let n = 250;
     let branches: String = (1..n)
         .map(|i| format!("            else if (a_i == {i}) b_o = {i};\n"))
         .collect();

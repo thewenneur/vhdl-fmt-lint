@@ -96,7 +96,7 @@ fn verilog_2005_does_not_reserve_systemverilog_keywords() {
 /// chain of them (an address decoder, a priority mux) is not nesting.
 #[test]
 fn long_chains_are_not_too_deep() {
-    let n = 600;
+    let n = 250;
     let statements: String = (1..n)
         .map(|i| format!("    else if (a == {i}) b = {i};\n"))
         .collect();
@@ -143,7 +143,7 @@ fn chains_in_chains_are_bounded() {
             "end\n".repeat(levels)
         )
     };
-    let parsed = check_round_trip(&nest(30), Standard::Sv2017);
+    let parsed = check_round_trip(&nest(8), Standard::Sv2017);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
     let parsed = check_round_trip(&nest(60), Standard::Sv2017);
     let too_deep = |e: &vfl_verilog_syntax::SyntaxError| e.message == "nesting too deep";
