@@ -234,7 +234,8 @@ mod tests {
 
     #[test]
     fn the_vhdl_only_commands_are_commands_the_readme_names() {
-        let readme = include_str!("../README.md");
+        // A Windows checkout may hold the README with CRLF line ends.
+        let readme = include_str!("../README.md").replace("\r\n", "\n");
         // The paragraph on which language a buffer is taken for.
         let paragraph = readme
             .split("\n\n")
