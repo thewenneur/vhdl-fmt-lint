@@ -616,6 +616,39 @@ fn testbench_processes() {
     assert_eq!(lines(text, "sema/unbounded-wait"), [16]);
 }
 
+#[test]
+fn unbounded_wait_fix() {
+    let tb = |body: &str| {
+        format!(
+            "entity tb is\nend entity;\narchitecture sim of tb is\n  signal done, a, b : bit;\n\
+             begin\n  stim : process begin\n{body}\n    wait;\n  end process;\nend architecture;\n"
+        )
+    };
+    let rule = "sema/unbounded-wait";
+    assert_eq!(
+        fixed(&tb("    wait until done = '1';"), rule),
+        tb("    wait until done = '1' for 5 us;\n    \
+            assert done = '1' report \"timeout waiting for done = '1'\" severity error;")
+    );
+    assert_eq!(
+        fixed(&tb("    wait on a, b;"), rule),
+        tb("    wait on a, b for 5 us;\n    \
+            assert a'event or b'event report \"timeout waiting for a'event or b'event\" severity error;")
+    );
+    // Both options; a quote in the message is doubled.
+    let config = only(
+        rule,
+        "timeout = \"1 ms\", message = \"no \\\"done\\\": {condition}\"",
+    );
+    let text = tb("    wait until done = '1';");
+    let found = run_with(&[("/p/test.vhd", &text)], &config, None);
+    assert_eq!(
+        vfl_lint::apply_fixes(&text, found[0].1.as_ref()).0,
+        tb("    wait until done = '1' for 1 ms;\n    \
+            assert done = '1' report \"no \"\"done\"\": done = '1'\" severity error;")
+    );
+}
+
 // ---- N15 project/constant-port ------------------------------------------------------------
 
 #[test]

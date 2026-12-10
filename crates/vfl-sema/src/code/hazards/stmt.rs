@@ -5,11 +5,11 @@
 
 use rustc_hash::FxHashMap;
 use vfl_syntax::green_walk::ChildTokens;
-use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange};
+use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange, TextSize};
 
 use super::{Hazards, call_args, canonical, fingerprint};
 use crate::decl::DeclKind;
-use crate::diagnostic::codes;
+use crate::diagnostic::{Edit, Fix, codes};
 use crate::rtl::reset::{if_branches, process_body};
 
 /// An element of a run: `q(2) <= d(1)` is `(q, 2, d, 1)`.
@@ -426,13 +426,72 @@ impl Hazards<'_, '_, '_> {
         if node.ancestors().any(|a| a.kind() == SUBPROGRAM_BODY) {
             return;
         }
-        self.report(
-            codes::UNBOUNDED_WAIT,
-            node.text_range(),
-            "this `wait` has no timeout: if the design never answers, the simulation hangs \
-             without a message; add `for <time>` and check the condition after it"
-                .into(),
-        );
+        let message = "this `wait` has no timeout: if the design never answers, the simulation \
+             hangs without a message; add `for <time>` and check the condition after it"
+            .to_string();
+        match self.wait_timeout(node) {
+            Some(fix) => self.report_fix(codes::UNBOUNDED_WAIT, node.text_range(), message, fix),
+            None => self.report(codes::UNBOUNDED_WAIT, node.text_range(), message),
+        }
+    }
+
+    /// Adds `for <timeout>` to a `wait` and, on the next line, an `assert`
+    /// of what it waits for: its condition, or an event on its signals.
+    fn wait_timeout(&self, node: &SyntaxNode) -> Option<Fix> {
+        use SyntaxKind::*;
+        let options = self.h.unbounded_wait.as_ref()?;
+        let text = self.c.text;
+        let semi = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == SEMI)?
+            .text_range()
+            .start();
+        // The condition follows `until`; without one, any event on the
+        // signals of `on` ends the wait.
+        let until = node
+            .children_with_tokens()
+            .skip_while(|e| e.kind() != UNTIL_KW)
+            .find_map(|e| e.into_node());
+        let condition = match until {
+            Some(cond) => self.text(&cond).trim().to_string(),
+            None => node
+                .children()
+                .find(|n| n.kind() == SENSITIVITY_LIST)?
+                .children()
+                .map(|n| format!("{}'event", self.text(&n).trim()))
+                .collect::<Vec<_>>()
+                .join(" or "),
+        };
+        // One line, for the message; a comment inside would swallow the rest.
+        if condition.contains("--") {
+            return None;
+        }
+        let condition = condition.split_whitespace().collect::<Vec<_>>().join(" ");
+        let at = TextSize::from(text[..usize::from(semi)].trim_end().len() as u32);
+        let nl = crate::branches::newline(text, semi);
+        let indent = crate::branches::line_indent(text, node.text_range().start());
+        let message = options
+            .message
+            .replace("{condition}", &condition)
+            .replace('"', "\"\"");
+        let end = semi + TextSize::from(1);
+        Some(Fix {
+            title: format!("Add a {} timeout and an `assert`", options.timeout),
+            edits: vec![
+                Edit {
+                    range: TextRange::empty(at),
+                    text: format!(" for {}", options.timeout),
+                },
+                Edit {
+                    range: TextRange::empty(end),
+                    text: format!(
+                        "{nl}{indent}assert {condition} report \"{message}\" severity error;"
+                    ),
+                },
+            ],
+            safe: false,
+        })
     }
 
     // ---- sema/swapped-association ---------------------------------------------------

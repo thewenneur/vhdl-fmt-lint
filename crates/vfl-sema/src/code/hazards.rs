@@ -321,6 +321,23 @@ pub fn glob_matches(pattern: &str, name: &str) -> bool {
     })
 }
 
+/// What the fix of `sema/unbounded-wait` adds: `for <timeout>` and an
+/// `assert` reporting `message` (`{condition}` stands for what is awaited).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitTimeout {
+    pub timeout: String,
+    pub message: String,
+}
+
+impl Default for WaitTimeout {
+    fn default() -> Self {
+        WaitTimeout {
+            timeout: "5 us".into(),
+            message: "timeout waiting for {condition}".into(),
+        }
+    }
+}
+
 /// Which hazard checks to run, with their options.
 #[derive(Debug, Clone, Default)]
 pub struct HazardChecks {
@@ -352,8 +369,8 @@ pub struct HazardChecks {
     pub unused_bits: bool,
     /// `sema/process-restarts`.
     pub process_restarts: bool,
-    /// `sema/unbounded-wait`.
-    pub unbounded_wait: bool,
+    /// `sema/unbounded-wait`, with what its fix adds.
+    pub unbounded_wait: Option<WaitTimeout>,
     /// `sema/redundant-conversion`.
     pub redundant_conversion: bool,
     /// `sema/swapped-association`.
@@ -390,7 +407,7 @@ impl HazardChecks {
             || self.branch_clone
             || self.unreachable_branch
             || self.process_restarts
-            || self.unbounded_wait
+            || self.unbounded_wait.is_some()
             || self.swapped_association
     }
 
@@ -581,7 +598,7 @@ impl<'a> Hazards<'_, 'a, '_> {
             CASE_STMT | SELECTED_ASSIGN_STMT => h.dont_care_compare || h.branch_clone,
             IF_STMT => h.branch_clone || h.unreachable_branch,
             PROCESS_STMT => h.process_restarts,
-            WAIT_STMT => h.unbounded_wait,
+            WAIT_STMT => h.unbounded_wait.is_some(),
             ASSOCIATION_LIST => h.broken_sequence || h.swapped_association,
             ARCHITECTURE_BODY | CASE_ALTERNATIVE | LOOP_STMT | BLOCK_STMT | FOR_GENERATE_STMT
             | IF_GENERATE_STMT | SUBPROGRAM_BODY => h.broken_sequence,
@@ -596,7 +613,7 @@ impl<'a> Hazards<'_, 'a, '_> {
             || h.branch_clone
             || h.unreachable_branch
             || h.process_restarts
-            || h.unbounded_wait
+            || h.unbounded_wait.is_some()
             || h.broken_sequence
             || h.swapped_association;
         let nodes = if per_node {
