@@ -3770,7 +3770,8 @@ fn completion_in_verilog_files() {
     // The signals of an interface, the members of a `struct`, the
     // arguments of a call.
     let found = vcomplete(&mut client, &top, "  assign dout", "  assign dout = bus.");
-    assert_eq!(sorted(&found), ["clk", "master", "valid"]);
+    // Not the modport the port is already seen through.
+    assert_eq!(sorted(&found), ["clk", "valid"]);
     let found = vcomplete(&mut client, &top, "  assign dout", "  assign dout = pair.");
     assert_eq!(labels(&found["items"]), ["hi", "lo"]);
     let found = vcomplete(
@@ -3902,6 +3903,126 @@ fn signature_help_in_verilog_files() {
         found["signatures"][0]["label"],
         "module sub #(parameter int W = 8)"
     );
+}
+
+#[test]
+fn assist_in_verilog_code_being_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    let ent = "entity ent is\n  generic (G : integer := 1);\n  port (a : in bit; y : out bit);\nend entity;\n";
+    std::fs::write(dir.path().join("ent.vhd"), ent).unwrap();
+    let leaf = "module leaf (input a, output y);\nendmodule\n\
+                interface bi;\n  logic a;\n  logic b;\n  modport mst (output a, input b);\nendinterface\n";
+    std::fs::write(dir.path().join("leaf.sv"), leaf).unwrap();
+    std::fs::write(dir.path().join("m.sv"), "module m;\nendmodule\n").unwrap();
+    let mut client = Client::start(dir.path());
+    let uri = url(&dir.path().join("m.sv"));
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "systemverilog", "version": 1, "text": "module m;\nendmodule\n" } }),
+    );
+    // The answer at the `|` of `text`, the whole of the file.
+    let mut version = 1;
+    let mut ask = |method: &str, text: &str| {
+        let offset = text.find('|').unwrap();
+        let text = text.replacen('|', "", 1);
+        version += 1;
+        client.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+        let line = text[..offset].matches('\n').count() as u32;
+        let column = offset - text[..offset].rfind('\n').map_or(0, |n| n + 1);
+        client.request(method, at(&uri, line, column as u32))
+    };
+    let mut help = |text: &str| {
+        let found = ask("textDocument/signatureHelp", text);
+        let signature = &found["signatures"][0];
+        let label = signature["label"].as_str().unwrap_or_default().to_owned();
+        let active = found["activeParameter"].as_u64().unwrap_or(u64::MAX) as usize;
+        let parameter = signature["parameters"][active]["label"]
+            .as_array()
+            .map(|l| {
+                let (from, to) = (l[0].as_u64().unwrap(), l[1].as_u64().unwrap());
+                label[from as usize..to as usize].to_owned()
+            });
+        (label, parameter.unwrap_or_default())
+    };
+
+    // In the parentheses of a value, the list around them is the one
+    // shown.
+    let f = "module m;\n  function int f(int a, int b); return a; endfunction\n";
+    let label = "function int f(int a, int b)";
+    for call in [
+        "f(1, (2 * |))",
+        "f(1, (2 * (3 + |)))",
+        "f(1, 2 * |)",
+        "f(1, x[|])",
+    ] {
+        let found = help(&format!("{f}  int x = {call};\nendmodule\n"));
+        assert_eq!(found, (label.into(), "int b".into()), "{call}");
+    }
+    let ports = "module leaf (input a, output y)";
+    for (instance, port) in [
+        ("leaf u (.a(1), .y((1 + |)));", "output y"),
+        ("leaf u ((1 + |), );", "input a"),
+        ("leaf u (1, {(1 + |), 1});", "output y"),
+    ] {
+        let found = help(&format!("module m;\n  {instance}\nendmodule\n"));
+        assert_eq!(found, (ports.into(), port.into()), "{instance}");
+    }
+    // Not those of a statement or of a system task, which have no list.
+    for call in ["if (f(1, 2) + (|)) x = 1;", "x = f(1, $clog2(|));"] {
+        let found = help(&format!("{f}  int x;\n  initial {call}\nendmodule\n"));
+        assert_eq!(found.0, "", "{call}");
+    }
+
+    // The arguments a routine declares in its body, each without the
+    // `;` of its declaration.
+    let found = help(
+        "module m;\n  task t; input [3:0] a; output b; begin end endtask\n  initial t(1, |);\nendmodule\n",
+    );
+    let label = "task t(input [3:0] a, output b)";
+    assert_eq!(found, (label.into(), "output b".into()));
+    let found = help(
+        "module m;\n  function int old; input [3:0] aa; input bb; old = aa; endfunction\n  \
+         int x = old(4'd1, |);\nendmodule\n",
+    );
+    let label = "function int old(input [3:0] aa, input bb)";
+    assert_eq!(found, (label.into(), "input bb".into()));
+
+    // The generics of a VHDL entity, before the instance is written and
+    // after.
+    for text in ["  ent #(|", "  ent #(|) e (.a(), .y());"] {
+        let found = help(&format!("module m;\n{text}\nendmodule\n"));
+        let label = "entity ent generic map (G : integer := 1)";
+        assert_eq!(found, (label.into(), "G : integer := 1".into()), "{text}");
+    }
+    for text in ["  ent #(.|", "  ent #(.|) e (.a(), .y());"] {
+        let found = ask(
+            "textDocument/completion",
+            &format!("module m;\n{text}\nendmodule\n"),
+        );
+        assert_eq!(labels(&found["items"]), ["G"], "{text}");
+    }
+
+    // What a block holds is not the block, and what a modport gives is
+    // not the modport.
+    let found = ask(
+        "textDocument/completion",
+        "module m;\n  if (1) begin : g\n    logic zz;\n    if (1) begin : h\n    end\n  end\n  initial g.|;\nendmodule\n",
+    );
+    assert_eq!(labels(&found["items"]), ["zz", "h"]);
+    let found = ask(
+        "textDocument/completion",
+        "module m (bi.mst p, bi q);\n  initial p.|;\nendmodule\n",
+    );
+    assert_eq!(labels(&found["items"]), ["a", "b"]);
+    let found = ask(
+        "textDocument/completion",
+        "module m (bi.mst p, bi q);\n  initial q.|;\nendmodule\n",
+    );
+    assert_eq!(labels(&found["items"]), ["a", "b", "mst"]);
 }
 
 #[test]
@@ -4043,6 +4164,13 @@ fn design_hierarchy_crosses_the_languages() {
         u_mid["entityLocation"]["range"]["start"],
         json!({ "line": 2, "character": 7 })
     );
+    // A generate block is where its label is.
+    let g = &u_mid["children"][1];
+    assert_eq!(g["location"]["uri"], chain);
+    assert_eq!(
+        g["location"]["range"],
+        json!({ "start": { "line": 5, "character": 19 }, "end": { "line": 5, "character": 20 } })
+    );
     let u_v = &u_mid["children"][2];
     assert_eq!(u_v["unitKind"], "entity");
     assert_eq!(u_v["entityLocation"]["uri"], vent);
@@ -4062,6 +4190,25 @@ fn design_hierarchy_crosses_the_languages() {
         tree["message"],
         "no entity or module `nothing` in the project"
     );
+}
+
+#[test]
+fn a_module_as_top_is_named_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = "module Leaf (input a);\nendmodule\nmodule leaf (input a);\nendmodule\n";
+    std::fs::write(dir.path().join("cases.v"), cases).unwrap();
+    std::fs::write(dir.path().join("other.v"), "module Other;\nendmodule\n").unwrap();
+    let mut client = Client::start(dir.path());
+    let mut roots = |top: &str| {
+        let tree = client.request("vfl/hierarchy", json!({ "top": top }));
+        outline(&tree["roots"])
+    };
+    assert_eq!(roots("leaf"), "leaf\n");
+    assert_eq!(roots("Leaf"), "Leaf\n");
+    assert_eq!(roots("work.Leaf"), "Leaf\n");
+    // A name that is none of them as written is one as VHDL reads it.
+    assert_eq!(roots("LEAF"), "Leaf\nleaf\n");
+    assert_eq!(roots("other"), "Other testbench\n");
 }
 
 #[test]

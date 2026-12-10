@@ -18,7 +18,8 @@
 - **The design hierarchy crosses the languages**: `vfl/hierarchy` starts from the Verilog
   modules nothing instantiates as well, shows the instances of a module (with its named
   generate blocks as groups) under it, whichever language instantiates which, and takes a
-  module as `top`. Its `entities` list has the modules too.
+  module as `top`, by its name as written where two differ only in case. Its `entities`
+  list has the modules too.
 - **Instance counts and call hierarchy in Verilog files**: the "N instances" code lens is
   on each module and counts its instances in both languages, the call hierarchy of a
   module lists what instantiates it and what it instantiates, and that of a function or

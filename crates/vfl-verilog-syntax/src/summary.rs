@@ -157,6 +157,8 @@ pub struct Instance {
     pub name_range: TextRange,
     /// The labels of the generate blocks around it, outermost first.
     pub scope: Vec<String>,
+    /// Where each label of `scope` is written.
+    pub scope_ranges: Vec<TextRange>,
     /// `(parameter, value)`; the parameter is empty for an ordered one.
     pub parameters: Vec<(String, String)>,
     /// `(port, expression)`; the port is empty for an ordered connection,
@@ -638,7 +640,7 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
     let parameters = child(node, SyntaxKind::PARAM_VALUES)
         .map(|p| connections(&p))
         .unwrap_or_default();
-    let mut scope: Vec<String> = node
+    let mut scope: Vec<(String, TextRange)> = node
         .ancestors()
         .filter(|n| n.kind() == SyntaxKind::GENERATE_BLOCK)
         .filter_map(|block| {
@@ -646,10 +648,11 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
             let label = block
                 .children()
                 .find(|n| matches!(n.kind(), SyntaxKind::END_LABEL | SyntaxKind::LABEL))?;
-            name_token(&label).map(|t| t.text().to_owned())
+            name_token(&label).map(|t| (t.text().to_owned(), t.text_range()))
         })
         .collect();
     scope.reverse();
+    let (scope, scope_ranges): (Vec<String>, Vec<TextRange>) = scope.into_iter().unzip();
     for inst in node.children().filter(|n| n.kind() == SyntaxKind::INSTANCE) {
         let Some(name) = child(&inst, SyntaxKind::NAME).and_then(|n| name_token(&n)) else {
             continue;
@@ -660,6 +663,7 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
             name: name.text().to_owned(),
             name_range: name.text_range(),
             scope: scope.clone(),
+            scope_ranges: scope_ranges.clone(),
             parameters: parameters.clone(),
             connections: connections(&inst),
         });
@@ -1117,6 +1121,12 @@ mod tests {
         assert_eq!(m.instances[2].connections, [("*".into(), String::new())]);
         assert!(m.instances[0].scope.is_empty());
         assert_eq!(m.instances[3].scope, ["g"]);
+        assert!(m.instances[0].scope_ranges.is_empty());
+        let ranges = &m.instances[3].scope_ranges;
+        assert_eq!(
+            ranges.iter().map(|r| r.len()).collect::<Vec<_>>(),
+            [1.into()]
+        );
     }
 
     #[test]

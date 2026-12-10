@@ -200,6 +200,9 @@ fn declared(decl: &Decl) -> Formal {
         Some(statement) => one(&statement, &decl.node),
         None => decl.name.clone(),
     };
+    // Not the `;` of `input [3:0] a;`, as a routine declares it in its
+    // body.
+    let text = text.trim_end_matches(';').trim_end().to_owned();
     let ty = text
         .rfind(&decl.name)
         .map_or("", |at| text[..at].trim_end());
@@ -340,15 +343,24 @@ fn around(root: &SyntaxNode, offset: TextSize) -> Option<Around> {
                     let dot = previous(&before).filter(|t| t.kind() == K::DOT);
                     let named = scope::is_ident(before.kind())
                         && dot.and_then(|d| previous(&d)).is_some_and(listed);
-                    if !named {
+                    // What a list follows: a name, `#`, `u [3:0]`, or a
+                    // word that has no list to show.
+                    let lists = matches!(before.kind(), K::HASH | K::RBRACKET | K::SYSTEM_IDENT)
+                        || scope::is_ident(before.kind())
+                        || before.kind().is_keyword();
+                    if named {
+                        // `.name(` of the list around it.
+                        formal = Some(scope::ident(&before));
+                    } else if lists {
                         return Some(Around {
                             before,
                             commas,
                             formal,
                         });
+                    } else {
+                        // `(a + b)` of a value: the list is further out.
+                        formal = None;
                     }
-                    // `.name(` of the list around it.
-                    formal = Some(scope::ident(&before));
                     commas = 0;
                 }
                 K::COMMA if depth == 0 => commas += 1,
@@ -396,12 +408,12 @@ impl Nav<'_> {
         self.module(&scope::ident(&module), instantiation)
     }
 
-    /// The unit whose parameters the `#(` at `hash` gives values to,
+    /// The unit or the VHDL entity whose parameters the `#(` at `hash`
+    /// gives values to,
     /// where no instance is written after them yet.
     fn parameterized(&self, hash: &SyntaxToken) -> Option<Symbol> {
         let name = previous(hash).filter(|t| scope::is_ident(t.kind()))?;
-        let (file, range) = self.unit(&scope::ident(&name))?;
-        Some(Symbol::Decl(file, range))
+        self.module_taking(&scope::ident(&name), &[])
     }
 
     /// The ports of the unit or of the VHDL entity `symbol` or, with
@@ -493,9 +505,39 @@ impl Nav<'_> {
         formals_in(scope, routine, is_argument)
     }
 
+    /// Whether `symbol` is a modport, or a port that is one of an
+    /// interface: `bus_if.master bus`.
+    fn through_modport(&self, symbol: &Symbol) -> bool {
+        let &Symbol::Decl(file, range) = symbol else {
+            return false;
+        };
+        let found = self.declared_at(file, range, |_, decl| {
+            let (scope, decl) = decl?;
+            let selects = |d: &Decl| {
+                let name = d
+                    .data_type
+                    .as_ref()?
+                    .children()
+                    .find(|n| n.kind() == K::NAME_REF)?;
+                Some(name.has_child(|k| k == K::DOT))
+            };
+            let typed = same(scope, decl).any(|d| selects(d) == Some(true));
+            Some(decl.kind == Kind::Modport || typed)
+        });
+        found.flatten() == Some(true)
+    }
+
     /// What `region` of `file`, a unit or a block, declares at its own
-    /// level and, for a package, what it exports.
-    fn members(&self, file: usize, region: &SyntaxNode, depth: u8, items: &mut Items) {
+    /// level and, for a package, what it exports. With `modport`, not the
+    /// modports of an interface: it is seen through one of them.
+    fn members(
+        &self,
+        file: usize,
+        region: &SyntaxNode,
+        modport: bool,
+        depth: u8,
+        items: &mut Items,
+    ) {
         // Packages that export each other.
         if depth > 8 {
             return;
@@ -504,7 +546,10 @@ impl Nav<'_> {
         let unit = source.unit_at(region.text_range());
         let scope = unit.map_or(&source.scope, Unit::scope);
         let own = scope.decls.iter().filter(|d| declared_in(d, region));
-        for decl in own.filter(|d| d.kind != Kind::Import) {
+        // Not the label of the block itself: `g.g`.
+        let labels = |d: &&Decl| d.node.kind() == K::END_LABEL && d.region == *region;
+        let kept = |d: &&Decl| d.kind != Kind::Import && !(modport && d.kind == Kind::Modport);
+        for decl in own.filter(|d| !labels(d)).filter(kept) {
             items.decl(decl);
         }
         if region.kind() != K::PACKAGE_DECL {
@@ -534,7 +579,7 @@ impl Nav<'_> {
             Some((file, node))
         });
         if let Some((file, node)) = node {
-            self.members(file, &node, depth, items);
+            self.members(file, &node, false, depth, items);
         }
     }
 
@@ -604,7 +649,8 @@ impl Nav<'_> {
                 }
                 let owner = self.selected_in(file, &expr, None)?;
                 if let Some((home, region)) = self.home(&owner, 0) {
-                    self.members(home, &region, 0, items);
+                    let modport = self.through_modport(&owner);
+                    self.members(home, &region, modport, 0, items);
                 } else {
                     let (_, fields) = self.fields(&owner, 0)?;
                     for field in field_names(&fields) {

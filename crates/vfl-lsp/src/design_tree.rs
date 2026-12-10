@@ -244,7 +244,7 @@ pub fn hierarchy(world: &mut World, params: &HierarchyParams) -> Hierarchy<Place
                 Some((l, n)) => (Some(identifier_key(l)), identifier_key(n)),
                 None => (None, identifier_key(top)),
             };
-            let found: Vec<UnitId> = candidates
+            let mut found: Vec<UnitId> = candidates
                 .iter()
                 .map(|(_, e)| *e)
                 .filter(|&e| {
@@ -252,6 +252,14 @@ pub fn hierarchy(world: &mut World, params: &HierarchyParams) -> Hierarchy<Place
                     unit.name == name && library.as_ref().is_none_or(|l| *l == unit.library)
                 })
                 .collect();
+            // Verilog tells `Leaf` from `leaf`: a module named as it is
+            // written is the one asked for, not the others.
+            let written = top.rsplit_once('.').map_or(top, |(_, n)| n);
+            let module = |e: UnitId| builder.modules.is_module(e);
+            let exact = |e: UnitId| module(e) && builder.spelling(e) == written;
+            if found.iter().any(|&e| exact(e)) {
+                found.retain(|&e| !module(e) || exact(e));
+            }
             if found.is_empty() {
                 let or_module = match world.project.verilog.is_empty() {
                     true => "",
@@ -545,7 +553,9 @@ impl<'a> Builder<'a> {
                 entity: target.map(|(unit, _)| unit),
                 architecture: None,
             });
-            generate_items(&mut out, &instance.scope).push(item);
+            // Nor have the blocks around it.
+            let ranges = own.then_some(instance.scope_ranges.as_slice());
+            generate_items(&mut out, &instance.scope, ranges).push(item);
         }
         out
     }
@@ -835,10 +845,19 @@ impl<'a> Builder<'a> {
 }
 
 /// The items of the generate blocks labelled `scope`, outermost first,
-/// among `items`: the groups are made as they are first named.
-fn generate_items<'i>(items: &'i mut Vec<Item>, scope: &[String]) -> &'i mut Vec<Item> {
+/// among `items`: the groups are made as they are first named, each
+/// where `ranges` says its label is.
+fn generate_items<'i>(
+    items: &'i mut Vec<Item>,
+    scope: &[String],
+    ranges: Option<&[TextRange]>,
+) -> &'i mut Vec<Item> {
     let Some((label, inner)) = scope.split_first() else {
         return items;
+    };
+    let (range, ranges) = match ranges.and_then(<[TextRange]>::split_first) {
+        Some((range, inner)) => (Some(*range), Some(inner)),
+        None => (None, None),
     };
     let named = |i: &Item| matches!(i, Item::Group { label: l, .. } if l == label);
     let at = items.iter().position(named).unwrap_or_else(|| {
@@ -846,13 +865,13 @@ fn generate_items<'i>(items: &'i mut Vec<Item>, scope: &[String]) -> &'i mut Vec
             kind: NodeKind::Generate,
             label: label.clone(),
             detail: None,
-            range: None,
+            range,
             items: Vec::new(),
         });
         items.len() - 1
     });
     match &mut items[at] {
-        Item::Group { items, .. } => generate_items(items, inner),
+        Item::Group { items, .. } => generate_items(items, inner, ranges),
         Item::Instance(_) => unreachable!("the item found or made is a group"),
     }
 }

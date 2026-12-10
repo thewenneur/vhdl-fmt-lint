@@ -617,6 +617,13 @@ impl<'w> Nav<'w> {
     /// The module an instantiation names: a Verilog unit, or else a VHDL
     /// entity that has the ports and parameters it names.
     fn module(&self, name: &str, instantiation: &SyntaxNode) -> Option<Symbol> {
+        self.module_taking(name, &named_connections(instantiation))
+    }
+
+    /// The module named `name`: a Verilog unit, or else a VHDL entity
+    /// that has the ports and parameters `named`, as
+    /// [`named_connections`] gives them.
+    fn module_taking(&self, name: &str, named: &[(bool, String)]) -> Option<Symbol> {
         if let Some((file, range)) = self.unit(name) {
             return Some(Symbol::Decl(file, range));
         }
@@ -625,7 +632,6 @@ impl<'w> Nav<'w> {
             return None;
         }
         let key = foreign_key(name);
-        let named = named_connections(instantiation);
         let mut units = analysis.units().iter().enumerate();
         units.find_map(|(unit, info)| {
             let file = &analysis.files()[info.file as usize];
