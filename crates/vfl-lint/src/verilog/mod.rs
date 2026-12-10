@@ -323,7 +323,7 @@ impl<'a> Project<'a> {
             };
             libraries.insert(&file.path, &file.libraries);
             for module in foreign {
-                let known = !open.contains(module.name.as_str());
+                let known = !module.open && !open.contains(module.name.as_str());
                 modules
                     .entry(module.name.as_str())
                     .and_modify(|m| *m = None)

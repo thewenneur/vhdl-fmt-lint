@@ -37,6 +37,9 @@ pub struct ForeignModule {
     /// The parameters an instance can set, as generics.
     pub generics: Vec<ForeignObject>,
     pub ports: Vec<ForeignObject>,
+    /// Whether it may have more ports and parameters than these: a macro
+    /// that is not expanded stands where one goes.
+    pub open: bool,
     /// What the module instantiates, for the analyses of the whole
     /// project: a Verilog instance of a VHDL entity counts among the
     /// entity's instances.
@@ -158,7 +161,9 @@ pub(crate) fn module_result(file: FileId, unit: UnitId, module: &ForeignModule) 
         module.name_range,
         module.range,
     )];
+    // A name that is not found may be one a macro declares.
     let mut region = Region::default();
+    region.opaque = module.open;
     let objects = module
         .generics
         .iter()
@@ -257,6 +262,7 @@ impl Analysis {
             range: entity.full_range,
             generics: Vec::new(),
             ports: Vec::new(),
+            open: false,
             instances: Vec::new(),
         };
         for d in decls.iter().filter(own) {

@@ -519,3 +519,59 @@ fn fail_on_level() {
     assert!(!vfl(dir.path(), &["lint", "--fail-on", "warn"]).0);
     assert!(!vfl(dir.path(), &["lint", "--deny-warnings"]).0);
 }
+
+/// A module whose port list holds a macro nothing expands may have more
+/// ports than those written: a port map is not checked against it, in the
+/// default mode of `[verilog]` too.
+#[test]
+fn a_port_list_with_an_unknown_macro_is_not_checked() {
+    let dir = project(&[
+        (
+            "mp.sv",
+            "`include \"ports.svh\"\nmodule mp (\n  input  logic clk_i,\n  `EXTRA_PORTS\n  output \
+             logic q_o\n);\n  assign q_o = clk_i;\nendmodule\nmodule whole (\n  input  logic \
+             clk_i,\n  output logic q_o\n);\n  assign q_o = clk_i;\nendmodule\n",
+        ),
+        (
+            "t.vhd",
+            "library ieee;\nuse ieee.std_logic_1164.all;\n\nentity t is\n  port (\n    clk_i : in  \
+             std_logic;\n    en_i  : in  std_logic;\n    q_o   : out std_logic;\n    r_o   : out \
+             std_logic\n  );\nend entity;\n\narchitecture rtl of t is\nbegin\n  u_mp : entity \
+             work.mp port map (clk_i => clk_i, en_i => en_i, q_o => q_o);\n  u_whole : entity \
+             work.whole port map (clk_i => clk_i, en_i => en_i, q_o => r_o);\nend architecture;\n",
+        ),
+    ]);
+    let (_, stdout, stderr) = vfl(dir.path(), &["lint", "--output-format", "concise"]);
+    assert!(!stdout.contains("module `mp`"), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("module `whole` has no port `en_i`"),
+        "{stdout}{stderr}"
+    );
+}
+
+/// A file that starts with a byte order mark, as Windows editors and
+/// Vivado write one, is read like one without.
+#[test]
+fn a_byte_order_mark_is_not_an_error() {
+    let dir = project(&[
+        ("vfl.toml", "[verilog]\nmode = \"full\"\n"),
+        (
+            "bom.sv",
+            "\u{feff}module bom (\n    input  logic a,\n    output logic b\n);\n    assign b = \
+             a;\nendmodule\n",
+        ),
+        (
+            "e.vhd",
+            "\u{feff}entity e is\nend entity;\n\narchitecture rtl of e is\nbegin\nend \
+             architecture;\n",
+        ),
+    ]);
+    for args in [&["check"][..], &["lint"], &["fmt", "--check"]] {
+        let (ok, stdout, stderr) = vfl(dir.path(), args);
+        assert!(ok, "{args:?}: {stdout}{stderr}");
+    }
+    // Only at the start of a file.
+    std::fs::write(dir.path().join("e.vhd"), "entity e is\n\u{feff}end entity;\n").unwrap();
+    let (ok, stdout, _) = vfl(dir.path(), &["check"]);
+    assert!(!ok && stdout.contains("e.vhd:2:1"), "{stdout}");
+}

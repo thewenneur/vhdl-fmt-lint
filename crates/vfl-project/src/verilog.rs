@@ -623,6 +623,7 @@ fn foreign_module(module: &Module) -> ForeignModule {
                 declaration: p.declaration(),
             })
             .collect(),
+        open: module.open,
         instances: module
             .instances
             .iter()

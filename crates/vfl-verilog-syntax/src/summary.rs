@@ -59,6 +59,9 @@ pub struct Module {
     pub parameters: Vec<Parameter>,
     pub ports: Vec<Port>,
     pub instances: Vec<Instance>,
+    /// Whether a macro that is not expanded stands where a port or a
+    /// parameter of the header goes: it may declare more of them.
+    pub open: bool,
 }
 
 /// A parameter.
@@ -448,6 +451,13 @@ fn module(node: &SyntaxNode) -> Option<Module> {
         parameters,
         ports,
         instances,
+        open: [&param_list, &port_list].into_iter().flatten().any(|list| {
+            let starts = |n: &SyntaxNode| {
+                let first = n.first_token().map(|t| t.kind());
+                matches!(first, Some(SyntaxKind::MACRO_REF | SyntaxKind::MACRO_CALL))
+            };
+            list.children().any(|n| starts(&n))
+        }),
     })
 }
 
