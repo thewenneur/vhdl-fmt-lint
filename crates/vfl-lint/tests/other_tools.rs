@@ -925,3 +925,27 @@ end architecture;
         1
     );
 }
+
+#[test]
+fn unsafe_fsm_trusts_a_when_others_that_recovers() {
+    let fsm = |others: &str| {
+        format!(
+            "entity fsm is port (clk : in bit); end entity;
+architecture rtl of fsm is
+  type t_state is (idle, run, done, spare);
+  signal state : t_state;
+begin
+  process (clk) begin
+    if clk'event and clk = '1' then
+      case state is when idle => state <= run; when run => state <= done; {others} end case;
+    end if;
+  end process;
+end architecture;
+"
+        )
+    };
+    let count = |others: &str| findings(&fsm(others), &["sema/unsafe-fsm"]).len();
+    assert_eq!(count("when others => state <= idle;"), 0);
+    assert_eq!(count("when others => null;"), 1);
+    assert_eq!(count("when done => state <= idle; when spare => state <= idle;"), 1);
+}

@@ -877,7 +877,20 @@ fn state_machines(u: &Unit, clocked: &[Clocked], out: &mut Vec<Diagnostic>) {
                     };
                     let user_type =
                         base.is_some_and(|b| !u.analysis.files()[b.file as usize].builtin);
-                    let safe = has_attribute(u.text)
+                    // A `when others` that does something recovers by hand.
+                    let recovers = case
+                        .children()
+                        .filter(|a| a.kind() == SyntaxKind::CASE_ALTERNATIVE)
+                        .any(|a| {
+                            let mut children = a.children();
+                            children.next().is_some_and(|c| {
+                                c.kind() == SyntaxKind::CHOICES
+                                    && c.children_with_tokens()
+                                        .any(|e| e.kind() == SyntaxKind::OTHERS_KW)
+                            }) && children.any(|n| n.kind() != SyntaxKind::NULL_STMT)
+                        });
+                    let safe = recovers
+                        || has_attribute(u.text)
                         || base.is_some_and(|b| {
                             b.file != u.file
                                 && has_attribute(&u.analysis.files()[b.file as usize].text)
