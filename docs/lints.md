@@ -79,7 +79,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/unused-port`](#semaunused-port) | off | warn | |
 | [`sema/unused-generic`](#semaunused-generic) | off | warn | |
 | [`sema/unused-use`](#semaunused-use) | off | warn | unsafe |
-| [`sema/unread-signal`](#semaunread-signal) | warn | warn | |
+| [`sema/unread-signal`](#semaunread-signal) | warn | warn | unsafe |
 | [`sema/undriven-signal`](#semaundriven-signal) | warn | warn | |
 | [`sema/sensitivity-list`](#semasensitivity-list) | warn | warn | unsafe |
 | [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | off | warn | unsafe |
@@ -343,6 +343,10 @@ or reach.
 
 A signal is assigned but never read. Either the logic driving it is dead, or a read is
 missing.
+
+In VHDL, the fix removes the signal, every assignment to it, and puts `open` where it is the actual
+of an output port. It is offered only when every write is one of those: a signal that is
+also written as part of an aggregate target or of an actual keeps no fix.
 
 ### `sema/undriven-signal`
 

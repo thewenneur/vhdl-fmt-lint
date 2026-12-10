@@ -1,5 +1,6 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
+assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/rtl.vhd
 ---
@@ -7,18 +8,18 @@ rtl_pkg.vhd: work
 child.vhd: work
 top.vhd: work
 top.vhd:13:10: sema/unused-signal: signal `bad_init` is never used [fix: Remove the unused signal `bad_init`]
-top.vhd:14:10: sema/unread-signal: signal `n` is assigned but never read
+top.vhd:14:10: sema/unread-signal: signal `n` is assigned but never read [fix: Remove `n` and its assignments]
 top.vhd:15:10: sema/undriven-signal: signal `u` is read but never assigned
-top.vhd:17:10: sema/unread-signal: signal `latch_q` is assigned but never read
-top.vhd:17:19: sema/unread-signal: signal `full_q` is assigned but never read
-top.vhd:17:27: sema/unread-signal: signal `case_q` is assigned but never read
-top.vhd:17:35: sema/unread-signal: signal `cond_q` is assigned but never read
-top.vhd:18:34: sema/unread-signal: signal `used_b` is assigned but never read
-top.vhd:20:10: sema/unread-signal: signal `br_a` is assigned but never read
-top.vhd:20:16: sema/unread-signal: signal `br_b` is assigned but never read
-top.vhd:20:22: sema/unread-signal: signal `br_c` is assigned but never read
-top.vhd:20:28: sema/unread-signal: signal `br_d` is assigned but never read
-top.vhd:20:34: sema/unread-signal: signal `br_e` is assigned but never read
+top.vhd:17:10: sema/unread-signal: signal `latch_q` is assigned but never read [fix: Remove `latch_q` and its assignments]
+top.vhd:17:19: sema/unread-signal: signal `full_q` is assigned but never read [fix: Remove `full_q` and its assignments]
+top.vhd:17:27: sema/unread-signal: signal `case_q` is assigned but never read [fix: Remove `case_q` and its assignments]
+top.vhd:17:35: sema/unread-signal: signal `cond_q` is assigned but never read [fix: Remove `cond_q` and its assignments]
+top.vhd:18:34: sema/unread-signal: signal `used_b` is assigned but never read [fix: Remove `used_b` and its assignments]
+top.vhd:20:10: sema/unread-signal: signal `br_a` is assigned but never read [fix: Remove `br_a` and its assignments]
+top.vhd:20:16: sema/unread-signal: signal `br_b` is assigned but never read [fix: Remove `br_b` and its assignments]
+top.vhd:20:22: sema/unread-signal: signal `br_c` is assigned but never read [fix: Remove `br_c` and its assignments]
+top.vhd:20:28: sema/unread-signal: signal `br_d` is assigned but never read [fix: Remove `br_d` and its assignments]
+top.vhd:20:34: sema/unread-signal: signal `br_e` is assigned but never read [fix: Remove `br_e` and its assignments]
 top.vhd:42:7: sema/inferred-latch: `latch_q` is not assigned on every path through this combinational process, which infers a latch
 top.vhd:62:19: sema/inferred-latch: `case_q` is not assigned on every path through this combinational process, which infers a latch
 top.vhd:72:7: sema/inferred-latch: `br_a` is not assigned on every path through this combinational process, which infers a latch

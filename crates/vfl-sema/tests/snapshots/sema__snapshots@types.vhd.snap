@@ -1,5 +1,6 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
+assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/types.vhd
 ---
@@ -7,12 +8,12 @@ types_pkg.vhd: work
 valid.vhd: work
 invalid.vhd: work
 valid.vhd:24:10: sema/undriven-signal: signal `i_sig` is read but never assigned
-valid.vhd:25:10: sema/unread-signal: signal `m` is assigned but never read
-invalid.vhd:16:10: sema/unread-signal: signal `state` is assigned but never read
-invalid.vhd:17:10: sema/unread-signal: signal `rec` is assigned but never read
-invalid.vhd:19:10: sema/unread-signal: signal `r` is assigned but never read
-invalid.vhd:20:10: sema/unread-signal: signal `b` is assigned but never read
-invalid.vhd:21:10: sema/unread-signal: signal `mem` is assigned but never read
+valid.vhd:25:10: sema/unread-signal: signal `m` is assigned but never read [fix: Remove `m` and its assignments]
+invalid.vhd:16:10: sema/unread-signal: signal `state` is assigned but never read [fix: Remove `state` and its assignments]
+invalid.vhd:17:10: sema/unread-signal: signal `rec` is assigned but never read [fix: Remove `rec` and its assignments]
+invalid.vhd:19:10: sema/unread-signal: signal `r` is assigned but never read [fix: Remove `r` and its assignments]
+invalid.vhd:20:10: sema/unread-signal: signal `b` is assigned but never read [fix: Remove `b` and its assignments]
+invalid.vhd:21:10: sema/unread-signal: signal `mem` is assigned but never read [fix: Remove `mem` and its assignments]
 invalid.vhd:23:11: sema/type-mismatch: expected `STD_LOGIC_VECTOR`, found `UNSIGNED`
 invalid.vhd:24:8: sema/type-mismatch: expected `integer`, found `STD_LOGIC_VECTOR`
 invalid.vhd:25:8: sema/type-mismatch: expected `real`, found `universal_integer`

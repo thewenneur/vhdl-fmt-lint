@@ -1,5 +1,6 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
+assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/design.vhd
 ---
@@ -8,7 +9,7 @@ resets.vhd: work
 fsm.vhd: work
 leaf.vhd:7:5: sema/inout-port: inout port `pad_in` is never driven, so it could be `in`
 leaf.vhd:8:5: sema/inout-port: inout port `pad_out` is never read, so it could be `out`
-resets.vhd:12:10: sema/unread-signal: signal `mem` is assigned but never read
+resets.vhd:12:10: sema/unread-signal: signal `mem` is assigned but never read [fix: Remove `mem` and its assignments]
 resets.vhd:16:35: sema/open-input: input port `a` is left open and has no default value
 resets.vhd:18:35: sema/open-input: input port `a` is left open and has no default value
 resets.vhd:27:7: sema/missing-reset: `data` is not reset by `arst_n` in this process, so the reset acts as an enable on it
