@@ -1010,15 +1010,17 @@ impl<'t> Parser<'t> {
             }
             self.start(ELSE_CLAUSE);
             self.bump();
-            if self.at(IF_KW) && chained < MAX_ELSE_IF {
+            if self.at(IF_KW) && self.links < MAX_ELSE_IF {
                 self.start(GENERATE_IF);
                 chained += 1;
+                self.links += 1;
                 continue;
             }
             self.generate_item_or_null();
             self.finish_node();
             break;
         }
+        self.links -= chained;
         for _ in 0..chained {
             self.finish_node();
             self.finish_node();

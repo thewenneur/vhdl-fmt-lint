@@ -289,16 +289,18 @@ impl<'t> Parser<'t> {
             }
             self.start(ELSE_CLAUSE);
             self.bump();
-            if self.at(IF_KW) && chained < MAX_ELSE_IF {
+            if self.at(IF_KW) && self.links < MAX_ELSE_IF {
                 self.label = None;
                 self.start(IF_STMT);
                 chained += 1;
+                self.links += 1;
                 continue;
             }
             self.statement_or_null();
             self.finish_node();
             break;
         }
+        self.links -= chained;
         for _ in 0..chained {
             self.finish_node();
             self.finish_node();

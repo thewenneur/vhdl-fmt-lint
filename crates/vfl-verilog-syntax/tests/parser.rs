@@ -129,6 +129,27 @@ fn long_chains_are_not_too_deep() {
     assert!(indent(conditionals[1]) > indent(conditionals[0]), "{tree}");
 }
 
+/// Chains in the last branch of chains: the branches that are not nesting
+/// are counted together, so that the tree stays shallow enough to walk.
+#[test]
+fn chains_in_chains_are_bounded() {
+    let nest = |levels: usize| {
+        let chain: String = (1..30)
+            .map(|i| format!("else if (a == {i}) x = {i};\n"))
+            .collect();
+        let open = format!("if (a == 0) x = 0;\n{chain}else begin\n").repeat(levels);
+        format!(
+            "module m;\ninitial begin\n{open}{}end\nendmodule\n",
+            "end\n".repeat(levels)
+        )
+    };
+    let parsed = check_round_trip(&nest(30), Standard::Sv2017);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    let parsed = check_round_trip(&nest(60), Standard::Sv2017);
+    let too_deep = |e: &vfl_verilog_syntax::SyntaxError| e.message == "nesting too deep";
+    assert!(parsed.errors().iter().any(too_deep));
+}
+
 /// `for (int i = 0, j = 7; ...)` declares two variables of one type.
 #[test]
 fn for_declares_several_variables() {

@@ -89,7 +89,7 @@ impl Parser<'_> {
                     self.bump();
                     self.expr_bp(0);
                     self.expect(COLON);
-                    if starts.len() >= MAX_ELSE_IF as usize {
+                    if self.links >= MAX_ELSE_IF {
                         self.expr_bp(CONDITIONAL_BP);
                         break;
                     }
@@ -99,7 +99,9 @@ impl Parser<'_> {
                         break;
                     }
                     starts.push(otherwise);
+                    self.links += 1;
                 }
+                self.links -= starts.len() as u32;
                 for start in starts.into_iter().rev() {
                     self.start_at(start, CONDITIONAL_EXPR);
                     self.finish_node();

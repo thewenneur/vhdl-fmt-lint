@@ -1081,7 +1081,7 @@ of the file it covers.
 
 Statements, items and expressions may nest 128 levels deep; anything deeper is the syntax
 error `nesting too deep`. The branches of an `else if` chain and of a chain of `? :` do not
-count as nesting, for the first 1000 of a chain.
+count as nesting, up to 1000 of them around one place.
 
 Compiler directives are not run as a separate pass: `` `ifdef `` / `` `ifndef `` /
 `` `elsif `` / `` `else `` pick the branch that is parsed, from the macros defined by

@@ -74,13 +74,16 @@ pub(crate) struct Parser<'t> {
     open_nodes: u32,
     /// Nesting depth, to bail out of pathological input instead of overflowing the stack.
     depth: u32,
+    /// The `else if` and `? :` branches open around the current token that
+    /// were not counted as nesting.
+    pub(crate) links: u32,
 }
 
 const MAX_DEPTH: u32 = 128;
 
-/// How many `else if` of one chain, and conditions of one `? :` chain, are
-/// parsed without counting as nesting. The tree still nests one level
-/// each, and what walks it must have the stack for that.
+/// How many `else if` and `? :` branches around one place are parsed
+/// without counting as nesting. The tree still nests one level each, and
+/// what walks it must have the stack for that.
 pub(crate) const MAX_ELSE_IF: u32 = 1000;
 
 impl<'t> Parser<'t> {
@@ -120,6 +123,7 @@ impl<'t> Parser<'t> {
             builder: GreenNodeBuilder::new(),
             errors: Vec::new(),
             depth: 0,
+            links: 0,
             open_nodes: 0,
         }
     }
