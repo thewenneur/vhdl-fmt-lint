@@ -834,6 +834,7 @@ dependencies = [
  "anyhow",
  "lsp-server",
  "lsp-types",
+ "regex",
  "rowan",
  "rustc-hash",
  "serde",
