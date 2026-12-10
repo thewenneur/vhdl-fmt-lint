@@ -639,6 +639,7 @@ y <= a when sel = '1' else
 | `rules` | table | `{}` | Per-rule settings, keyed by rule id; see below. |
 | `waiver` | array of tables | `[]` | Findings silenced from the config instead of the sources; see [`[[lint.waiver]]`](#lintwaiver). |
 | `baseline` | string | unset | A baseline file, relative to the project root, written by `vfl lint --write-baseline`: `vfl lint` does not report the findings it lists (see [cli.md](cli.md#baselines)). `--baseline` overrides it. |
+| `ignore_file_zone` | string | unset | A regular expression. The first file-header comment (a `--` or `//` line before the first line of code) that matches it is where the editor's **Ignore in this file** quick fix writes its `vfl-ignore-file` comment: on a line of its own below it and below the `vfl-ignore-file` comments already right under it, with the same comment prefix. Example: `'(?i)waivers:'`. |
 
 ### `[lint.rules]`
 
@@ -1052,6 +1053,10 @@ Without rule ids, every rule is silenced. A category (`naming`, `style`, `sema`,
 silences all its rules. Ids may be separated by commas or spaces, and the list may be followed
 by another `--` comment explaining why. Verilog and SystemVerilog files write the same
 comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`).
+The editor's **Ignore in this file** quick fix adds the rule to the `vfl-ignore-file` comment
+of the file header (the comments before the first line of code) when it has one, and
+otherwise writes its comment on a line of its own just after the header, never above it.
+A header with a zone for these comments names it with `[lint] ignore_file_zone`.
 
 ```vhdl
 signal spare : std_logic;  -- vfl-ignore sema/unused-signal -- kept for the next board rev

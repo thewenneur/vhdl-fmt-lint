@@ -1096,6 +1096,10 @@ pub struct LintConfig {
     /// `[[lint.waiver]]`: findings silenced from outside the sources.
     #[serde(rename = "waiver", skip_serializing_if = "Vec::is_empty")]
     pub waivers: Vec<Waiver>,
+    /// A regular expression: the first header comment that matches it is
+    /// where "Ignore in this file" quick fixes put their comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignore_file_zone: Option<String>,
 }
 
 impl Default for LintConfig {
@@ -1105,6 +1109,7 @@ impl Default for LintConfig {
             rules: BTreeMap::new(),
             baseline: None,
             waivers: Vec::new(),
+            ignore_file_zone: None,
         }
     }
 }
@@ -1953,6 +1958,7 @@ mod tests {
         config.doc.spec.title = Some("Specification".into());
         config.doc.spec.format = Some(DocFormat::Markdown);
         config.lint.baseline = Some("baseline.json".into());
+        config.lint.ignore_file_zone = Some("waivers:".into());
         config.lint.waivers.push(Waiver {
             message: Some("x".into()),
             reason: Some("y".into()),
