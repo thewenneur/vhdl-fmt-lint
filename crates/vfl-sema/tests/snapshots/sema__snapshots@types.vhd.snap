@@ -1,6 +1,5 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
-assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/types.vhd
 ---
@@ -37,13 +36,13 @@ invalid.vhd:45:14: sema/type-mismatch: expected `time`, found `universal_integer
 invalid.vhd:46:12: sema/type-mismatch: expected `boolean`, found `integer`
 invalid.vhd:49:61: sema/type-mismatch: expected `STD_LOGIC_VECTOR`, found `UNSIGNED`
 valid.vhd:91:7: sema/multiple-drivers: `dout` is also driven by the statement at line 31; its type is resolved, but two drivers are rarely intended outside a tri-state bus
-valid.vhd:20:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:22:25: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:24:43: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:25:26: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:26:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:27:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-valid.vhd:28:22: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
+valid.vhd:20:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:22:25: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:24:43: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:25:26: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:26:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:27:29: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+valid.vhd:28:22: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
 valid.vhd:37:18: sema/synthesis-file-io: file input and output (`line`) in a process cannot be synthesized
 valid.vhd:107:12: sema/synthesis-delay: `wait for` cannot be synthesized
 invalid.vhd:28:3: sema/combinational-loop: combinational loop: `count` depends on itself with no register on the way

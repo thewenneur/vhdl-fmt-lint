@@ -392,13 +392,58 @@ fn unit_project_checks(
                     code,
                     file: decl.file,
                     range: decl.range,
+                    fix: (code == codes::INOUT_PORT)
+                        .then(|| {
+                            let mode = if message.ends_with("`in`") {
+                                "in"
+                            } else {
+                                "out"
+                            };
+                            port_mode(
+                                &ctx.files[decl.file as usize].text,
+                                &result.decls,
+                                decl,
+                                mode,
+                            )
+                        })
+                        .flatten(),
                     message,
-                    fix: None,
                 },
             ));
         }
     }
     diags
+}
+
+/// Changes the mode of a port declared alone (`a : inout bit`) to `mode`.
+fn port_mode(text: &str, decls: &[Decl], decl: &Decl, mode: &str) -> Option<Fix> {
+    if decls
+        .iter()
+        .filter(|d| d.full_range == decl.full_range)
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let from = usize::from(decl.range.end());
+    let rest = text.get(from..usize::from(decl.full_range.end()))?;
+    let lower = rest.to_ascii_lowercase();
+    let at = lower
+        .match_indices("inout")
+        .find(|(i, _)| {
+            let word = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+            !word(i.checked_sub(1).and_then(|j| lower.as_bytes().get(j)))
+                && !word(lower.as_bytes().get(i + 5))
+        })?
+        .0;
+    Some(Fix {
+        title: format!("Change the mode to `{mode}`"),
+        edits: vec![Edit {
+            range: TextRange::at(((from + at) as u32).into(), 5.into()),
+            text: mode.to_string(),
+        }],
+        safe: false,
+    })
 }
 
 fn duplicate_units(ctx: &Ctx, diags: &mut Vec<Diagnostic>) {
@@ -477,7 +522,7 @@ fn remove_use_item(text: &str, item: &crate::resolver::UseItem) -> Fix {
 }
 
 /// Extends `range` to whole lines when nothing else is on them.
-fn whole_lines(text: &str, range: TextRange) -> TextRange {
+pub(crate) fn whole_lines(text: &str, range: TextRange) -> TextRange {
     let start = usize::from(range.start());
     let end = usize::from(range.end());
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);

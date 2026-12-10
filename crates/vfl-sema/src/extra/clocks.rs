@@ -579,12 +579,26 @@ fn superfluous_resets(u: &Unit, clocked: &[Clocked], out: &mut Vec<Diagnostic>) 
                 continue;
             }
             let name = u.decl(id).map_or_else(String::new, |d| d.spelling.clone());
-            u.push(
-                out,
-                codes::SUPERFLUOUS_RESET,
-                trimmed(statement),
-                format!("`{name}` is reset but never assigned on the clock edge: it is a constant, and needs no register or reset"),
+            let message = format!(
+                "`{name}` is reset but never assigned on the clock edge: it is a constant, and needs no register or reset"
             );
+            match u.analysis.files().get(u.file as usize) {
+                Some(file) => u.push_fix(
+                    out,
+                    codes::SUPERFLUOUS_RESET,
+                    trimmed(statement),
+                    message,
+                    crate::diagnostic::Fix {
+                        title: format!("Remove the reset of `{name}`"),
+                        edits: vec![crate::diagnostic::Edit {
+                            range: crate::checks::whole_lines(&file.text, trimmed(statement)),
+                            text: String::new(),
+                        }],
+                        safe: false,
+                    },
+                ),
+                None => u.push(out, codes::SUPERFLUOUS_RESET, trimmed(statement), message),
+            }
         }
     }
 }

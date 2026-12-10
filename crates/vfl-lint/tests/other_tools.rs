@@ -885,3 +885,270 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn structure_fixes() {
+    let wrap = |decls: &str, stmts: &str| {
+        format!(
+            "entity test is\nend entity;\narchitecture rtl of test is\n{decls}begin\n{stmts}end architecture;\n"
+        )
+    };
+    assert_eq!(
+        fixed(
+            &wrap("  signal a, b : bit := '0'; -- note\n", ""),
+            "style/multiple-declarations"
+        ),
+        wrap(
+            "  signal a : bit := '0';\n  signal b : bit := '0'; -- note\n",
+            ""
+        )
+    );
+    let process = |body: &str| {
+        wrap(
+            "  signal a, b, c : bit;\n  signal v : bit_vector(3 downto 0);\n",
+            &format!("  process (all)\n  begin\n{body}  end process;\n"),
+        )
+    };
+    let fix = |body: &str, rule: &str| {
+        let text = process(body);
+        let (lines, diagnostics) = run(&[("test.vhd", &text)], &only(&[rule]));
+        let d = diagnostics
+            .iter()
+            .find(|d| d.rule == rule)
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        apply_fixes(&text, d.fix.as_ref()).0
+    };
+    assert_eq!(
+        fix(
+            "    c <= '1' when not a = b else '0';\n",
+            "style/operator-precedence"
+        ),
+        process("    c <= '1' when (not a) = b else '0';\n")
+    );
+    assert_eq!(
+        fix("    v <= v sll 1 + 1;\n", "style/operator-precedence"),
+        process("    v <= v sll (1 + 1);\n")
+    );
+    assert_eq!(
+        fix(
+            "    for i in (0 to 3) loop\n    end loop;\n",
+            "style/literal-form"
+        ),
+        process("    for i in 0 to 3 loop\n    end loop;\n")
+    );
+    let text = "entity test is\n  port (v : in bit_vector(0 to 7));\nend entity;\n";
+    assert_eq!(
+        fixed(text, "style/range-direction"),
+        "entity test is\n  port (v : in bit_vector(7 downto 0));\nend entity;\n"
+    );
+    let text = "entity test is\nend entity;\n-- pragma translate_of\n";
+    assert_eq!(
+        fixed(text, "style/unknown-pragma"),
+        "entity test is\nend entity;\n-- pragma translate_off\n"
+    );
+    let text = "entity test is\n  generic (N : integer := 1e-3);\nend entity;\n";
+    assert_eq!(
+        fixed(text, "style/literal-form"),
+        "entity test is\n  generic (N : integer := 1.0e-3);\nend entity;\n"
+    );
+    let config = "[lint]\npreset = \"none\"\n[lint.rules]\n\"style/missing-label\" = { level = \"warn\", statements = [\"loop\", \"if\", \"case\"] }\n";
+    let label = |body: &str| {
+        let text = process(body);
+        let (_, diagnostics) = run(&[("test.vhd", &text)], config);
+        let mut out = text.clone();
+        // Applied from the end, so earlier ranges stay put.
+        for d in diagnostics.iter().rev() {
+            out = apply_fixes(&out, d.fix.as_ref()).0;
+        }
+        out
+    };
+    assert_eq!(
+        label(
+            "    for i in 0 to 3 loop\n    end loop;\n    case a is\n      when others => null;\n    end case;\n    if a = '1' then\n    end if;\n"
+        ),
+        process(
+            "    i_loop: for i in 0 to 3 loop\n    end loop;\n    a_case: case a is\n      when others => null;\n    end case;\n    if_14: if a = '1' then\n    end if;\n"
+        )
+    );
+    // A name the file uses already is not taken.
+    assert_eq!(
+        fixed(
+            &process("    b <= a;\n").replace("signal a, b, c", "signal a, b, b_proc"),
+            "style/process-label"
+        ),
+        process("    b <= a;\n")
+            .replace("signal a, b, c", "signal a, b, b_proc")
+            .replace("  process (all)", "  process_7: process (all)")
+    );
+    assert_eq!(
+        fixed(&process("    c <= a;\n"), "style/process-label"),
+        process("    c <= a;\n").replace("  process (all)", "  c_proc: process (all)")
+    );
+}
+
+#[test]
+fn impure_function_fix() {
+    let text = "package p is
+  signal s : bit;
+  pure function f return bit;
+end package;
+package body p is
+  pure function f return bit is
+  begin
+    return s;
+  end function;
+end package body;
+";
+    assert_eq!(
+        fixed(text, "sema/impure-function"),
+        text.replace("pure function", "impure function")
+    );
+    let text = "entity test is
+end entity;
+architecture rtl of test is
+  signal s : bit;
+  function f return bit is
+  begin
+    return s;
+  end function;
+begin
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "sema/impure-function"),
+        text.replace("  function f", "  impure function f")
+    );
+}
+
+#[test]
+fn removal_fixes() {
+    let arch = |decls: &str, stmts: &str| {
+        format!(
+            "entity test is\n  port (a : in bit; y : out bit);\nend entity;\narchitecture rtl of test is\n{decls}begin\n{stmts}end architecture;\n"
+        )
+    };
+    assert_eq!(
+        fixed(&arch("", "  y <= a after 1 ns;\n"), "sema/synthesis-delay"),
+        arch("", "  y <= a;\n")
+    );
+    assert_eq!(
+        fixed(
+            &arch("  signal s : bit := '1';\n", "  y <= s;\n  s <= a;\n"),
+            "sema/synthesis-initial-value"
+        ),
+        arch("  signal s : bit;\n", "  y <= s;\n  s <= a;\n")
+    );
+    let f = "  function f(x : bit) return bit is\n  begin\n    return x;\n    report \"never\";\n    report \"twice\";\n  end function;\n";
+    assert_eq!(
+        fixed(&arch(f, "  y <= f(a);\n"), "sema/unreachable-code"),
+        arch(
+            &f.replace("    report \"never\";\n    report \"twice\";\n", ""),
+            "  y <= f(a);\n"
+        )
+    );
+    assert_eq!(
+        fixed(&arch(f, "  y <= a;\n"), "sema/unused-subprogram"),
+        arch("", "  y <= a;\n")
+    );
+    let pkg = "package p is\n  procedure q;\nend package;\npackage body p is\n  procedure r is\n  begin\n  end procedure;\n  procedure q is\n  begin\n    null;\n  end procedure;\nend package body;\n";
+    assert_eq!(
+        fixed(pkg, "sema/unused-subprogram"),
+        pkg.replace("  procedure r is\n  begin\n  end procedure;\n", "")
+    );
+    let text = "entity test is\n  port (a : inout bit;\n        y : out bit);\nend entity;\narchitecture rtl of test is\nbegin\n  y <= a;\nend architecture;\n";
+    assert_eq!(fixed(text, "sema/inout-port"), text.replace("inout", "in"));
+}
+
+#[test]
+fn order_others_reset_and_wait_fixes() {
+    let text = "entity sub is port (a : in bit; b : in bit; c : out bit); end entity;
+architecture rtl of sub is begin c <= a; end architecture;
+entity test is port (x : in bit; y : out bit); end entity;
+architecture rtl of test is
+  type st is (s0, s1);
+  signal s : st;
+  signal v : bit;
+begin
+  u1 : entity work.sub port map (c => y,
+                                 a => x, b => x);
+  process (s) begin
+    case s is
+      when s0 => v <= '0';
+      when s1 => v <= '1';
+      when others => v <= '0';
+    end case;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "style/association-order"),
+        text.replace(
+            "(c => y,\n                                 a => x, b => x)",
+            "(a => x,\n                                 b => x, c => y)"
+        )
+    );
+    assert_eq!(
+        fixed(text, "sema/unneeded-others"),
+        text.replace("      when others => v <= '0';\n", "")
+    );
+    let text = "library ieee; use ieee.std_logic_1164.all;
+entity test is port (clk, rst, a : in std_logic; q : out std_logic); end entity;
+architecture rtl of test is
+  signal k : std_logic;
+begin
+  process (clk, rst) begin
+    if rst = '1' then
+      q <= '0';
+      k <= '1';
+    elsif rising_edge(clk) then
+      q <= a and k;
+    end if;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "sema/superfluous-reset"),
+        text.replace("      k <= '1';\n", "")
+    );
+    let text = "entity test is port (a : in bit; y : out bit); end entity;
+architecture rtl of test is
+begin
+  process begin
+    y <= a;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "sema/missing-wait"),
+        text.replace("  process begin", "  process (all) begin")
+    );
+}
+
+#[test]
+fn duplicate_choice_fix() {
+    let text = "entity test is port (s : in integer range 0 to 3; y : out bit); end entity;
+architecture rtl of test is
+begin
+  process (s) begin
+    case s is
+      when 0 | 1 => y <= '0';
+      when 2 | 1 => y <= '1';
+      when others => y <= '0';
+    end case;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "sema/duplicate-choice"),
+        text.replace("when 2 | 1", "when 2")
+    );
+}
+
+#[test]
+fn deprecated_textio_is_removed() {
+    let text = "library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.std_logic_textio.all;\nentity test is\nend entity;\n";
+    assert_eq!(
+        fixed(text, "style/deprecated-package"),
+        text.replace("use ieee.std_logic_textio.all;\n", "")
+    );
+}

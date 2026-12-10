@@ -653,6 +653,35 @@ impl<'a> Checker<'a, '_> {
         });
     }
 
+    /// [`Self::report`] with a fix.
+    fn report_with(&mut self, code: &'static str, range: TextRange, message: String, fix: Fix) {
+        let before = self.out.len();
+        self.report(code, range, message);
+        if let Some(d) = self.out.get_mut(before) {
+            d.fix = Some(fix);
+        }
+    }
+
+    /// A fix that removes `range`.
+    fn removal(title: impl Into<String>, range: TextRange) -> Fix {
+        Fix {
+            title: title.into(),
+            edits: vec![Edit {
+                range,
+                text: String::new(),
+            }],
+            safe: false,
+        }
+    }
+
+    /// `range` from the end of the code before it: ` after 1 ns` of
+    /// `a after 1 ns`.
+    fn with_space_before(&self, range: TextRange) -> TextRange {
+        let start = usize::from(range.start());
+        let trimmed = self.text[..start].trim_end_matches([' ', '\t']).len();
+        TextRange::new((trimmed as u32).into(), range.end())
+    }
+
     fn decl(&self, id: DeclId) -> Option<&'a Decl> {
         self.analysis.decl(id)
     }
@@ -1167,7 +1196,18 @@ impl<'a> Checker<'a, '_> {
                         "this statement is never reached: the `{what}` at line {} comes first",
                         self.line(node.text_range())
                     );
-                    self.report(codes::UNREACHABLE_CODE, n.text_range(), message);
+                    // It and the statements after it, up to the end of the list.
+                    let last = std::iter::successors(Some(n.clone()), |s| s.next_sibling())
+                        .take_while(|s| is_statement(s.kind()))
+                        .last()
+                        .unwrap_or_else(|| n.clone());
+                    let first = crate::extra::trimmed(&n);
+                    let range = crate::checks::whole_lines(
+                        self.text,
+                        TextRange::new(first.start(), crate::extra::trimmed(&last).end()),
+                    );
+                    let fix = Self::removal("Remove the code that is never reached", range);
+                    self.report_with(codes::UNREACHABLE_CODE, n.text_range(), message, fix);
                     return;
                 }
                 rowan::NodeOrToken::Node(_) => return,
@@ -1472,11 +1512,32 @@ impl<'a> Checker<'a, '_> {
                 continue;
             }
             let d = &decls[i];
-            self.report(
-                codes::UNUSED_SUBPROGRAM,
-                d.range,
-                format!("{} `{}` is never called", d.kind.describe(), d.spelling),
-            );
+            let message = format!("{} `{}` is never called", d.kind.describe(), d.spelling);
+            // Its declaration and the bodies here that complete it; not one
+            // of a package, whose body is in another unit.
+            if public_unit && d.parent == Some(id_of(0)) {
+                self.report(codes::UNUSED_SUBPROGRAM, d.range, message);
+                continue;
+            }
+            let mut edits: Vec<Edit> = std::iter::once(i)
+                .chain(
+                    completes
+                        .iter()
+                        .filter(|(_, s)| **s == id_of(i))
+                        .map(|(b, _)| *b),
+                )
+                .map(|j| Edit {
+                    range: crate::checks::whole_lines(self.text, decls[j].full_range),
+                    text: String::new(),
+                })
+                .collect();
+            edits.sort_by_key(|e| e.range.start());
+            let fix = Fix {
+                title: format!("Remove `{}`", d.spelling),
+                edits,
+                safe: false,
+            };
+            self.report_with(codes::UNUSED_SUBPROGRAM, d.range, message, fix);
         }
     }
 
@@ -1509,11 +1570,14 @@ impl<'a> Checker<'a, '_> {
     /// `after` in a waveform.
     fn after_delay(&mut self, node: &SyntaxNode) {
         if let Some(after) = node.child_token(|k| k == SyntaxKind::AFTER_KW) {
-            let range = TextRange::new(after.text_range().start(), node.text_range().end());
-            self.report(
+            let end = crate::extra::trimmed(node).end();
+            let range = TextRange::new(after.text_range().start(), end);
+            let fix = Self::removal("Remove the delay", self.with_space_before(range));
+            self.report_with(
                 codes::SYNTHESIS_DELAY,
                 range,
                 "synthesis ignores `after` delays: simulation and hardware differ".into(),
+                fix,
             );
         }
     }
@@ -1608,11 +1672,24 @@ impl<'a> Checker<'a, '_> {
         let Some(expr) = initial_expression(node) else {
             return;
         };
-        self.report(
-            codes::SYNTHESIS_INITIAL_VALUE,
-            expr.text_range(),
-            "initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset".into(),
-        );
+        let range = crate::extra::trimmed(&expr);
+        let fix = node.child_token(|k| k == SyntaxKind::COLON_EQ).map(|t| {
+            Self::removal(
+                "Remove the initial value",
+                self.with_space_before(TextRange::new(t.text_range().start(), range.end())),
+            )
+        });
+        let message =
+            "initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset".into();
+        match fix {
+            Some(fix) => self.report_with(
+                codes::SYNTHESIS_INITIAL_VALUE,
+                expr.text_range(),
+                message,
+                fix,
+            ),
+            None => self.report(codes::SYNTHESIS_INITIAL_VALUE, expr.text_range(), message),
+        }
     }
 
     /// Ports of type `real` (or arrays of `real`) of an entity.

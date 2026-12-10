@@ -1,6 +1,5 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
-assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/rtl.vhd
 ---
@@ -42,8 +41,8 @@ top.vhd:30:3: sema/multiple-drivers: `w` is also driven by the statement at line
 top.vhd:31:3: sema/multiple-drivers: `w` is also driven by the statement at line 23; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 top.vhd:35:61: sema/multiple-drivers: `w` is also driven by the statement at line 23; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 top.vhd:36:50: sema/multiple-drivers: `small` is also driven by the statement at line 32; its type is resolved, but two drivers are rarely intended outside a tri-state bus
-top.vhd:12:24: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-top.vhd:13:53: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
+top.vhd:12:24: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+top.vhd:13:53: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
 top.vhd:13:53: sema/width-mismatch: `bad_init` has 4 elements but the value has 5
 top.vhd:24:8: sema/width-mismatch: `w` has 8 elements but the value has 4
 top.vhd:27:8: sema/width-mismatch: `w` has 8 elements but the value has 9

@@ -30,6 +30,7 @@ pub fn check(kind: Kind, path: &Path, text: &str, cx: &Context) -> Vec<Finding> 
         top: None,
         tcl: Tcl::new(path).strict(),
         reported: FxHashSet::default(),
+        current: TextRange::default(),
     };
     if kind.is_statements() {
         checker.statements();
@@ -67,6 +68,8 @@ struct Checker<'a> {
     tcl: Tcl,
     /// Syntax errors already reported, by range.
     reported: FxHashSet<TextRange>,
+    /// The range of the command being checked.
+    current: TextRange,
 }
 
 /// Commands whose braced words are scripts, and which of them.
@@ -110,7 +113,40 @@ impl<'a> Checker<'a> {
             rule,
             range,
             message: message.into(),
+            replacement: None,
         });
+    }
+
+    /// [`Self::push`] with a fix that puts `text` at `at`.
+    fn push_fix(
+        &mut self,
+        rule: &'static str,
+        range: TextRange,
+        message: impl Into<String>,
+        at: TextRange,
+        text: impl Into<String>,
+    ) {
+        self.push(rule, range, message);
+        if let Some(f) = self.findings.last_mut() {
+            f.replacement = Some((at, text.into()));
+        }
+    }
+
+    /// The current command, with its whole lines when nothing else is on
+    /// them.
+    fn current_lines(&self) -> TextRange {
+        let text = self.text;
+        let (start, end) = (
+            usize::from(self.current.start()),
+            usize::from(self.current.end()),
+        );
+        let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
+        if text[line_start..start].trim().is_empty() && text[end..line_end].trim().is_empty() {
+            TextRange::new((line_start as u32).into(), (line_end as u32).into())
+        } else {
+            self.current
+        }
     }
 
     fn line(&self, range: TextRange) -> u32 {
@@ -161,7 +197,9 @@ impl<'a> Checker<'a> {
             }
         }
         for command in &script.commands {
+            let outer = std::mem::replace(&mut self.current, command.range);
             self.command(command, top);
+            self.current = outer;
         }
     }
 
@@ -231,10 +269,12 @@ impl<'a> Checker<'a> {
             // A Tcl script may call anything its tools define.
             if self.kind != Kind::Tcl || self.cx.strict_commands {
                 match near(name, self.command_names()) {
-                    Some(meant) => self.push(
+                    Some(meant) => self.push_fix(
                         UNKNOWN_COMMAND,
                         name_word.range,
                         format!("unknown command `{name}`; did you mean `{meant}`?"),
+                        name_word.range,
+                        meant,
                     ),
                     None if self.cx.strict_commands => self.push(
                         UNKNOWN_COMMAND,
@@ -412,13 +452,20 @@ impl<'a> Checker<'a> {
                 || known::COMMON_FLAGS.contains(&o);
             if !known && spec.closed {
                 let all = spec.valued.iter().chain(spec.flags).copied();
-                let message = match near(o, all) {
-                    Some(meant) => {
-                        format!("`{name}` has no option `{o}`; did you mean `{meant}`?")
-                    }
-                    None => format!("`{name}` has no option `{o}`"),
-                };
-                self.push(UNKNOWN_OPTION, option.range, message);
+                match near(o, all) {
+                    Some(meant) => self.push_fix(
+                        UNKNOWN_OPTION,
+                        option.range,
+                        format!("`{name}` has no option `{o}`; did you mean `{meant}`?"),
+                        option.range,
+                        meant,
+                    ),
+                    None => self.push(
+                        UNKNOWN_OPTION,
+                        option.range,
+                        format!("`{name}` has no option `{o}`"),
+                    ),
+                }
             }
             if spec.valued.contains(&o) && value.is_none() {
                 self.push(
@@ -490,10 +537,12 @@ impl<'a> Checker<'a> {
             && !known::QUARTUS_NAMES.contains(&name.as_str())
             && let Some(meant) = near(&name, known::QUARTUS_NAMES.iter().copied())
         {
-            self.push(
+            self.push_fix(
                 MISSPELLED_NAME,
                 name_word.range,
                 format!("unknown assignment `{name}`; did you mean `{meant}`?"),
+                name_word.range,
+                meant,
             );
         }
         let value = args.positional.first();
@@ -540,14 +589,25 @@ impl<'a> Checker<'a> {
         match self.assigned.get(&key) {
             Some((first, previous)) => {
                 let line = self.line(*first);
-                let message = if *previous == value {
-                    format!("`{what}` is already set to `{value}` on line {line}")
+                if *previous == value {
+                    // The same again: removing it changes nothing.
+                    let lines = self.current_lines();
+                    self.push_fix(
+                        DUPLICATE_ASSIGNMENT,
+                        at,
+                        format!("`{what}` is already set to `{value}` on line {line}"),
+                        lines,
+                        "",
+                    );
                 } else {
-                    format!(
-                        "`{what}` is already set on line {line}: `{value}` overrides `{previous}`"
-                    )
-                };
-                self.push(DUPLICATE_ASSIGNMENT, at, message);
+                    self.push(
+                        DUPLICATE_ASSIGNMENT,
+                        at,
+                        format!(
+                            "`{what}` is already set on line {line}: `{value}` overrides `{previous}`"
+                        ),
+                    );
+                }
             }
             None => {
                 self.assigned.insert(key, (at, value));
@@ -697,10 +757,12 @@ impl<'a> Checker<'a> {
                 && !known::VIVADO_PROPERTIES.contains(&property.as_str())
                 && let Some(meant) = near(&property, known::VIVADO_PROPERTIES.iter().copied())
             {
-                self.push(
+                self.push_fix(
                     MISSPELLED_NAME,
                     name.range,
                     format!("unknown property `{property}`; did you mean `{meant}`?"),
+                    name.range,
+                    meant,
                 );
             }
             let Some(objects) = objects else { continue };

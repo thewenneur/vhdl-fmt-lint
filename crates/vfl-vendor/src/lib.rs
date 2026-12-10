@@ -124,6 +124,8 @@ pub struct Finding {
     pub rule: &'static str,
     pub range: TextRange,
     pub message: String,
+    /// A fix: the text to put at a range (empty to remove it).
+    pub replacement: Option<(TextRange, String)>,
 }
 
 /// The ports of the design's entities and modules, by lower-case name, for

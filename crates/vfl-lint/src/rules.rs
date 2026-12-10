@@ -191,7 +191,7 @@ pub const RULES: &[Rule] = &[
         "A header names another file or unit, or `@verifies` names a requirement nothing defines.",
         Info,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::DUPLICATE_DECLARATION,
@@ -338,7 +338,7 @@ pub const RULES: &[Rule] = &[
         "An `inout` port is only read or only driven by its architectures.",
         Info,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::MISSING_RESET,
@@ -387,7 +387,7 @@ pub const RULES: &[Rule] = &[
         "A choice of a `case` statement or selected assignment names a value an earlier choice covers.",
         Error,
         Error,
-        false,
+        true,
     ),
     rule(
         codes::MULTIPLE_DRIVERS,
@@ -422,7 +422,7 @@ pub const RULES: &[Rule] = &[
         "A statement follows a `return`, `exit`, `next` or `wait;` in the same sequence, so it never runs.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::CONSTANT_CONDITION,
@@ -436,7 +436,7 @@ pub const RULES: &[Rule] = &[
         "A function or procedure declared in an architecture, process, subprogram or package body is never called.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::COMPARISON_WIDTH,
@@ -450,7 +450,7 @@ pub const RULES: &[Rule] = &[
         "An `after` delay or a `wait for` in the architecture of an entity with ports.",
         Off,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::SYNTHESIS_FILE_IO,
@@ -471,7 +471,7 @@ pub const RULES: &[Rule] = &[
         "A signal of the architecture of an entity with ports has an initial value.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         codes::SYNTHESIS_REAL_PORT,
@@ -520,21 +520,21 @@ pub const RULES: &[Rule] = &[
         "A register's initial value differs from its reset value.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::BROKEN_SEQUENCE,
         "One assignment or association breaks the index pattern of its neighbors.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::UNREACHABLE_BRANCH,
         "An `elsif` repeats an earlier condition of its `if`, so its branch never runs.",
         Error,
         Error,
-        false,
+        true,
     ),
     rule(
         codes::BRANCH_CLONE,
@@ -576,7 +576,7 @@ pub const RULES: &[Rule] = &[
         "A testbench process does not end with `wait;`, so it starts over.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::UNBOUNDED_WAIT,
@@ -604,7 +604,7 @@ pub const RULES: &[Rule] = &[
         "Two named associations look swapped: each actual's name fits the other formal.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         codes::EXPENSIVE_OPERATOR,
@@ -660,7 +660,7 @@ pub const RULES: &[Rule] = &[
         "A type declared in a module is never used.",
         Off,
         Warn,
-        false,
+        true,
     ),
     rule(
         "verilog/unconnected-input",
@@ -674,7 +674,7 @@ pub const RULES: &[Rule] = &[
         "A module is not under `` `default_nettype none ``, so undeclared names become implicit wires.",
         Off,
         Warn,
-        false,
+        true,
     ),
     rule(
         "verilog/missing-include",
@@ -709,7 +709,7 @@ pub const RULES: &[Rule] = &[
         "A `casex` statement, which takes an `x` or `z` in its selector as matching anything.",
         Off,
         Warn,
-        false,
+        true,
     ),
     rule(
         "verilog/defparam",
@@ -772,7 +772,7 @@ pub const RULES: &[Rule] = &[
         "A process has no label.",
         Off,
         Warn,
-        false,
+        true,
     ),
     rule(
         "style/positional-association",
@@ -870,21 +870,21 @@ pub const RULES: &[Rule] = &[
         "A vendor file calls a command that is a near miss of a known one (any unknown command with the `strict` option).",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         vfl_vendor::rules::UNKNOWN_OPTION,
         "A vendor file passes an option the command does not take.",
         Warn,
         Error,
-        false,
+        true,
     ),
     rule(
         vfl_vendor::rules::MISSPELLED_NAME,
         "A Quartus assignment or Vivado property name is a near miss of a known one.",
         Warn,
         Error,
-        false,
+        true,
     ),
     rule(
         vfl_vendor::rules::MISSING_ARGUMENT,
@@ -905,7 +905,7 @@ pub const RULES: &[Rule] = &[
         "A vendor file sets the same assignment, property or clock twice.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         vfl_vendor::rules::PIN_CONFLICT,
@@ -968,7 +968,7 @@ pub const RULES: &[Rule] = &[
         "A process has neither a sensitivity list nor a `wait`, so simulation loops forever at time 0.",
         Error,
         Error,
-        false,
+        true,
     ),
     rule(
         extra_codes::WAIT_IN_SENSITIZED_PROCESS,
@@ -1024,7 +1024,7 @@ pub const RULES: &[Rule] = &[
         "A pure function uses a signal, variable or file declared outside it, or calls an impure function.",
         Error,
         Error,
-        false,
+        true,
     ),
     rule(
         extra_codes::CIRCULAR_DEPENDENCY,
@@ -1150,7 +1150,7 @@ pub const RULES: &[Rule] = &[
         "A `case` has `when others` though its choices cover every value.",
         Off,
         Off,
-        false,
+        true,
     ),
     rule(
         extra_codes::MODE_VIEW,
@@ -1164,7 +1164,7 @@ pub const RULES: &[Rule] = &[
         "A signal is reset but never assigned on the clock edge.",
         Info,
         Warn,
-        false,
+        true,
     ),
     rule(
         extra_codes::MULTI_BIT_SYNCHRONIZER,
@@ -1206,7 +1206,7 @@ pub const RULES: &[Rule] = &[
         "Named associations are not in the order of the declarations.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         crate::structure::NESTING_DEPTH,
@@ -1220,7 +1220,7 @@ pub const RULES: &[Rule] = &[
         "A declaration declares several objects.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         crate::structure::OTHERS_POSITION,
@@ -1241,7 +1241,7 @@ pub const RULES: &[Rule] = &[
         "A use clause names a deprecated or non-IEEE package of the `ieee` library, or one of a later standard.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         crate::structure::RESERVED_WORD,
@@ -1255,7 +1255,7 @@ pub const RULES: &[Rule] = &[
         "An operator's precedence differs from what the expression suggests: `not a = b`, `a sll n + 1`.",
         Info,
         Warn,
-        false,
+        true,
     ),
     rule(
         crate::structure::NESTED_COMMENT,
@@ -1269,14 +1269,14 @@ pub const RULES: &[Rule] = &[
         "An integer literal has a negative exponent, or a range is in parentheses.",
         Warn,
         Error,
-        false,
+        true,
     ),
     rule(
         crate::structure::RANGE_DIRECTION,
         "A vector's range goes in the other direction than the project's (`downto` by default).",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         crate::structure::PROHIBITED,
@@ -1290,14 +1290,14 @@ pub const RULES: &[Rule] = &[
         "A `-- synthesis` or `-- pragma` comment has a directive tools do not know.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         crate::structure::MISSING_LABEL,
         "A statement of a kind the `statements` option lists has no label.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         crate::structure::ENCRYPTED_FILE,

@@ -465,6 +465,10 @@ fn init_reset_mismatch() {
     assert!(
         found[0].contains("`state` starts as `IDLE` (its initial value) but resets to `WAIT_CFG`")
     );
+    assert_eq!(
+        fixed(&text, "sema/init-reset-mismatch"),
+        text.replace("state_t := IDLE", "state_t := WAIT_CFG")
+    );
 }
 
 // ---- N7 sema/broken-sequence --------------------------------------------------------
@@ -885,4 +889,88 @@ fn unread_signal_fix() {
             "{body}: {found:#?}"
         );
     }
+}
+
+#[test]
+fn statement_fixes() {
+    let ports =
+        "    d : in std_logic_vector(3 downto 0);\n    q : out std_logic_vector(3 downto 0)";
+    let body = "  q(0) <= d(0);\n  q(1) <= d(1);\n  q(2) <= d(1);\n  q(3) <= d(3);";
+    assert_eq!(
+        fixed(&rtl(ports, "", body), "sema/broken-sequence"),
+        rtl(ports, "", &body.replace("q(2) <= d(1)", "q(2) <= d(2)"))
+    );
+    let ports = "    sel : in std_logic_vector(1 downto 0);\n    a, b, c : in std_logic;\n    y : out std_logic";
+    let body = |branches: &str| {
+        format!(
+            "  process (all) begin\n    if sel = \"00\" then\n      y <= a;\n{branches}    end if;\n  end process;"
+        )
+    };
+    assert_eq!(
+        fixed(
+            &rtl(
+                ports,
+                "",
+                &body(
+                    "    elsif sel = \"01\" then\n      y <= b;\n    elsif sel = \"00\" then\n      y <= c;\n    else\n      y <= '0';\n"
+                )
+            ),
+            "sema/unreachable-branch"
+        ),
+        rtl(
+            ports,
+            "",
+            &body("    elsif sel = \"01\" then\n      y <= b;\n    else\n      y <= '0';\n")
+        )
+    );
+    let tb = |end: &str| {
+        format!(
+            "entity tb is\nend entity;\narchitecture sim of tb is\n  signal rst : bit;\nbegin\n  \
+             stim : process begin\n    rst <= '1';\n    wait for 10 ns;\n    rst <= '0';{end}\n  end process;\nend architecture;\n"
+        )
+    };
+    assert_eq!(fixed(&tb(""), "sema/process-restarts"), tb("\n    wait;"));
+}
+
+#[test]
+fn swapped_association_fix() {
+    let sub = "entity sub is\n  port (din_a, din_b : in bit);\nend entity;\narchitecture rtl of sub is\nbegin\nend architecture;\n";
+    let top = "entity top is\n  port (s_din_a, s_din_b : in bit);\nend entity;\narchitecture rtl of top is\nbegin\n\
+        u0 : entity work.sub port map (din_a => s_din_b, din_b => s_din_a);\nend architecture;\n";
+    let found = run_with(
+        &[("/p/sub.vhd", sub), ("/p/test.vhd", top)],
+        &only("sema/swapped-association", ""),
+        None,
+    );
+    let [(_, fix)] = found.as_slice() else {
+        panic!("{found:#?}")
+    };
+    assert_eq!(
+        apply_fixes(top, fix.as_ref()).0,
+        top.replace(
+            "din_a => s_din_b, din_b => s_din_a",
+            "din_a => s_din_a, din_b => s_din_b"
+        )
+    );
+}
+
+#[test]
+fn stale_reference_fix() {
+    let text = "-- File: uart_rx.vhd\n-- Entity: uart_rx.\nentity test is\nend entity;\n";
+    let found = run_with(
+        &[("/p/test.vhd", text)],
+        &only("doc/stale-reference", ""),
+        None,
+    );
+    let fixed: Vec<String> = found
+        .iter()
+        .map(|(_, fix)| apply_fixes(text, fix.as_ref()).0)
+        .collect();
+    assert_eq!(
+        fixed,
+        [
+            text.replace("uart_rx.vhd", "test.vhd"),
+            text.replace("Entity: uart_rx.", "Entity: test.")
+        ]
+    );
 }

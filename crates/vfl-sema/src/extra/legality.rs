@@ -327,6 +327,49 @@ fn function_returns(u: &Unit, body: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Declaring the function of `spec` `impure`, in its body and in its
+/// declaration when that is in the same file (`None` when it is in
+/// another: the two must agree).
+fn impure_fix(u: &Unit, spec: &SyntaxNode, name: TextRange) -> Option<Fix> {
+    let keyword = |text: &str, from: usize| -> Option<Edit> {
+        let lower = text.get(from..)?.to_ascii_lowercase();
+        let at = lower.find("function")?;
+        let before = lower[..at].trim_end();
+        Some(if before.ends_with("pure") && !before.ends_with("impure") {
+            let start = from + before.len() - 4;
+            Edit {
+                range: TextRange::new((start as u32).into(), ((start + 4) as u32).into()),
+                text: "impure".into(),
+            }
+        } else {
+            Edit {
+                range: TextRange::empty(((from + at) as u32).into()),
+                text: "impure ".into(),
+            }
+        })
+    };
+    let text = &u.analysis.files().get(u.file as usize)?.text;
+    let mut edits = vec![keyword(text, usize::from(spec.text_range().start()))?];
+    // The body's name refers to the declaration of the package.
+    for r in u.refs_in(name) {
+        let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
+            continue;
+        };
+        if decl.full_range.contains_range(name) {
+            continue;
+        }
+        if decl.file != u.file {
+            return None;
+        }
+        edits.push(keyword(text, usize::from(decl.full_range.start()))?);
+    }
+    Some(Fix {
+        title: "Declare it `impure`".into(),
+        edits,
+        safe: true,
+    })
+}
+
 // ---- E5: pure functions --------------------------------------------------------
 
 fn pure_function(u: &Unit, body: &SyntaxNode, out: &mut Vec<Diagnostic>) {
@@ -363,6 +406,15 @@ fn pure_function(u: &Unit, body: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         false
     };
     let mut reported = FxHashSet::default();
+    let fix = std::cell::OnceCell::new();
+    let fix = || {
+        fix.get_or_init(|| impure_fix(u, &spec, name.text_range()))
+            .clone()
+    };
+    let push = |out: &mut Vec<Diagnostic>, range, message| match fix() {
+        Some(fix) => u.push_fix(out, codes::IMPURE_FUNCTION, range, message, fix),
+        None => u.push(out, codes::IMPURE_FUNCTION, range, message),
+    };
     // Not the parameter list: defaults are evaluated by the caller.
     let after_spec = TextRange::new(spec.text_range().end(), body.text_range().end());
     for r in u.refs_in(after_spec) {
@@ -386,9 +438,8 @@ fn pure_function(u: &Unit, body: &SyntaxNode, out: &mut Vec<Diagnostic>) {
                         .is_some_and(|t| t.to_ascii_lowercase().contains("impure"))
                 });
                 if impure && !inside(id) && reported.insert(id) {
-                    u.push(
+                    push(
                         out,
-                        codes::IMPURE_FUNCTION,
                         r.range,
                         format!(
                             "pure function `{}` calls the impure function `{}`",
@@ -405,9 +456,8 @@ fn pure_function(u: &Unit, body: &SyntaxNode, out: &mut Vec<Diagnostic>) {
             continue;
         }
         if reported.insert(id) {
-            u.push(
+            push(
                 out,
-                codes::IMPURE_FUNCTION,
                 r.range,
                 format!(
                     "pure function `{}` uses the {what} `{}` declared outside it; declare it `impure`",
