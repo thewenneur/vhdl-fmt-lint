@@ -789,6 +789,12 @@ impl World {
         standard.as_str().parse().ok()
     }
 
+    /// What the project's vendor files say about the target, once a rule
+    /// that needs it is on.
+    pub(crate) fn target(&self) -> Option<&vfl_lint::Target> {
+        self.target.as_deref()
+    }
+
     /// Whether an analyzed file is a VHDL one.
     pub fn is_vhdl(&self, file: FileId) -> bool {
         self.analysis.foreign_modules(file).is_none()
