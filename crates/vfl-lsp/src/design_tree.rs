@@ -10,6 +10,10 @@
 //! architecture uses its last one, as VHDL binds the most recently
 //! analyzed. Generate statements and blocks become grouping nodes.
 //!
+//! A Verilog module is a node like an entity: what it instantiates, a
+//! module or a VHDL entity, is read off what the project keeps of its
+//! file, and its named generate blocks are grouping nodes too.
+//!
 //! The tree is bounded: an entity that instantiates itself further up is
 //! not expanded again, and the depth and number of nodes are capped.
 
@@ -21,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use vfl_sema::{DeclId, DeclKind, FileId, Target, UnitId};
 use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange, identifier_key};
 
+use crate::verilog::modules::Modules;
 use crate::world::World;
 
 /// Levels of instances below a top, at most.
@@ -33,8 +38,9 @@ const MAX_NODES: usize = 20_000;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HierarchyParams {
-    /// The top entity, as `name` or `library.name`. Without one, the tree
-    /// starts from every entity no other entity instantiates.
+    /// The top entity or module, as `name` or `library.name`. Without
+    /// one, the tree starts from every entity and module that no other
+    /// instantiates.
     #[serde(default)]
     pub top: Option<String>,
     /// Without a top, whether testbenches (entities without ports) are
@@ -158,14 +164,14 @@ impl<P> Node<P> {
     }
 }
 
-/// An entity of the project, to choose a top from.
+/// An entity or a Verilog module of the project, to choose a top from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
     pub library: String,
     pub name: String,
     pub path: PathBuf,
-    /// No other entity instantiates it.
+    /// No other entity or module instantiates it.
     pub top: bool,
     /// It has no ports.
     pub testbench: bool,
@@ -176,7 +182,8 @@ pub struct Candidate {
 #[serde(rename_all = "camelCase")]
 pub struct Hierarchy<P> {
     pub roots: Vec<Node<P>>,
-    /// The project's VHDL entities, sorted by library and name.
+    /// The project's VHDL entities and Verilog modules, sorted by library
+    /// and name.
     pub entities: Vec<Candidate>,
     /// Why there is no tree, such as a top that is not in the project.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,8 +210,8 @@ pub fn hierarchy(world: &mut World, params: &HierarchyParams) -> Hierarchy<Place
         if !params.testbenches && testbench.contains(&entity) {
             continue;
         }
-        for arch in builder.architectures(entity) {
-            for target in builder.instances(arch).targets() {
+        for body in builder.bodies(entity) {
+            for target in builder.instances(body).targets() {
                 if target != entity {
                     instantiated.insert(target);
                 }
@@ -246,7 +253,11 @@ pub fn hierarchy(world: &mut World, params: &HierarchyParams) -> Hierarchy<Place
                 })
                 .collect();
             if found.is_empty() {
-                message = Some(format!("no entity `{top}` in the project"));
+                let or_module = match world.project.verilog.is_empty() {
+                    true => "",
+                    false => " or module",
+                };
+                message = Some(format!("no entity{or_module} `{top}` in the project"));
             }
             found
         }
@@ -317,15 +328,13 @@ struct Instance {
     written: String,
     written_library: Option<String>,
     unit_kind: UnitKind,
-    /// The entity it binds to, if found.
+    /// The entity it binds to, or the module it instantiates, if found.
     entity: Option<UnitId>,
     /// The architecture it names, or its configuration does.
     architecture: Option<String>,
-    /// The module it instantiates, as a declaration.
-    module: Option<DeclId>,
 }
 
-/// The instances of one architecture, in source order.
+/// The instances of one architecture, or of one module, in source order.
 #[derive(Debug, Default)]
 struct Instances {
     file: FileId,
@@ -355,8 +364,11 @@ struct Builder<'a> {
     entities: FxHashMap<(&'a str, &'a str), Vec<UnitId>>,
     /// (library, entity) -> architecture units, in unit order.
     architectures: FxHashMap<(&'a str, &'a str), Vec<UnitId>>,
-    /// The instances of each architecture, found once per request.
+    /// The instances of each architecture and of each module, found once
+    /// per request.
     instances: FxHashMap<UnitId, Rc<Instances>>,
+    /// The Verilog modules of the project.
+    modules: Modules<'a>,
     nodes: usize,
 }
 
@@ -384,11 +396,13 @@ impl<'a> Builder<'a> {
             entities,
             architectures,
             instances: FxHashMap::default(),
+            modules: Modules::new(world),
             nodes: 0,
         }
     }
 
-    /// The entities of the user's VHDL files.
+    /// The entities of the user's VHDL files, and the modules of the
+    /// Verilog ones.
     fn user_entities(&self) -> Vec<UnitId> {
         let analysis = &self.world.analysis;
         let user = analysis.user_files().len();
@@ -396,8 +410,9 @@ impl<'a> Builder<'a> {
             .units()
             .iter()
             .enumerate()
-            .filter(|(_, u)| {
+            .filter(|(i, u)| {
                 u.kind == DeclKind::Entity && (u.file as usize) < user && self.world.is_vhdl(u.file)
+                    || self.modules.is_module(*i as UnitId)
             })
             .map(|(i, _)| i as UnitId)
             .collect()
@@ -436,6 +451,15 @@ impl<'a> Builder<'a> {
             .get(&(unit.library.as_str(), unit.name.as_str()))
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The units whose instances are those of an entity: its
+    /// architectures, or the module itself.
+    fn bodies(&self, entity: UnitId) -> Vec<UnitId> {
+        match self.modules.is_module(entity) {
+            true => vec![entity],
+            false => self.architectures(entity),
+        }
     }
 
     /// The architecture `name` of an entity, else its last one.
@@ -491,12 +515,39 @@ impl<'a> Builder<'a> {
         }
         let file = self.world.analysis.units()[architecture as usize].file;
         let items = match self.unit_node(architecture) {
+            _ if self.modules.is_module(architecture) => self.module_items(architecture, file),
             Some(node) => self.items(architecture, &node),
             None => Vec::new(),
         };
         let found = Rc::new(Instances { file, items });
         self.instances.insert(architecture, found.clone());
         found
+    }
+
+    /// The instances of the module `unit`, of `file`, each in the generate
+    /// blocks it is in.
+    fn module_items(&self, unit: UnitId, file: FileId) -> Vec<Item> {
+        let mut out: Vec<Item> = Vec::new();
+        for (index, instance) in self.modules.instances(unit) {
+            let target = self.modules.resolve(&instance.module);
+            // An instance that a `bind` of another file adds has no place
+            // in this one.
+            let own = self.modules.file(index) == Some(file);
+            let item = Item::Instance(Instance {
+                label: instance.name.clone(),
+                label_range: own.then_some(instance.name_range),
+                written: instance.module.clone(),
+                written_library: None,
+                unit_kind: match target {
+                    Some((_, false)) => UnitKind::Entity,
+                    _ => UnitKind::Module,
+                },
+                entity: target.map(|(unit, _)| unit),
+                architecture: None,
+            });
+            generate_items(&mut out, &instance.scope).push(item);
+        }
+        out
     }
 
     /// The instances and groups among the statements under `node`.
@@ -586,12 +637,11 @@ impl<'a> Builder<'a> {
         let library = analysis.units()[unit as usize].library.as_str();
         let decl = name.and_then(|n| self.resolved(unit, n.text_range()));
         let mut entity = None;
-        let mut module = None;
         if let Some((id, decl)) = decl {
             match decl.kind {
                 DeclKind::Entity if analysis.foreign_modules(decl.file).is_some() => {
                     unit_kind = UnitKind::Module;
-                    module = Some(id);
+                    entity = Some(id.unit);
                 }
                 DeclKind::Entity => entity = Some(id.unit),
                 DeclKind::Component => entity = self.find_entity(library, &decl.name),
@@ -613,7 +663,6 @@ impl<'a> Builder<'a> {
             unit_kind,
             entity,
             architecture,
-            module,
         }
     }
 
@@ -690,7 +739,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Fills in what `entity` is and, unless it recurses or the tree is too
-    /// large, the instances of its architecture.
+    /// large, the instances of its architecture, or of the module it is.
     fn fill(
         &mut self,
         node: &mut Node<Place>,
@@ -700,7 +749,11 @@ impl<'a> Builder<'a> {
     ) {
         let units = self.world.analysis.units();
         node.name = Some(self.spelling(entity));
-        node.unit_kind.get_or_insert(UnitKind::Entity);
+        let module = self.modules.is_module(entity);
+        node.unit_kind.get_or_insert(match module {
+            true => UnitKind::Module,
+            false => UnitKind::Entity,
+        });
         node.library = Some(units[entity as usize].library.clone());
         node.entity_location = self.entity_place(entity);
         let arch = self.architecture(entity, architecture);
@@ -711,9 +764,14 @@ impl<'a> Builder<'a> {
                     Some(self.world.doc(unit.file).text[unit.name_range].to_owned());
                 node.architecture_location = Some((unit.file, unit.name_range));
             }
+            None if module => {}
             None => node.architecture = architecture.map(str::to_owned),
         }
-        let Some(arch) = arch else { return };
+        let arch = match arch {
+            Some(arch) => arch,
+            None if module => entity,
+            None => return,
+        };
         if stack.contains(&entity) {
             node.recursive = true;
             return;
@@ -757,21 +815,11 @@ impl<'a> Builder<'a> {
                     let mut node = self.blank(NodeKind::Instance, i.label.clone());
                     node.unit_kind = Some(i.unit_kind);
                     node.location = i.label_range.map(|r| (file, r));
-                    match (i.entity, i.module) {
-                        (Some(entity), _) => {
+                    match i.entity {
+                        Some(entity) => {
                             self.fill(&mut node, entity, i.architecture.as_deref(), stack);
                         }
-                        (None, Some(module)) => {
-                            let decl = self.world.analysis.decl(module);
-                            node.name = decl.map(|d| d.spelling.clone());
-                            node.library = Some(
-                                self.world.analysis.units()[module.unit as usize]
-                                    .library
-                                    .clone(),
-                            );
-                            node.entity_location = decl.map(|d| (d.file, d.range));
-                        }
-                        (None, None) => {
+                        None => {
                             node.name = Some(i.written.clone());
                             node.library = i.written_library.clone();
                             node.architecture = i.architecture.clone();
@@ -783,6 +831,29 @@ impl<'a> Builder<'a> {
             }
         }
         out
+    }
+}
+
+/// The items of the generate blocks labelled `scope`, outermost first,
+/// among `items`: the groups are made as they are first named.
+fn generate_items<'i>(items: &'i mut Vec<Item>, scope: &[String]) -> &'i mut Vec<Item> {
+    let Some((label, inner)) = scope.split_first() else {
+        return items;
+    };
+    let named = |i: &Item| matches!(i, Item::Group { label: l, .. } if l == label);
+    let at = items.iter().position(named).unwrap_or_else(|| {
+        items.push(Item::Group {
+            kind: NodeKind::Generate,
+            label: label.clone(),
+            detail: None,
+            range: None,
+            items: Vec::new(),
+        });
+        items.len() - 1
+    });
+    match &mut items[at] {
+        Item::Group { items, .. } => generate_items(items, inner),
+        Item::Instance(_) => unreachable!("the item found or made is a group"),
     }
 }
 

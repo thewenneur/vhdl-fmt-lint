@@ -24,6 +24,8 @@ use vfl_verilog_syntax::{Standard, SyntaxKind as K, SyntaxNode, SyntaxToken};
 use crate::refactor;
 use crate::world::World;
 
+pub(crate) mod assist;
+
 /// What a name stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Symbol {
@@ -210,6 +212,13 @@ fn label_scope(block: &SyntaxNode) -> Option<SyntaxNode> {
     scope::region_of(owner.as_ref().unwrap_or(block))
 }
 
+/// Whether `decl` is a name of `region` itself: declared at its level, or
+/// the label of a block of it.
+fn declared_in(decl: &Decl, region: &SyntaxNode) -> bool {
+    decl.region == *region
+        || decl.node.kind() == K::END_LABEL && label_scope(&decl.region).as_ref() == Some(region)
+}
+
 /// The names of the members of a `struct` or a `union`.
 fn field_names(fields: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     let members = fields.children().filter(|n| n.kind() == K::STRUCT_MEMBER);
@@ -248,6 +257,22 @@ fn macro_start(node: &SyntaxNode) -> Option<TextSize> {
     let name = node.child_token(|k| matches!(k, K::MACRO_CALL | K::MACRO_REF))?;
     Some(name.text_range().start())
 }
+
+/// The compiler directives, which no macro can be named as.
+const DIRECTIVES: [&str; 12] = [
+    "define",
+    "undef",
+    "undefineall",
+    "ifdef",
+    "ifndef",
+    "elsif",
+    "else",
+    "endif",
+    "include",
+    "timescale",
+    "resetall",
+    "line",
+];
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
@@ -439,11 +464,7 @@ impl<'w> Nav<'w> {
         let source = self.file(file);
         let scope = (source.unit_at(region.text_range())).map_or(&source.scope, Unit::scope);
         let own: Vec<&Decl> = (scope.named(name))
-            .filter(|d| {
-                d.region == *region
-                    || d.node.kind() == K::END_LABEL
-                        && label_scope(&d.region).as_ref() == Some(region)
-            })
+            .filter(|d| declared_in(d, region))
             .collect();
         let found = self.declared(file, scope, &own, depth);
         if found.is_some() || region.kind() != K::PACKAGE_DECL {
@@ -1286,20 +1307,6 @@ impl<'w> Nav<'w> {
         from: usize,
         new_name: &str,
     ) -> Result<Vec<Occurrence>, String> {
-        const DIRECTIVES: [&str; 12] = [
-            "define",
-            "undef",
-            "undefineall",
-            "ifdef",
-            "ifndef",
-            "elsif",
-            "else",
-            "endif",
-            "include",
-            "timescale",
-            "resetall",
-            "line",
-        ];
         let simple = new_name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && new_name.chars().all(is_word);
         if !simple {

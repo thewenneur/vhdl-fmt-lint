@@ -4,6 +4,7 @@
 //! only for the modules VHDL instantiates, so none of this goes through
 //! it.
 
+pub(crate) mod modules;
 pub(crate) mod nav;
 
 use std::path::{Path, PathBuf};
@@ -132,6 +133,69 @@ pub(crate) fn goto(
     let offset = lines.doc().offset(position.position);
     let found = locations(world, nav::goto(world, &path, offset, goto));
     (!found.is_empty()).then_some(GotoDefinitionResponse::Array(found))
+}
+
+/// A function, a task, a procedure or a unit of a Verilog file as an
+/// item of the call hierarchy.
+fn call_item(
+    world: &World,
+    positions: &mut Positions,
+    caller: &nav::assist::Caller,
+) -> Option<lsp_types::CallHierarchyItem> {
+    let path = &world.project.verilog[caller.file].path;
+    let uri = crate::handlers::uri(path)?;
+    Some(lsp_types::CallHierarchyItem {
+        name: caller.name.clone(),
+        kind: caller.kind,
+        tags: None,
+        detail: Some(caller.detail.clone()),
+        range: positions.range(path, caller.range)?,
+        selection_range: positions.range(path, caller.name_range)?,
+        data: crate::hierarchy::routine_anchor(&uri, caller.name_range.start()),
+        uri,
+    })
+}
+
+/// `textDocument/prepareCallHierarchy` in a Verilog document: the module
+/// or the VHDL entity named there, for the instance tree, or else the
+/// function or the task.
+pub(crate) fn prepare_calls(
+    world: &World,
+    position: &TextDocumentPositionParams,
+) -> Option<Vec<lsp_types::CallHierarchyItem>> {
+    let (path, lines) = document(world, &position.text_document.uri)?;
+    let offset = lines.doc().offset(position.position);
+    let units = nav::assist::units_at(world, &path, offset);
+    let mut items = crate::hierarchy::unit_items(world, units);
+    if items.is_empty() {
+        let routine = nav::assist::routine_at(world, &path, offset)?;
+        items.extend(call_item(world, &mut Positions::new(world), &routine));
+    }
+    (!items.is_empty()).then_some(items)
+}
+
+/// The calls of the function, the task, the procedure or the unit that
+/// starts at `offset` of the Verilog document `uri`: who calls it
+/// (`incoming`) or what it calls, each with where.
+pub(crate) fn calls(
+    world: &World,
+    uri: &Url,
+    offset: TextSize,
+    incoming: bool,
+) -> Option<Vec<(lsp_types::CallHierarchyItem, Vec<lsp_types::Range>)>> {
+    let (path, _) = document(world, uri)?;
+    let found = match incoming {
+        true => nav::assist::incoming_calls(world, &path, offset),
+        false => nav::assist::outgoing_calls(world, &path, offset),
+    };
+    let mut positions = Positions::new(world);
+    let calls = found.into_iter().filter_map(|calls| {
+        let site = &world.project.verilog[calls.file].path;
+        let ranges = calls.ranges.iter();
+        let ranges = ranges.filter_map(|r| positions.range(site, *r)).collect();
+        Some((call_item(world, &mut positions, &calls.other)?, ranges))
+    });
+    Some(calls.collect())
 }
 
 /// A name and the name after `end` that repeats it (`endmodule : m`,
@@ -1600,6 +1664,23 @@ d port readonly in
             ] {
                 assert_eq!(
                     request(&mut world, method, document.clone()),
+                    Value::Null,
+                    "{mode} {method}"
+                );
+            }
+            // Nor what is asked for while it is written and read.
+            let position = json!({ "textDocument": { "uri": uri }, "position": { "line": 13, "character": 12 } });
+            let lines = json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 20, "character": 0 } });
+            let range = json!({ "textDocument": { "uri": uri }, "range": lines });
+            for (method, params) in [
+                ("textDocument/completion", &position),
+                ("textDocument/signatureHelp", &position),
+                ("textDocument/prepareCallHierarchy", &position),
+                ("textDocument/inlayHint", &range),
+                ("textDocument/codeLens", &document),
+            ] {
+                assert_eq!(
+                    request(&mut world, method, params.clone()),
                     Value::Null,
                     "{mode} {method}"
                 );

@@ -156,8 +156,13 @@ pub fn hover(world: &mut World, path: &Path, offset: usize) -> Option<HoverInfo>
 /// The signatures of the subprogram call, or of the port or generic map,
 /// around byte `offset` of the file at `path`.
 pub fn signature_help(world: &mut World, path: &Path, offset: usize) -> Option<SignatureHelp> {
-    let (file, offset) = locate(world, path, offset)?;
-    let help = crate::types::signature_help_at(world, file, offset)?;
+    let help = match locate(world, path, offset) {
+        Some((file, offset)) => crate::types::signature_help_at(world, file, offset)?,
+        None => {
+            let offset = locate_verilog(world, path, offset)?;
+            crate::verilog::nav::assist::signature_help_at(world, path, offset)?
+        }
+    };
     let signatures = help
         .signatures
         .into_iter()
@@ -194,7 +199,19 @@ pub fn signature_help(world: &mut World, path: &Path, offset: usize) -> Option<S
 /// The completions at byte `offset` of the file at `path`: what follows
 /// `prefix.` after a dot, otherwise what is visible there and keywords.
 pub fn completion(world: &mut World, path: &Path, offset: usize) -> Option<Completions> {
-    let (file, offset) = locate(world, path, offset)?;
+    let Some((file, offset)) = locate(world, path, offset) else {
+        let offset = locate_verilog(world, path, offset)?;
+        let found = crate::verilog::nav::assist::completion_at(world, path, offset)?;
+        let items = found.items.into_iter().map(|item| Completion {
+            kind: kind(item.kind),
+            detail: item.detail,
+            label: item.label,
+        });
+        return Some(Completions {
+            start: found.start.into(),
+            items: items.collect(),
+        });
+    };
     let text = world.doc(file).text;
     let before = &text[..usize::from(offset)];
     let start = before
@@ -389,10 +406,49 @@ pub struct Call {
 /// instantiate it and what its architecture instantiates.
 pub fn call_hierarchy(world: &mut World, path: &Path, offset: usize) -> Vec<Call> {
     let Some((file, offset)) = locate(world, path, offset) else {
+        return verilog_calls(world, path, offset);
+    };
+    node_calls(world, crate::hierarchy::nodes_at(world, file, offset))
+}
+
+/// In a Verilog file: for a module or a VHDL entity, the modules and the
+/// architectures that instantiate it and what it instantiates; for a
+/// function or a task, who calls it and what it calls.
+fn verilog_calls(world: &World, path: &Path, offset: usize) -> Vec<Call> {
+    use crate::verilog::nav::assist;
+    let Some(offset) = locate_verilog(world, path, offset) else {
         return Vec::new();
     };
+    let units = assist::units_at(world, path, offset);
+    if !units.is_empty() {
+        return node_calls(world, crate::hierarchy::unit_nodes(world, units));
+    }
+    let Some(routine) = assist::routine_at(world, path, offset) else {
+        return Vec::new();
+    };
+    let verilog = &world.project.verilog;
+    let (home, at) = (&verilog[routine.file].path, routine.name_range.start());
+    let incoming = assist::incoming_calls(world, home, at).into_iter();
+    let outgoing = assist::outgoing_calls(world, home, at).into_iter();
+    let calls = incoming.map(|c| (true, c)).chain(outgoing.map(|c| (false, c)));
+    calls
+        .filter_map(|(incoming, calls)| {
+            let site = (verilog[calls.file].path.clone(), calls.ranges[0]);
+            Some(Call {
+                incoming,
+                name: calls.other.name,
+                detail: calls.other.detail,
+                location: sites(world, vec![site]).pop()?,
+                count: calls.ranges.len(),
+            })
+        })
+        .collect()
+}
+
+/// The calls, or the instantiations, to and from `nodes`.
+fn node_calls(world: &World, nodes: Vec<crate::hierarchy::Node>) -> Vec<Call> {
     let mut out = Vec::new();
-    for node in crate::hierarchy::nodes_at(world, file, offset) {
+    for node in nodes {
         let incoming = crate::hierarchy::incoming_of(world, node);
         let outgoing = crate::hierarchy::outgoing_of(world, node);
         let calls = incoming

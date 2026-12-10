@@ -85,7 +85,9 @@ pub fn capabilities() -> ServerCapabilities {
             work_done_progress_options: Default::default(),
         })),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".into()]),
+            // The last three are for Verilog files: `pkg::`, a macro, a
+            // system task.
+            trigger_characters: Some(vec![".".into(), ":".into(), "`".into(), "$".into()]),
             ..Default::default()
         }),
         signature_help_provider: Some(lsp_types::SignatureHelpOptions {
