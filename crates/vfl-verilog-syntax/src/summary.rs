@@ -209,6 +209,7 @@ pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
         for bind in &mut binds {
             map(&mut bind.instance.module_range);
             map(&mut bind.instance.name_range);
+            bind.instance.scope_ranges.iter_mut().for_each(map);
         }
         for module in &mut modules {
             map(&mut module.name_range);
@@ -225,6 +226,7 @@ pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
             for instance in &mut module.instances {
                 map(&mut instance.module_range);
                 map(&mut instance.name_range);
+                instance.scope_ranges.iter_mut().for_each(map);
             }
         }
     }

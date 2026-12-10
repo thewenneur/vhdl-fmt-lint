@@ -475,7 +475,14 @@ pub fn build(
         }
     }
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, e) in design.entities.iter().enumerate() {
+    // An architecture is of a VHDL entity, never of the Verilog module
+    // that has its name.
+    for (i, e) in design
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.verilog)
+    {
         by_name.entry(e.key()).or_default().push(i);
     }
     for (library, entity, arch) in architectures {

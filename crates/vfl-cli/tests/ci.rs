@@ -270,6 +270,8 @@ fn rules_explain_prints_the_description() {
     let (ok, stdout, _) = vfl(dir.path(), &["rules", "--explain", "naming/signal"]);
     assert!(ok);
     assert!(stdout.contains("`naming/signal` | signals"), "{stdout}");
+    // The sections of another group are not printed after the table.
+    assert!(!stdout.contains("verilog/casex"), "{stdout}");
     let (ok, _, stderr) = vfl(dir.path(), &["rules", "--explain", "nope/nope"]);
     assert!(!ok);
     assert!(stderr.contains("unknown rule"), "{stderr}");

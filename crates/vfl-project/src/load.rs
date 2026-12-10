@@ -171,15 +171,23 @@ pub enum LoadError {
 
 impl Project {
     /// Loads the project at `root`: collects sources, parses them in
-    /// parallel and infers libraries.
+    /// parallel and infers libraries. Its Verilog files are read whole,
+    /// with their macros expanded, in every `[verilog]` `mode` that reads
+    /// them: for the commands that order or document their code.
     pub fn load(root: ProjectRoot) -> Result<Project, LoadError> {
         let config = vfl_config::load_for_dir(&root.dir)?;
-        Self::load_with(root, config, &|_, _| {})
+        let (paths, tool_files) =
+            collect_project(&root.dir, &config).map_err(|source| LoadError::Walk {
+                path: root.dir.clone(),
+                source,
+            })?;
+        Self::from_parts(root, config, paths, tool_files, true, &|_, _| {})
     }
 
     /// Loads the project at `root` with `config`, telling `progress` how
     /// many of how many files are read and parsed so far, from the
-    /// threads that parse them.
+    /// threads that parse them. Without `mode = "full"`, its Verilog
+    /// files are read for their modules only, as written.
     pub fn load_with(
         root: ProjectRoot,
         config: Config,
@@ -190,7 +198,7 @@ impl Project {
                 path: root.dir.clone(),
                 source,
             })?;
-        Self::from_parts(root, config, paths, tool_files, progress)
+        Self::from_parts(root, config, paths, tool_files, false, progress)
     }
 
     /// Loads the given files as a project rooted at `root`. Verilog and
@@ -204,7 +212,7 @@ impl Project {
         let tool_files = collect_project(&root.dir, &config)
             .map(|(_, tools)| tools)
             .unwrap_or_default();
-        Self::from_parts(root, config, paths, tool_files, &|_, _| {})
+        Self::from_parts(root, config, paths, tool_files, false, &|_, _| {})
     }
 
     fn from_parts(
@@ -212,6 +220,7 @@ impl Project {
         config: Config,
         paths: Vec<PathBuf>,
         tool_files: Vec<PathBuf>,
+        whole: bool,
         progress: &(dyn Fn(usize, usize) + Sync),
     ) -> Result<Project, LoadError> {
         let standard = config.standard();
@@ -221,17 +230,38 @@ impl Project {
         if config.verilog.loaded() {
             crate::verilog::set_tool_settings(&root.dir, &imported);
         }
+        // A directory with a config of its own may check its Verilog
+        // files (`mode = "full"`) where the project does not: they are
+        // read whole. Looked up once per directory.
+        let mut checked: FxHashMap<&Path, bool> = FxHashMap::default();
+        if !whole && config.verilog.loaded() && !config.verilog.full() {
+            for path in paths.iter() {
+                let dir = path.parent().unwrap_or(Path::new(""));
+                if verilog_standard(&config, path).is_none() || checked.contains_key(dir) {
+                    continue;
+                }
+                let own = (dir.ancestors())
+                    .take_while(|d| *d != root.dir)
+                    .any(|d| vfl_config::find_config(d).is_some());
+                let full = own && vfl_config::load_for_dir(dir).is_ok_and(|c| c.verilog.full());
+                checked.insert(dir, full);
+            }
+        }
+        let whole = |path: &Path| {
+            whole || (path.parent()).is_some_and(|dir| checked.get(dir) == Some(&true))
+        };
         let total = paths.len();
         let done = std::sync::atomic::AtomicUsize::new(0);
         // With `[verilog]` `mode` off, Verilog files are left out, not
         // read as VHDL.
         let results: Vec<_> = paths
-            .into_par_iter()
+            .par_iter()
+            .cloned()
             .filter_map(|path| {
                 let read = match verilog_standard(&config, &path) {
                     Some(_) if !config.verilog.loaded() => None,
                     Some(std) => Some(
-                        VerilogFile::read(path.clone(), &config, &root.dir, std)
+                        VerilogFile::read(path.clone(), &config, &root.dir, std, whole(&path))
                             .map(Loaded::Verilog),
                     ),
                     None => Some(SourceFile::read(path.clone(), standard).map(Loaded::Vhdl)),
@@ -1129,6 +1159,42 @@ mod tests {
                 .path
                 .ends_with("util/types.vhd")
         );
+    }
+
+    /// In the default mode a Verilog file is read for its modules, as
+    /// written: once, not twice with its macros expanded. The commands
+    /// that order or document its code read it whole.
+    #[test]
+    fn verilog_files_are_read_whole_only_when_their_code_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join(".git")).unwrap();
+        let module = "`define W 8\nmodule m (input [`W-1:0] d);\nendmodule\n";
+        write(root, &[("m.sv", module), ("vfl.toml", "")]);
+        let expanded = |project: &Project| project.verilog[0].parse.expanded().is_some();
+        let load_with = |config: Config| {
+            Project::load_with(crate::find_root(root), config, &|_, _| {}).unwrap()
+        };
+        let names = load_with(Config::default());
+        assert!(!expanded(&names));
+        assert_eq!(names.verilog[0].modules[0].ports[0].name, "d");
+        let mut full = Config::default();
+        full.verilog.mode = vfl_config::VerilogMode::Full;
+        assert!(expanded(&load_with(full)));
+        assert!(expanded(&Project::load(crate::find_root(root)).unwrap()));
+        // A directory whose own config checks its Verilog files.
+        write(
+            root,
+            &[
+                ("lib/vfl.toml", "[verilog]\nmode = \"full\"\n"),
+                ("lib/n.sv", &module.replace(" m ", " n ")),
+            ],
+        );
+        let names = load_with(Config::default());
+        let whole: Vec<bool> = (names.verilog.iter())
+            .map(|f| f.parse.expanded().is_some())
+            .collect();
+        assert_eq!(whole, [true, false]);
     }
 
     #[test]

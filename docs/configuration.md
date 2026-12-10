@@ -1088,7 +1088,11 @@ looked up in the including file's directory, then in `include_dirs`, then among 
 of the project (the file whose path ends with the name written). `vfl check`,
 `vfl lint` and the language server expand macro uses (with arguments, defaults,
 `` `` `` and `` `" ``) and check the resulting code; what they report in it is reported at
-the macro use. `vfl fmt` formats the text as written and does not expand anything. A file
+the macro use. `vfl fmt` formats the text as written and does not expand anything. With
+the default `mode = "names"`, `vfl lint` and the language server read the modules as they
+are written, so that a project of many Verilog files loads fast: a port whose size a macro
+gives has no known size there. `vfl order`, `vfl doc`, `vfl spec`, `vfl schema`, `vfl new`
+and `vfl project` expand the macros in both modes. A file
 that holds a piece of the code of the file that includes it and no module, interface or
 package (the statements of a block, the items of a `case`, the names of an `enum`, a list of
 ports or connections, the items of a class) is checked as that piece; `vfl fmt` leaves such

@@ -856,7 +856,6 @@ pub fn fix_all(world: &mut World, path: &Path) -> Option<(String, usize)> {
     let file = world.any_file_id(path)?;
     let text = world.doc(file).text;
     let fixes = crate::handlers::compatible_fixes(
-        text,
         world
             .lint
             .iter()

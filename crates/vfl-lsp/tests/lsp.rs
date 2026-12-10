@@ -1106,16 +1106,15 @@ fn verilog_modules_across_languages() {
     );
     assert!(text.contains("parameter int DEPTH = 4"), "{text}");
 
-    // Renaming a port of the module renames it in the Verilog file too.
-    let edit = rename(&mut client, find(&top, VHDL_TOP, "din", 0, 1), "data_in");
-    let renamed = apply(VERILOG_FIFO, &edit, &fifo);
-    assert!(renamed.contains("input  logic [7:0] data_in,"), "{renamed}");
-    assert!(apply(VHDL_TOP, &edit, &top).contains("data_in => x\"00\""));
-    // A name that Verilog reserves is refused.
+    // Renaming a port of the module would have to change the Verilog
+    // file, which nothing does in this mode.
     let mut params = find(&top, VHDL_TOP, "din", 0, 1);
-    params["newName"] = json!("logic");
+    params["newName"] = json!("data_in");
     let error = client.request_error("textDocument/rename", params);
-    assert!(error.contains("reserved word"), "{error}");
+    assert_eq!(
+        error,
+        "`din` is declared in a Verilog file, which renaming does not change"
+    );
 
     // The module gains the port: the error goes away.
     std::fs::write(
@@ -2008,11 +2007,61 @@ fn rename_in_verilog_files() {
     // A module that VHDL names takes a name of both languages.
     let error = refused(&mut client, find(&sub, VNAV_SUB, "sub #", 0, 1), "signal");
     assert_eq!(error, "`signal` is a reserved word");
+    // An extended identifier of VHDL would be another name in the
+    // Verilog file, where it runs on to the next space.
+    for position in [
+        find(&wrap, VNAV_WRAP, "d => d", 0, 0),
+        find(&sub, VNAV_SUB, " d,", 0, 1),
+        find(&wrap, VNAV_WRAP, "work.sub", 0, 5),
+        find(&wrap, VNAV_WRAP, "W => 8", 0, 0),
+    ] {
+        let error = refused(&mut client, position, "\\x\\");
+        assert_eq!(
+            error,
+            "cannot rename to `\\x\\`: a Verilog file names this too, and `\\x\\` is not a name \
+             there"
+        );
+    }
     // Nothing to rename on an included file or on a keyword.
     let error = refused(&mut client, find(&top, VNAV_TOP, "defs.svh", 0, 2), "x");
     assert_eq!(error, "nothing to rename here");
     let error = refused(&mut client, find(&top, VNAV_TOP, "module top", 0, 2), "x");
     assert_eq!(error, "nothing to rename here");
+}
+
+/// Without `mode = "full"` the Verilog files are read for their modules
+/// only: a rename from VHDL does not change them, and the references of
+/// a port do not list its uses in them.
+#[test]
+fn names_mode_leaves_verilog_files_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    std::fs::write(dir.path().join("sub.sv"), VNAV_SUB).unwrap();
+    std::fs::write(dir.path().join("wrap.vhd"), VNAV_WRAP).unwrap();
+    let wrap = url(&dir.path().join("wrap.vhd"));
+    let mut client = Client::start(dir.path());
+    for (needle, delta, name) in [
+        ("d => d", 0, "d"),
+        ("work.sub", 5, "sub"),
+        ("W => 8", 0, "W"),
+    ] {
+        let mut params = find(&wrap, VNAV_WRAP, needle, 0, delta);
+        let error = client.request_error("textDocument/prepareRename", params.clone());
+        let expected =
+            format!("`{name}` is declared in a Verilog file, which renaming does not change");
+        assert_eq!(error, expected);
+        params["newName"] = json!("other");
+        assert_eq!(
+            client.request_error("textDocument/rename", params),
+            expected
+        );
+    }
+    let mut params = find(&wrap, VNAV_WRAP, "d => d", 0, 0);
+    params["context"] = json!({ "includeDeclaration": true });
+    assert_eq!(
+        places(&client.request("textDocument/references", params)),
+        [("sub.sv".to_owned(), 3), ("wrap.vhd".to_owned(), 7)]
+    );
 }
 
 /// What renaming cannot write is refused, with the place.

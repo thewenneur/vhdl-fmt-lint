@@ -182,6 +182,17 @@ fn modules_are_read_with_macros_expanded() {
 }
 
 #[test]
+fn generate_labels_after_a_macro_use_have_ranges_of_the_file() {
+    // The expansion is longer than the use, and than the file.
+    let text = "`define CHK(x) initial if (!(x)) $error(\"a long message, longer than the file\");\n\
+                module m;\n  `CHK(1)\n  `CHK(1)\n  if (1) begin : g\n    b u_b ();\n  end\nendmodule\n";
+    let modules = summary::modules_of(&expand(text));
+    let instance = &modules[0].instances[0];
+    assert_eq!(instance.scope, ["g"]);
+    assert_eq!(&text[instance.scope_ranges[0]], "g");
+}
+
+#[test]
 fn errors_are_those_of_the_expanded_code() {
     // As written this is a macro used as an item; expanded it lacks a `;`.
     let text = "`define DECL(n) logic n\nmodule m; `DECL(a) `DECL(b); endmodule\n";

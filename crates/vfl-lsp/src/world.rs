@@ -1420,6 +1420,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("files.f"), "+define+W=4\nm.v\n").unwrap();
+        std::fs::write(root.join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
         let text = "module m (input [`W-1:0] a);\nendmodule\n";
         std::fs::write(root.join("m.v"), text).unwrap();
         let mut world = World::new(&root);
@@ -1444,6 +1445,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         std::fs::write(root.join("defs.svh"), "`define W 4\n").unwrap();
+        std::fs::write(root.join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
         let text = "`include \"defs.svh\"\nmodule m (input [`W-1:0] a);\nendmodule\n";
         for name in ["m.sv", "n.sv"] {
             std::fs::write(
