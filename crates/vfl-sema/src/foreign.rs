@@ -119,6 +119,20 @@ pub fn foreign_key(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The key VHDL looks a port or parameter of a module up by: its name in
+/// lower case, or the extended identifier (`\d-in\`, `\in\`) for a name
+/// VHDL can only write as one.
+fn object_key(name: &str) -> String {
+    let name = name.strip_prefix('\\').unwrap_or(name).trim_end();
+    let key = name.to_ascii_lowercase();
+    let basic = name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.ends_with('_')
+        && !name.contains("__")
+        && vfl_syntax::SyntaxKind::keyword(&key, vfl_syntax::Standard::Vhdl2019).is_none();
+    if basic { key } else { format!("\\{name}\\") }
+}
+
 /// The declarations of a module: the module as an entity (index 0), its
 /// generics, then its ports.
 pub(crate) fn module_result(file: FileId, unit: UnitId, module: &ForeignModule) -> UnitResult {
@@ -169,6 +183,7 @@ pub(crate) fn module_result(file: FileId, unit: UnitId, module: &ForeignModule) 
             }
         };
         let mut d = decl(&object.name, kind, object.name_range, object.range);
+        d.name = object_key(&object.name);
         d.parent = Some(entity);
         d.width = object.width;
         d.value = object.value;

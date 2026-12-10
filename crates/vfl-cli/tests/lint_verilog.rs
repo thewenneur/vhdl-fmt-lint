@@ -234,3 +234,97 @@ fn a_requirement_of_a_verilog_module_is_known_to_vhdl() {
         "{stderr}"
     );
 }
+
+/// `vfl fmt` leaves a piece of code another file includes as it is, as
+/// `vfl check` and `vfl lint` accept it.
+#[test]
+fn a_piece_of_code_another_file_includes_is_not_formatted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+    let names = "// names\nIDLE,\n   BUSY,\n";
+    std::fs::write(dir.path().join("state_names.svh"), names).unwrap();
+    std::fs::write(
+        dir.path().join("frag.sv"),
+        "module frag (\n    input  logic a_i,\n    output logic q_o\n);\n    typedef enum logic \
+         [1:0] {\n        `include \"state_names.svh\"\n        DONE\n    } state_e;\n    \
+         state_e s;\n    assign s   = a_i ? BUSY : IDLE;\n    assign q_o = (s == \
+         DONE);\nendmodule\n",
+    )
+    .unwrap();
+    for args in [&["check"][..], &["lint"], &["fmt"], &["fmt", "--check"]] {
+        let (ok, stdout, stderr) = vfl(dir.path(), args);
+        assert!(ok, "{args:?}: {stdout}{stderr}");
+    }
+    let kept = std::fs::read_to_string(dir.path().join("state_names.svh")).unwrap();
+    assert_eq!(kept, names);
+    // A file with an error is still refused.
+    std::fs::write(dir.path().join("state_names.svh"), "IDLE,\nBUSY 3\n").unwrap();
+    let (ok, _, stderr) = vfl(dir.path(), &["fmt", "--check"]);
+    assert!(!ok && stderr.contains("state_names.svh:1:1: error"), "{stderr}");
+}
+
+/// `vfl lint --fix` leaves no more errors than it found: the `default`
+/// that `style/case-others` adds to a `case` that lists every value is
+/// not a path that leaves a latch.
+#[test]
+fn fixing_a_full_case_infers_no_latch() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[verilog]\nmode = \"full\"\n[lint]\npreset = \"strict\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("full.sv"),
+        "module full (input logic [1:0] sel_i, output logic q_o);\n  always_comb begin : p_sel\n    \
+         case (sel_i)\n      2'd0: q_o = 1'b0;\n      2'd1: q_o = 1'b1;\n      2'd2: q_o = \
+         1'b0;\n      2'd3: q_o = 1'b1;\n    endcase\n  end\nendmodule\n",
+    )
+    .unwrap();
+    let args = ["lint", "--fix", "--output-format", "concise"];
+    let (ok, stdout, stderr) = vfl(dir.path(), &args);
+    let fixed = std::fs::read_to_string(dir.path().join("full.sv")).unwrap();
+    assert!(fixed.contains("default: ;"), "{fixed}");
+    assert!(ok && !stdout.contains("inferred-latch"), "{stdout}{stderr}");
+}
+
+/// A chain of more `else if` than statements may nest (a generated
+/// address decoder) is checked, formatted and linted with every rule.
+#[test]
+fn a_long_else_if_chain_is_not_nesting() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[verilog]\nmode = \"full\"\n[lint]\npreset = \"strict\"\n",
+    )
+    .unwrap();
+    let n = 1000;
+    let branches: String = (1..n)
+        .map(|i| format!("            else if (a_i == {i}) b_o = {i};\n"))
+        .collect();
+    let conditions: String = (1..n)
+        .map(|i| format!("(a_i == {i}) ? 16'd{i} :\n"))
+        .collect();
+    let items: String = (1..n)
+        .map(|i| format!("    else if (P == {i}) assign d_o = {i};\n"))
+        .collect();
+    std::fs::write(
+        dir.path().join("chain.sv"),
+        format!(
+            "module chain #(parameter int P = 0) (\n    input  logic [15:0] a_i,\n    output logic \
+             [15:0] b_o,\n    output logic [15:0] c_o,\n    output logic [15:0] d_o\n);\n    \
+             always_comb begin : p_decode\n            if (a_i == 0) b_o = 0;\n{branches}            \
+             else b_o = 1;\n    end\n    assign c_o = {conditions}16'd0;\n    if (P == 0) assign \
+             d_o = 0;\n{items}    else assign d_o = 1;\nendmodule\n"
+        ),
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = vfl(dir.path(), &["check"]);
+    assert!(ok, "{stdout}{stderr}");
+    let (_, stdout, stderr) = vfl(dir.path(), &["lint", "--output-format", "concise"]);
+    assert!(stderr.contains("0 errors"), "{stdout}{stderr}");
+    let (ok, stdout, stderr) = vfl(dir.path(), &["fmt"]);
+    assert!(ok, "{stdout}{stderr}");
+    let (ok, stdout, stderr) = vfl(dir.path(), &["fmt", "--check"]);
+    assert!(ok, "{stdout}{stderr}");
+}

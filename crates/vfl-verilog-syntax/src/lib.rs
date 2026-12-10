@@ -346,6 +346,15 @@ pub fn parse_expanded(text: &str, options: &Options) -> Parse {
     parse_lexed(text, options, lexer::lex_expanded(text, options), true)
 }
 
+/// Whether `text`, which does not parse as a file, is as written a piece
+/// of code that another file includes where it goes: see
+/// [`parse_expanded`].
+pub fn is_piece(text: &str, options: &Options) -> bool {
+    let lexed = lex(text, options);
+    let parse = || parse_tokens(text, &lexed.tokens, &lexed.shapes, options.standard, true);
+    lexed.errors.is_empty() && parse().1.is_empty()
+}
+
 fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed, pieces: bool) -> Parse {
     let standard = options.standard;
     let (green, mut parse_errors) =

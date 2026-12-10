@@ -119,7 +119,7 @@ impl Port {
             out.push_str(&self.ty);
             out.push(' ');
         }
-        out.push_str(&self.name);
+        out.push_str(written(&self.name).trim_end());
         if let Some(default) = &self.default {
             out.push_str(" = ");
             out.push_str(default);
@@ -137,7 +137,7 @@ impl Parameter {
             out.push_str(&self.ty);
             out.push(' ');
         }
-        out.push_str(&self.name);
+        out.push_str(written(&self.name).trim_end());
         if let Some(default) = &self.default {
             out.push_str(" = ");
             out.push_str(default);
@@ -476,7 +476,7 @@ fn param_decl(decl: &SyntaxNode, ty: Option<&SyntaxNode>) -> Vec<Parameter> {
             let name = child(&d, SyntaxKind::NAME).and_then(|n| name_token(&n))?;
             let default = initial_value(&d);
             Some(Parameter {
-                name: name.text().to_owned(),
+                name: ident(&name),
                 name_range: name.text_range(),
                 range: TextRange::new(decl.text_range().start(), d.text_range().end()),
                 ty: ty.clone(),
@@ -516,7 +516,7 @@ fn ansi_ports(items: &[SyntaxNode], ports: &mut Vec<Port>) {
         };
         let default = initial_value(item);
         ports.push(Port {
-            name: name.text().to_owned(),
+            name: ident(&name),
             name_range: name.text_range(),
             range: item.text_range(),
             direction: if interface { None } else { direction },
@@ -606,7 +606,7 @@ fn body_ports(module: &SyntaxNode, items: &[SyntaxNode], ports: &mut Vec<Port>) 
             _ => (name.text_range(), item.text_range()),
         };
         ports.push(Port {
-            name: key.to_owned(),
+            name: ident(&name),
             name_range,
             range,
             direction,
@@ -684,8 +684,8 @@ fn connections(node: &SyntaxNode) -> Vec<(String, String)> {
             let parens = c.has_child(|k| k == SyntaxKind::LPAREN);
             match name {
                 // `.clk`: connected to `clk`.
-                Some(name) if !parens => (name.text().to_owned(), name.text().to_owned()),
-                Some(name) => (name.text().to_owned(), value),
+                Some(name) if !parens => (ident(&name), name.text().to_owned()),
+                Some(name) => (ident(&name), value),
                 None if star => ("*".to_owned(), String::new()),
                 None => (String::new(), value),
             }
@@ -697,6 +697,25 @@ fn connections(node: &SyntaxNode) -> Vec<(String, String)> {
 
 fn child(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
     node.children().find(|n| n.kind() == kind)
+}
+
+/// The name of a port or parameter: an escaped identifier without its
+/// backslash, as `\a ` and `a` are the same name.
+fn ident(token: &SyntaxToken) -> String {
+    let text = token.text();
+    text.strip_prefix('\\').unwrap_or(text).to_owned()
+}
+
+/// `name` as Verilog writes it: escaped (`\d-in `) when it is not a simple
+/// identifier.
+fn written(name: &str) -> std::borrow::Cow<'_, str> {
+    let simple = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if simple {
+        name.into()
+    } else {
+        format!("\\{name} ").into()
+    }
 }
 
 fn name_token(name: &SyntaxNode) -> Option<SyntaxToken> {
