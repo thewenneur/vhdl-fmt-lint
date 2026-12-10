@@ -4,7 +4,7 @@ use super::types::{DIRECTIONS, NET_TYPES};
 use super::{ANY_END, NAME_TOKENS, UNIT_END};
 use crate::SyntaxKind::{self, *};
 use crate::lexer::Shape;
-use crate::parser::{Parser, TokenSet};
+use crate::parser::{MAX_ELSE_IF, Parser, TokenSet};
 
 /// Gate and switch primitives.
 const GATES: TokenSet = TokenSet::new(&[
@@ -996,16 +996,31 @@ impl<'t> Parser<'t> {
     }
 
     fn generate_if_body(&mut self) {
-        self.bump();
-        if self.expect(LPAREN) {
-            self.expr();
-            self.expect(RPAREN);
-        }
-        self.generate_item_or_null();
-        if self.at(ELSE_KW) {
+        // As `if_rest`: an `else if` chain is not nesting.
+        let mut chained = 0;
+        loop {
+            self.bump();
+            if self.expect(LPAREN) {
+                self.expr();
+                self.expect(RPAREN);
+            }
+            self.generate_item_or_null();
+            if !self.at(ELSE_KW) {
+                break;
+            }
             self.start(ELSE_CLAUSE);
             self.bump();
+            if self.at(IF_KW) && chained < MAX_ELSE_IF {
+                self.start(GENERATE_IF);
+                chained += 1;
+                continue;
+            }
             self.generate_item_or_null();
+            self.finish_node();
+            break;
+        }
+        for _ in 0..chained {
+            self.finish_node();
             self.finish_node();
         }
     }

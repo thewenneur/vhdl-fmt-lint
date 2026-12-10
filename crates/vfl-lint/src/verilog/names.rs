@@ -217,7 +217,21 @@ fn unresolved(unit: &Unit, visible: &Visible, out: &mut Vec<Finding>) {
         // `randomize(x)` with no scope is `std::randomize` (1800-2017 18.12).
         let std =
             u.name == "randomize" && u.node.parent().is_some_and(|p| p.kind() == K::CALL_EXPR);
-        if u.checked && !keyword && !iterator && !std && !visible.declared(unit, &u.name) {
+        // `u_dut.q`: a name that starts with an instance of the project
+        // is looked up through the modules above this one (1800-2017 23.8).
+        let upward = || {
+            unit.ctx.project.instances.contains(&u.name)
+                && (u.node.parent()).is_some_and(|p| {
+                    p.kind() == K::FIELD_EXPR && p.first_child().as_ref() == Some(&u.node)
+                })
+        };
+        if u.checked
+            && !keyword
+            && !iterator
+            && !std
+            && !visible.declared(unit, &u.name)
+            && !upward()
+        {
             out.push(Finding::new(
                 codes::UNRESOLVED_NAME,
                 u.range,
@@ -509,8 +523,8 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
                 let members = (decl.data_type.iter())
                     .flat_map(|t| t.descendants())
                     .filter(|n| n.kind() == K::ENUM_MEMBER)
-                    .filter_map(|m| scope::name_token(&m))
-                    .any(|t| usage.contains_key(scope::ident(&t).as_str()));
+                    .flat_map(|m| scope::enum_names(&m))
+                    .any(|name| usage.contains_key(name.as_str()));
                 (!members).then(|| {
                     (
                         UNUSED_TYPE,
@@ -741,9 +755,12 @@ fn naming(unit: &Unit, out: &mut Vec<Finding>) {
         };
         check(&[kind], &scope::ident(&name), name.text_range(), what, out);
     }
+    let mut previous = None;
     for decl in &unit.scope.decls {
-        // Names of nested units are checked with them.
-        if decl.kind == Kind::Other || is_unit(decl.node.kind()) {
+        // Names of nested units are checked with them, and the names of
+        // a range of an enumeration (`S[3]`) once.
+        let again = previous.replace(decl.range) == Some(decl.range);
+        if decl.kind == Kind::Other || is_unit(decl.node.kind()) || again {
             continue;
         }
         let kinds = kinds(unit, decl);

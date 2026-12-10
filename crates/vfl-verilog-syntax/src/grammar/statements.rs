@@ -2,7 +2,7 @@
 
 use super::{ANY_END, is_compound_assign};
 use crate::SyntaxKind::{self, *};
-use crate::parser::Parser;
+use crate::parser::{MAX_ELSE_IF, Parser};
 
 impl<'t> Parser<'t> {
     /// A declaration or a statement, in a block or a subroutine body.
@@ -273,16 +273,34 @@ impl<'t> Parser<'t> {
 
     /// At `if`: `if (c) s [else s]`.
     fn if_rest(&mut self) -> SyntaxKind {
-        self.bump();
-        if self.expect(LPAREN) {
-            self.expr();
-            self.expect(RPAREN);
-        }
-        self.statement_or_null();
-        if self.at(ELSE_KW) {
+        // `else if` nests one level a branch in the tree, but not in the
+        // source: a long chain (an address decoder) is parsed in a loop,
+        // and does not count as nesting.
+        let mut chained = 0;
+        loop {
+            self.bump();
+            if self.expect(LPAREN) {
+                self.expr();
+                self.expect(RPAREN);
+            }
+            self.statement_or_null();
+            if !self.at(ELSE_KW) {
+                break;
+            }
             self.start(ELSE_CLAUSE);
             self.bump();
+            if self.at(IF_KW) && chained < MAX_ELSE_IF {
+                self.label = None;
+                self.start(IF_STMT);
+                chained += 1;
+                continue;
+            }
             self.statement_or_null();
+            self.finish_node();
+            break;
+        }
+        for _ in 0..chained {
+            self.finish_node();
             self.finish_node();
         }
         IF_STMT
@@ -376,16 +394,25 @@ impl<'t> Parser<'t> {
         FOR_STMT
     }
 
-    /// `int i = 0` in a `for` header: one declarator, since a `,` starts
-    /// the next initialization.
+    /// `int i = 0` in a `for` header: a `,` starts the next
+    /// initialization, unless a name and `=` follow it, which declare
+    /// another variable of the type (`int i = 0, j = 7`).
     fn data_decl_body_single(&mut self) {
         self.data_type();
-        self.start(DECLARATOR);
-        self.name();
-        if self.eat(EQ) {
-            self.expr();
+        loop {
+            self.start(DECLARATOR);
+            self.name();
+            if self.eat(EQ) {
+                self.expr();
+            }
+            self.finish_node();
+            let more =
+                self.at(COMMA) && matches!(self.nth(1), IDENT | ESC_IDENT) && self.nth_at(2, EQ);
+            if !more {
+                break;
+            }
+            self.bump();
         }
-        self.finish_node();
     }
 
     /// `@(posedge clk or negedge rst_n)`, `@*`, `@(*)`, `@ev`.

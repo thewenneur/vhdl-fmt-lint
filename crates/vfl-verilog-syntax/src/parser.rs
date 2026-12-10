@@ -78,6 +78,11 @@ pub(crate) struct Parser<'t> {
 
 const MAX_DEPTH: u32 = 128;
 
+/// How many `else if` of one chain, and conditions of one `? :` chain, are
+/// parsed without counting as nesting. The tree still nests one level
+/// each, and what walks it must have the stack for that.
+pub(crate) const MAX_ELSE_IF: u32 = 1000;
+
 impl<'t> Parser<'t> {
     pub(crate) fn new(
         text: &'t str,

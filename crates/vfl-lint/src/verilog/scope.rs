@@ -201,6 +201,39 @@ pub fn name_token(node: &SyntaxNode) -> Option<SyntaxToken> {
         .child_token(is_ident)
 }
 
+/// The names an `ENUM_MEMBER` declares: its name, or for a range the
+/// name with each number: `S0`, `S1`, `S2` for `S[3]`, and `S2`, `S3` for
+/// `S[2:3]` (1800-2017 6.19.2).
+pub fn enum_names(member: &SyntaxNode) -> Vec<String> {
+    let Some(name) = name_token(member).map(|t| ident(&t)) else {
+        return Vec::new();
+    };
+    let Some(range) = member.children().find(|n| n.kind() == K::DIMENSION) else {
+        return vec![name];
+    };
+    let bounds: Vec<Option<u32>> = range
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| {
+            !matches!(t.kind(), K::LBRACKET | K::RBRACKET | K::COLON) && !t.kind().is_trivia()
+        })
+        .map(|t| (t.kind() == K::INT_NUMBER).then(|| t.text().replace('_', "").parse().ok())?)
+        .collect();
+    let numbers: Vec<u32> = match bounds.as_slice() {
+        [Some(count)] => (0..*count).collect(),
+        [Some(from), Some(to)] if from <= to => (*from..=*to).collect(),
+        [Some(from), Some(to)] => (*to..=*from).rev().collect(),
+        // A range a parameter sets: the names are not known.
+        _ => return vec![name],
+    };
+    // shortcut: a range of more names than any enumeration has declares
+    // the name alone.
+    if numbers.len() > 4096 {
+        return vec![name];
+    }
+    numbers.iter().map(|n| format!("{name}{n}")).collect()
+}
+
 /// The tokens of `node` itself, without trivia.
 pub fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> + '_ {
     node.children_with_tokens()
@@ -357,6 +390,7 @@ impl Scope {
                 _ => {}
             }
         }
+        debug_assert!(out.decls.is_sorted_by_key(|d| d.range.start()));
         out
     }
 
@@ -430,7 +464,23 @@ impl Scope {
                 let kind = if forward { Kind::Other } else { Kind::Type };
                 self.push(&token, kind, &parent, data_type(&parent));
             }
-            K::ENUM_MEMBER => self.push(&token, Kind::EnumMember, &parent, None),
+            K::ENUM_MEMBER => {
+                let Some(region) = region_of(&parent) else {
+                    return;
+                };
+                for name in enum_names(&parent) {
+                    self.add(Decl {
+                        name,
+                        range: token.text_range(),
+                        kind: Kind::EnumMember,
+                        region: region.clone(),
+                        data_type: None,
+                        node: parent.clone(),
+                        unpacked: false,
+                        init: has_token(&parent, K::EQ),
+                    });
+                }
+            }
             K::FUNCTION_DECL => self.push(&token, Kind::Function, &parent, None),
             K::TASK_DECL => self.push(&token, Kind::Task, &parent, None),
             K::INSTANCE => self.push(&token, Kind::Instance, &parent, None),
