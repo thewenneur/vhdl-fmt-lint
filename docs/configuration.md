@@ -1051,6 +1051,9 @@ Without rule ids, every rule is silenced. A category (`naming`, `style`, `sema`,
 silences all its rules. Ids may be separated by commas or spaces, and the list may be followed
 by another `--` comment explaining why. Verilog and SystemVerilog files write the same
 comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`).
+The editor's **Ignore in this file** quick fix adds the rule to the `vfl-ignore-file` comment
+of the file header (the comments before the first line of code) when it has one, and
+otherwise writes its comment on a line of its own just after the header, never above it.
 
 ```vhdl
 signal spare : std_logic;  -- vfl-ignore sema/unused-signal -- kept for the next board rev

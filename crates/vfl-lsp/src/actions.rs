@@ -288,15 +288,55 @@ fn silence(
             on_line.1,
         ),
     ));
+    let (at, comment) = file_ignore(text, marker, rule);
     out.push((
         format!("Ignore `{rule}` in this file"),
-        (
-            file,
-            TextRange::empty(TextSize::from(0)),
-            format!("{marker} vfl-ignore-file {rule}\n"),
-        ),
+        (file, TextRange::empty(TextSize::from(at as u32)), comment),
     ));
     out
+}
+
+/// Where a `vfl-ignore-file rule` comment goes, and its text: added to the
+/// `vfl-ignore-file` comment of the file header (the comments before the
+/// first line of code) if it has one that names rules, else on a line of
+/// its own after the header.
+fn file_ignore(text: &str, marker: &str, rule: &str) -> (usize, String) {
+    let mut offset = 0;
+    let mut end = 0;
+    let mut in_block = false;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        let trimmed = line.trim();
+        if in_block {
+            in_block = !trimmed.contains("*/");
+        } else if let Some(block) = trimmed.strip_prefix("/*") {
+            in_block = !block.contains("*/");
+        } else if let Some(body) = trimmed.strip_prefix(marker) {
+            if let Some(rest) = body.trim_start().strip_prefix("vfl-ignore-file")
+                && rest.starts_with([' ', '\t', ':'])
+            {
+                let rules = rest.find(marker).map_or(rest, |i| &rest[..i]).trim_end();
+                if !rules.trim_start_matches(':').trim().is_empty() {
+                    // `rest` and `line` end together.
+                    let rules_end = line.trim_end().len() - rest.trim_end().len() + rules.len();
+                    return (start + rules_end, format!(", {rule}"));
+                }
+            }
+        } else if trimmed.is_empty() {
+            continue;
+        } else {
+            break;
+        }
+        end = offset;
+    }
+    // A header without a line break after it ends the file.
+    let newline = if text[..end].ends_with('\n') || end == 0 {
+        ""
+    } else {
+        "\n"
+    };
+    (end, format!("{newline}{marker} vfl-ignore-file {rule}\n"))
 }
 
 /// Where the rule list of a trailing `-- vfl-ignore rules` comment ends in
@@ -316,6 +356,46 @@ fn ignore_comment(line: &str, marker: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_ignores_go_after_the_header() {
+        let fix = |text: &str, marker| {
+            let (at, comment) = file_ignore(text, marker, "a/b");
+            format!("{}{comment}{}", &text[..at], &text[at..])
+        };
+        assert_eq!(
+            fix("library ieee;\n", "--"),
+            "-- vfl-ignore-file a/b\nlibrary ieee;\n"
+        );
+        assert_eq!(
+            fix("-- File: x.vhd\n-- Author: me\n\nlibrary ieee;\n", "--"),
+            "-- File: x.vhd\n-- Author: me\n-- vfl-ignore-file a/b\n\nlibrary ieee;\n"
+        );
+        // The header's own `vfl-ignore-file` comment is extended.
+        assert_eq!(
+            fix(
+                "-- File: x.vhd\n--   vfl-ignore-file c/d -- legacy\n-- end\nentity e is end;\n",
+                "--"
+            ),
+            "-- File: x.vhd\n--   vfl-ignore-file c/d, a/b -- legacy\n-- end\nentity e is end;\n"
+        );
+        // One that silences everything or comes after the code is not.
+        assert_eq!(
+            fix(
+                "// vfl-ignore-file\nmodule m; endmodule // vfl-ignore-file c/d\n",
+                "//"
+            ),
+            "// vfl-ignore-file\n// vfl-ignore-file a/b\nmodule m; endmodule // vfl-ignore-file c/d\n"
+        );
+        assert_eq!(
+            fix("/* header\n * text */\nmodule m; endmodule\n", "//"),
+            "/* header\n * text */\n// vfl-ignore-file a/b\nmodule m; endmodule\n"
+        );
+        assert_eq!(
+            fix("-- only a comment", "--"),
+            "-- only a comment\n-- vfl-ignore-file a/b\n"
+        );
+    }
 
     #[test]
     fn trailing_ignore_comments_are_extended() {
