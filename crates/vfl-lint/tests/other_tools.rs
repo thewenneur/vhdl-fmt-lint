@@ -885,3 +885,43 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn unsafe_fsm_sees_the_attribute_in_the_types_package() {
+    let pkg = "package fsm_pkg is
+  type t_state is (idle, run, done);
+  attribute syn_encoding : string;
+  attribute syn_encoding of t_state : type is \"safe\";
+end package;
+";
+    let top = "use work.fsm_pkg.all;
+entity fsm is port (clk : in bit); end entity;
+architecture rtl of fsm is
+  signal state : t_state;
+begin
+  process (clk) begin
+    if clk'event and clk = '1' then
+      case state is when idle => state <= run; when run => state <= done; when done => state <= idle; end case;
+    end if;
+  end process;
+end architecture;
+";
+    let config = only(&["sema/unsafe-fsm"]);
+    assert!(
+        run(&[("pkg.vhd", pkg), ("test.vhd", top)], &config)
+            .0
+            .is_empty()
+    );
+    let bare = pkg
+        .replace(
+            "  attribute syn_encoding of t_state : type is \"safe\";\n",
+            "",
+        )
+        .replace("  attribute syn_encoding : string;\n", "");
+    assert_eq!(
+        run(&[("pkg.vhd", &bare), ("test.vhd", top)], &config)
+            .0
+            .len(),
+        1
+    );
+}
