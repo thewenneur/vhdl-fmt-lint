@@ -517,7 +517,7 @@
           "type": "object",
           "default": {},
           "scope": "window",
-          "markdownDescription": "Your own `vfl.toml` keys, over the project's: any key, as in `vfl.toml` but in JSON, such as `{ \"lint\": { \"rules\": { \"style/line-length\": { \"level\": \"warning\", \"max\": 100 } } } }`. The settings `vfl.lint.preset`, `vfl.verilog.*` and `vfl.format.*` win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. An invalid value is reported, and your settings stay as they were."
+          "markdownDescription": "Your own `vfl.toml` keys, over the project's: any key, as in `vfl.toml` but in JSON, such as `{ \"lint\": { \"rules\": { \"style/line-length\": { \"level\": \"warn\", \"max\": 100 } } } }`. The settings `vfl.lint.preset`, `vfl.verilog.*` and `vfl.format.*` win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. An invalid value is reported, and your settings stay as they were."
         },
         "vfl.format.style": {
           "type": "string",

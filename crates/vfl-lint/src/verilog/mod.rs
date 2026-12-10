@@ -59,6 +59,10 @@ pub struct Exports {
     imports: Vec<String>,
     /// The modules it instantiates.
     instantiated: Vec<String>,
+    /// The names of its instances.
+    instances: Vec<String>,
+    /// The names it selects in with a `.`: `u_dut` of `u_dut.q`.
+    bases: Vec<String>,
     /// The files it includes.
     includes: Vec<String>,
     /// Its units with a macro as an item, which may declare ports and
@@ -113,7 +117,15 @@ impl Exports {
             let names: Vec<String> = scope.decls.iter().map(|d| d.name.clone()).collect();
             out.names.extend(names.iter().cloned());
             out.imports.extend(scope.imports.iter().cloned());
+            let instances = (scope.decls.iter()).filter(|d| d.kind == scope::Kind::Instance);
+            out.instances.extend(instances.map(|d| d.name.clone()));
             if unit.kind() == K::PACKAGE_DECL {
+                // What it keeps as tokens declares names too: a class, a
+                // covergroup, a DPI import, a `let`.
+                let mut names = names;
+                let mut hidden: Vec<&String> = scope.hidden.iter().collect();
+                hidden.sort();
+                names.extend(hidden.into_iter().cloned());
                 out.packages.push((name.clone(), names));
             }
             if matches!(unit.kind(), K::PACKAGE_DECL | K::INTERFACE_DECL) {
@@ -155,6 +167,14 @@ impl Exports {
             {
                 out.called.push(scope::ident(&name));
             }
+            if node.kind() == K::FIELD_EXPR
+                && let Some(base) = node
+                    .first_child()
+                    .filter(|n| n.kind() == K::NAME_REF)
+                    .and_then(|n| scope::ref_name(&n))
+            {
+                out.bases.push(scope::ident(&base));
+            }
             if node.kind() != K::NAME_REF {
                 continue;
             }
@@ -170,6 +190,8 @@ impl Exports {
             &mut out.called,
             &mut out.selected,
             &mut out.instantiated,
+            &mut out.instances,
+            &mut out.bases,
             &mut out.names,
             &mut out.defined,
             &mut out.undefined,
@@ -219,6 +241,9 @@ pub struct Project<'a> {
     members: FxHashMap<String, Option<(usize, usize)>>,
     globals: FxHashSet<String>,
     units: FxHashSet<String>,
+    /// The names of the instances of every file: what a name of a module
+    /// below them may start with (`u_dut.q`, 1800-2017 23.8).
+    instances: FxHashSet<String>,
     modules: FxHashMap<&'a str, Option<&'a ForeignModule>>,
     /// The VHDL entities the Verilog files instantiate, by name in lower
     /// case. `None` for a name two libraries have.
@@ -246,6 +271,7 @@ impl<'a> Project<'a> {
         let mut packages: FxHashMap<String, Vec<String>> = FxHashMap::default();
         let mut globals = FxHashSet::default();
         let mut units = FxHashSet::default();
+        let mut instances = FxHashSet::default();
         let mut open = FxHashSet::default();
         let mut members: FxHashMap<String, Option<(usize, usize)>> = FxHashMap::default();
         for (file, (_, exports)) in files.iter().enumerate() {
@@ -266,6 +292,7 @@ impl<'a> Project<'a> {
             }
             globals.extend(exports.globals.iter().cloned());
             units.extend(exports.units.iter().cloned());
+            instances.extend(exports.instances.iter().cloned());
         }
         // `export q::*;`: a package gives the names of those it imports
         // as its own, and so does a package that exports its names.
@@ -303,7 +330,7 @@ impl<'a> Project<'a> {
             };
             libraries.insert(&file.path, &file.libraries);
             for module in foreign {
-                let known = !open.contains(module.name.as_str());
+                let known = !module.open && !open.contains(module.name.as_str());
                 modules
                     .entry(module.name.as_str())
                     .and_modify(|m| *m = None)
@@ -382,6 +409,7 @@ impl<'a> Project<'a> {
             members,
             globals,
             units,
+            instances,
             modules,
             entities,
             duplicates,
@@ -529,6 +557,9 @@ impl<'a> Project<'a> {
         }
         for name in &exports.undefined {
             self.definer(path, name).hash(&mut hasher);
+        }
+        for name in &exports.bases {
+            self.instances.contains(name).hash(&mut hasher);
         }
         for module in &exports.instantiated {
             self.module(module).hash(&mut hasher);

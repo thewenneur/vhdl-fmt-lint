@@ -184,3 +184,57 @@ fn verilog_modules_and_languages() {
     let missing = vfl(dir.path(), &["new", "tb", "nope"]);
     assert!(String::from_utf8_lossy(&missing.stderr).contains("no entity or module `nope`"));
 }
+
+/// The ports of a module with escaped names are extended identifiers in
+/// VHDL: what `vfl new` writes for them is what `vfl lint` accepts, in
+/// both languages, and `vfl doc` draws each port once.
+#[test]
+fn escaped_names_of_a_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write("vfl.toml", "[verilog]\nmode = \"full\"\n");
+    write(
+        "esc.v",
+        "module esc (clk, \\d-in , \\q.out , \\bus$out );\n  input clk;\n  input \\d-in ;\n  \
+         output reg \\q.out ;\n  output \\bus$out ;\n  always @(posedge clk) \\q.out <= \\d-in \
+         ;\n  assign bus$out = clk;\nendmodule\n",
+    );
+    write(
+        "top.v",
+        "module top (input clk, input d, output q, output b);\n  esc u_esc (.clk(clk), .\\d-in \
+         (d), .\\q.out (q), .bus$out(b));\nendmodule\n",
+    );
+    let instance = vfl(dir.path(), &["new", "instance", "esc", "--lang", "vhdl"]);
+    let instance = String::from_utf8_lossy(&instance.stdout).into_owned();
+    assert!(instance.contains("\\d-in\\ "), "{instance}");
+    assert!(instance.contains("\\bus$out\\ "), "{instance}");
+    write(
+        "t.vhd",
+        &format!(
+            "library ieee;\nuse ieee.std_logic_1164.all;\n\nentity t is\n  port (clk : in \
+             std_logic; q : out std_logic);\nend entity;\n\narchitecture rtl of t is\n  signal \
+             \\d-in\\, \\q.out\\, \\bus$out\\ : std_logic;\nbegin\n  \\d-in\\ <= clk;\n  q <= \
+             \\q.out\\ and \\bus$out\\;\n  {instance}end architecture;\n"
+        ),
+    );
+    let out = vfl(dir.path(), &["new", "tb", "esc", "--lang", "vhdl"]);
+    assert!(out.status.success(), "{out:?}");
+    let out = vfl(dir.path(), &["lint", "--output-format", "concise"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && !stdout.contains("error["),
+        "{stdout}"
+    );
+    // A port VHDL cannot name is still missing.
+    let broken = std::fs::read_to_string(dir.path().join("t.vhd")).unwrap();
+    write("t.vhd", &broken.replace("\\d-in\\    =>", "\\d_in\\    =>"));
+    let out = vfl(dir.path(), &["lint", "--output-format", "concise"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("has no port `\\d_in\\`"), "{stdout}");
+    let out = vfl(dir.path(), &["schema", "block", "top"]);
+    let svg = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(svg.matches(">d-in<").count(), 1, "{svg}");
+    assert_eq!(svg.matches(">q.out<").count(), 1, "{svg}");
+    assert!(!svg.contains("=&gt;"), "{svg}");
+}

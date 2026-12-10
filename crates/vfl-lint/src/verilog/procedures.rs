@@ -103,13 +103,15 @@ impl Procedure {
 
     /// The names declared in the block itself: its local variables.
     pub fn locals(&self, unit: &Unit) -> FxHashSet<String> {
-        unit.scope
-            .decls
+        // The declarations are in the order of the source: only those of
+        // the block are looked at, as a module may have thousands of blocks.
+        let range = self.node.text_range();
+        let decls = &unit.scope.decls;
+        let from = decls.partition_point(|d| d.range.start() < range.start());
+        decls[from..]
             .iter()
-            .filter(|d| {
-                self.node.text_range().contains_range(d.range)
-                    && matches!(d.kind, Kind::Var | Kind::Genvar)
-            })
+            .take_while(|d| d.range.start() < range.end())
+            .filter(|d| matches!(d.kind, Kind::Var | Kind::Genvar))
             .map(|d| d.name.clone())
             .collect()
     }
@@ -221,24 +223,34 @@ fn definitely(unit: &Unit, statement: &SyntaxNode) -> FxHashSet<String> {
             if !full_case(unit, statement) {
                 return FxHashSet::default();
             }
-            // A `default` after items that take every value is never
-            // taken: `default: ;` there leaves nothing unassigned.
-            let never = |item: &SyntaxNode| {
-                has_token(item, K::DEFAULT_KW) && lists_every_value(unit, statement)
+            let written = |item: &SyntaxNode| {
+                case_item(item)
+                    .1
+                    .map(|s| definitely(unit, &s))
+                    .unwrap_or_default()
             };
-            let mut sets = statement
+            let (default, items): (Vec<SyntaxNode>, Vec<SyntaxNode>) = statement
                 .children()
-                .filter(|n| n.kind() == K::CASE_ITEM && !never(n))
-                .map(|item| {
-                    case_item(&item)
-                        .1
-                        .map(|s| definitely(unit, &s))
-                        .unwrap_or_default()
-                });
-            let Some(first) = sets.next() else {
-                return FxHashSet::default();
+                .filter(|n| n.kind() == K::CASE_ITEM)
+                .partition(|i| has_token(i, K::DEFAULT_KW));
+            let mut sets = items.iter().map(written);
+            let listed = sets
+                .next()
+                .map(|first| sets.fold(first, |acc, s| acc.intersection(&s).cloned().collect()));
+            let Some(default) = default.first().map(written) else {
+                return listed.unwrap_or_default();
             };
-            sets.fold(first, |acc, s| acc.intersection(&s).cloned().collect())
+            let Some(listed) = listed else {
+                return default;
+            };
+            // A `default` that writes less than the items do is never
+            // taken when they list every value: `default: ;` after `2'd0`
+            // to `2'd3`.
+            if listed.is_subset(&default) || exhaustive(unit, statement) {
+                listed
+            } else {
+                listed.intersection(&default).cloned().collect()
+            }
         }
         // A loop is taken to run: `for (i = 0; i < 8; i++) y[i] = ...`.
         K::FOR_STMT
@@ -312,11 +324,17 @@ pub fn is_statement(kind: K) -> bool {
 /// `default`, is `unique` or `priority`, lists every member of an
 /// enumeration, or every value of a few bits.
 pub fn full_case(unit: &Unit, case: &SyntaxNode) -> bool {
-    if has_default(case)
+    has_default(case)
         || has_token(case, K::UNIQUE_KW)
         || has_token(case, K::PRIORITY_KW)
-        || full_case_directive(case)
-    {
+        || exhaustive(unit, case)
+}
+
+/// Whether the items of a `case` cover every value without its `default`:
+/// they list every member of an enumeration or every value of a few bits,
+/// or a `full_case` directive says that they do.
+fn exhaustive(unit: &Unit, case: &SyntaxNode) -> bool {
+    if full_case_directive(case) {
         return true;
     }
     lists_every_value(unit, case)

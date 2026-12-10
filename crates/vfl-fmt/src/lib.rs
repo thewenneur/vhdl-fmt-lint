@@ -115,7 +115,18 @@ pub fn format_verilog(
     config: &FormatConfig,
     options: &vfl_verilog_syntax::Options,
 ) -> Result<String, FormatError> {
-    format_with::<Verilog>(text, config, *options)
+    match format_with::<Verilog>(text, config, *options) {
+        Err(FormatError::Syntax(_)) if is_piece(text, options) => Ok(text.to_owned()),
+        result => result,
+    }
+}
+
+/// Whether a Verilog file that does not parse is a piece of the code of
+/// the file that includes it (the names of an `enum`, the items of a
+/// `case`): it is left as it is, as how it is laid out depends on where
+/// it goes.
+pub(crate) fn is_piece(text: &str, options: &vfl_verilog_syntax::Options) -> bool {
+    vfl_verilog_syntax::is_piece(&Source::new(text).text, options)
 }
 
 pub(crate) fn format_with<L: Lang>(

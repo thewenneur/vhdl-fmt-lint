@@ -3,7 +3,7 @@
 use super::is_compound_assign;
 use super::types::TYPE_KEYWORDS;
 use crate::SyntaxKind::{self, *};
-use crate::parser::{Parser, TokenSet};
+use crate::parser::{MAX_ELSE_IF, Parser, TokenSet};
 
 /// Unary operators.
 const UNARY_OPS: TokenSet = TokenSet::new(&[
@@ -81,10 +81,31 @@ impl Parser<'_> {
                 if CONDITIONAL_BP < min_bp {
                     break;
                 }
-                self.bump();
-                self.expr_bp(0);
-                self.expect(COLON);
-                self.expr_bp(CONDITIONAL_BP);
+                // `a ? b : c ? d : e` nests to the right, one level a
+                // condition: a long chain (a priority mux) is parsed in a
+                // loop, and does not count as nesting.
+                let mut starts = Vec::new();
+                loop {
+                    self.bump();
+                    self.expr_bp(0);
+                    self.expect(COLON);
+                    if self.links >= MAX_ELSE_IF {
+                        self.expr_bp(CONDITIONAL_BP);
+                        break;
+                    }
+                    let otherwise = self.checkpoint();
+                    self.expr_bp(CONDITIONAL_BP + 1);
+                    if !self.at(QUESTION) {
+                        break;
+                    }
+                    starts.push(otherwise);
+                    self.links += 1;
+                }
+                self.links -= starts.len() as u32;
+                for start in starts.into_iter().rev() {
+                    self.start_at(start, CONDITIONAL_EXPR);
+                    self.finish_node();
+                }
                 self.start_at(checkpoint, CONDITIONAL_EXPR);
                 self.finish_node();
                 continue;

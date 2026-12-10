@@ -365,7 +365,10 @@ pub fn format_ranges_verilog_in(
     options: &Options,
     incremental: bool,
 ) -> Result<Vec<Edit>, FormatError> {
-    ranges_with::<Verilog>(text, ranges, config, *options, Mode::new(incremental))
+    match ranges_with::<Verilog>(text, ranges, config, *options, Mode::new(incremental)) {
+        Err(FormatError::Syntax(_)) if crate::is_piece(text, options) => Ok(Vec::new()),
+        result => result,
+    }
 }
 
 /// How much of the file range formatting lays out.

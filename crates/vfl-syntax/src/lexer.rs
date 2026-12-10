@@ -400,6 +400,8 @@ impl Lexer<'_> {
                     QUESTION
                 }
             }
+            // A byte order mark, as Windows editors and Vivado write one.
+            '\u{feff}' if start == 0 => WHITESPACE,
             _ => {
                 self.error(
                     start,

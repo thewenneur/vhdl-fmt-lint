@@ -244,13 +244,18 @@ pub fn check(
         return;
     }
     // A block whose clock is not known registers on a clock of its own.
+    let clock_of: FxHashMap<*const Procedure, &str> = (clocked.iter())
+        .rev()
+        .map(|c| (std::ptr::from_ref(c.procedure), c.clock.as_str()))
+        .collect();
     for procedure in procedures.iter().filter(|p| p.model == Model::Clocked) {
         let Some(body) = &procedure.body else {
             continue;
         };
-        let clock = (clocked.iter())
-            .find(|c| std::ptr::eq(c.procedure, procedure))
-            .map_or("", |c| c.clock.as_str());
+        let clock = clock_of
+            .get(&std::ptr::from_ref(procedure))
+            .copied()
+            .unwrap_or("");
         let locals = procedure.locals(unit);
         for site in unit.sites_in(body.text_range()) {
             for (target, _) in procedures::assignment_targets(site) {

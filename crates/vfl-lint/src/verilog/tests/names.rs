@@ -623,3 +623,148 @@ endmodule
         [(5, "function `f_spare` is never called in the project")]
     );
 }
+
+/// A wildcard import gives the names a package keeps as tokens too: its
+/// DPI imports, its `let` declarations and its classes.
+#[test]
+fn a_wildcard_import_gives_dpi_imports_and_lets() {
+    check_files(
+        &[
+            (
+                "dpi_pkg.sv",
+                "package dpi_pkg;
+    import \"DPI-C\" function void c_plain(input int a);
+    let twice(x) = x * 2;
+    class item_c;
+    endclass
+endpackage
+",
+            ),
+            (
+                "m.sv",
+                "`default_nettype none
+module m (input logic clk_i, output logic [7:0] q_o);
+    import dpi_pkg::*;
+    always @(posedge clk_i) c_plain(2);
+    assign q_o = twice(3) + missing; // expect: sema/unresolved-name
+endmodule
+module n (input logic clk_i);
+    import dpi_pkg::*;
+    item_c item;
+    initial item = new();
+endmodule
+module o (input logic clk_i);
+    import dpi_pkg::*; // expect: sema/unused-use
+endmodule
+",
+            ),
+        ],
+        &["sema/unresolved-name", "sema/unused-use"],
+    );
+}
+
+#[test]
+fn a_for_statement_declares_several_variables() {
+    check(
+        "`default_nettype none
+module m (input logic [7:0] d_i, output logic [7:0] q_o);
+    always_comb begin
+        for (int i = 0, j = 7; i < 8; i++, j--) begin
+            q_o[i] = d_i[j] & d_i[k]; // expect: sema/unresolved-name
+        end
+    end
+endmodule
+",
+        &["sema/unresolved-name"],
+    );
+}
+
+/// `S[3]` declares `S0`, `S1` and `S2`, and `T[2:3]` declares `T2` and
+/// `T3` (1800-2017 6.19.2).
+#[test]
+fn a_range_of_enumeration_names() {
+    check_files(
+        &[
+            (
+                "pkg.sv",
+                "package pkg;
+    typedef enum logic [2:0] {T[2:3], U[1:0]} t_e;
+endpackage
+",
+            ),
+            (
+                "m.sv",
+                "`default_nettype none
+module m import pkg::*; (input logic [1:0] sel_i, output logic q_o, output logic r_o);
+    typedef enum logic [1:0] {S[3], LAST} st_e;
+    st_e st;
+    assign st = st_e'(sel_i);
+    assign q_o = (st == S0) || (st == S2) || (st == LAST);
+    assign r_o = (sel_i == T2) || (sel_i == pkg::T3) || (sel_i == U1) || (sel_i == U0);
+    assign r_o = (st == S) // expect: sema/unresolved-name
+        || (st == S3) // expect: sema/unresolved-name
+        || (sel_i == T1); // expect: sema/unresolved-name
+    always_comb begin
+        case (st) // expect: verilog/case-default
+            S0, S1, LAST: ;
+        endcase
+        case (st)
+            S0, S1, S2, LAST: ;
+        endcase
+    end
+endmodule
+",
+            ),
+        ],
+        &[
+            "sema/unresolved-name",
+            "verilog/case-default",
+            "verilog/unused-type",
+        ],
+    );
+    let found = lint_with(
+        &[(
+            "m.sv",
+            "module m;\n    typedef enum {s[2], Ok_1} t_e;\n    t_e x;\nendmodule\n",
+        )],
+        &["naming/enum-member"],
+        "[rules]\n\"naming/enum-member\" = { level = \"warn\", case = \"upper\" }\n",
+    );
+    let found: Vec<&str> = found.iter().map(|(_, f)| f.message.as_str()).collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
+/// A name that starts with an instance of the project is looked up
+/// through the modules above the one that uses it (1800-2017 23.8).
+#[test]
+fn upward_names_through_an_instance() {
+    check_files(
+        &[
+            (
+                "leaf.sv",
+                "`default_nettype none
+module leaf (input logic clk_i, output logic q_o);
+    always_ff @(posedge clk_i) q_o <= u_sib.d_q;
+    always_ff @(posedge clk_i) q_o <= u_none.d_q; // expect: sema/unresolved-name
+    always_ff @(posedge clk_i) q_o <= u_sib; // expect: sema/unresolved-name
+endmodule
+",
+            ),
+            (
+                "parent.sv",
+                "`default_nettype none
+module sib (input logic clk_i, output logic d_o);
+    logic d_q;
+    always_ff @(posedge clk_i) d_q <= ~d_q;
+    assign d_o = d_q;
+endmodule
+module parent (input logic clk_i, output logic q_o, output logic d_o);
+    sib u_sib (.clk_i(clk_i), .d_o(d_o));
+    leaf u_leaf (.clk_i(clk_i), .q_o(q_o));
+endmodule
+",
+            ),
+        ],
+        &["sema/unresolved-name"],
+    );
+}

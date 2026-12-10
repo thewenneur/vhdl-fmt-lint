@@ -91,3 +91,74 @@ fn verilog_2005_does_not_reserve_systemverilog_keywords() {
     assert!(parse(text, Standard::Verilog2005).errors().is_empty());
     assert!(!parse(text, Standard::Sv2017).errors().is_empty());
 }
+
+/// `else if` and `? :` nest one level a branch in the tree, but a long
+/// chain of them (an address decoder, a priority mux) is not nesting.
+#[test]
+fn long_chains_are_not_too_deep() {
+    let n = 600;
+    let statements: String = (1..n)
+        .map(|i| format!("    else if (a == {i}) b = {i};\n"))
+        .collect();
+    let conditions: String = (1..n).map(|i| format!("(a == {i}) ? {i} : ")).collect();
+    let items: String = (1..n)
+        .map(|i| format!("  else if (P == {i}) assign d = {i};\n"))
+        .collect();
+    let text = format!(
+        "module m;\n  always_comb begin\n    if (a == 0) b = 0;\n{statements}    else b = 1;\n  \
+         end\n  assign c = {conditions}0;\n  if (P == 0) assign d = 0;\n{items}  else assign d = \
+         1;\nendmodule\n"
+    );
+    let parsed = check_round_trip(&text, Standard::Sv2017);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    // The tree is the one a short chain has: each `else` holds the next `if`.
+    let short = "module m; initial if (a) x = 1; else if (b) x = 2; else x = 3;\n\
+                 assign c = a ? 1 : b ? 2 : 3; endmodule\n";
+    let tree = check_round_trip(short, Standard::Sv2017).debug_tree();
+    let line = |kind: &str| {
+        tree.lines()
+            .filter(|l| l.contains(kind))
+            .collect::<Vec<_>>()
+    };
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let ifs = line("IF_STMT");
+    assert_eq!(ifs.len(), 2, "{tree}");
+    assert!(indent(ifs[1]) > indent(line("ELSE_CLAUSE")[0]), "{tree}");
+    let conditionals = line("CONDITIONAL_EXPR");
+    assert_eq!(conditionals.len(), 2, "{tree}");
+    assert!(indent(conditionals[1]) > indent(conditionals[0]), "{tree}");
+}
+
+/// Chains in the last branch of chains: the branches that are not nesting
+/// are counted together, so that the tree stays shallow enough to walk.
+#[test]
+fn chains_in_chains_are_bounded() {
+    let nest = |levels: usize| {
+        let chain: String = (1..30)
+            .map(|i| format!("else if (a == {i}) x = {i};\n"))
+            .collect();
+        let open = format!("if (a == 0) x = 0;\n{chain}else begin\n").repeat(levels);
+        format!(
+            "module m;\ninitial begin\n{open}{}end\nendmodule\n",
+            "end\n".repeat(levels)
+        )
+    };
+    let parsed = check_round_trip(&nest(30), Standard::Sv2017);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    let parsed = check_round_trip(&nest(60), Standard::Sv2017);
+    let too_deep = |e: &vfl_verilog_syntax::SyntaxError| e.message == "nesting too deep";
+    assert!(parsed.errors().iter().any(too_deep));
+}
+
+/// `for (int i = 0, j = 7; ...)` declares two variables of one type.
+#[test]
+fn for_declares_several_variables() {
+    let text = "module m; initial for (int i = 0, j = 7, byte k = 1; i < 8; i++, j--) x = j; \
+                endmodule\n";
+    let parsed = check_round_trip(text, Standard::Sv2017);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    let tree = parsed.debug_tree();
+    let count = |kind: &str| tree.lines().filter(|l| l.contains(kind)).count();
+    assert_eq!(count("LOCAL_DECL"), 2, "{tree}");
+    assert_eq!(count("DECLARATOR"), 3, "{tree}");
+}

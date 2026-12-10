@@ -889,9 +889,25 @@ pub(crate) fn expand_long_lines<L: Lang>(
         // An expression breaks only when it runs past `max_width` itself.
         // As the single index or argument in parentheses (`v(i + 1)`), only
         // when nothing else on the line can break.
+        // The column each element of the line starts at, as `column`
+        // gives it: found once, as every element of a chain asks.
+        let mut col = line.indent as usize;
+        let columns: Vec<usize> = (line.start..line.end)
+            .map(|j| {
+                if j > line.start {
+                    col += usize::from(an.space[j]);
+                }
+                let at = col;
+                col += elems[j].width();
+                at
+            })
+            .collect();
         let past_width = |id: usize| {
             let end = an.chains[id].end;
-            end >= line.end || column(line, end, elems, an, &[]) + elems[end].width() > max
+            let at = end
+                .checked_sub(line.start)
+                .map_or(line.indent as usize, |k| columns[k.min(columns.len() - 1)]);
+            end >= line.end || at + elems[end].width() > max
         };
         let chains = (line.start..line.end)
             .filter(|_| config.break_expressions)

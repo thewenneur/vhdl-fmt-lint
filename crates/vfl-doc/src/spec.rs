@@ -1669,16 +1669,17 @@ impl<'a> Ctx<'a> {
         for arch in &e.architectures {
             let arch_key = identifier_key(&arch.name);
             let mut seen = HashSet::new();
+            let objects = objects(arch, e);
             for p in arch.processes.iter().filter(|p| p.clock.is_some()) {
                 for driven in &p.drives {
                     let key = identifier_key(driven);
                     if !seen.insert(key.clone()) {
                         continue;
                     }
-                    let (ty, description, kind) = match find_object(arch, e, &key) {
-                        Some(found) => found,
-                        None => continue,
+                    let Some(&(ty, description, kind)) = objects.get(&key) else {
+                        continue;
                     };
+                    let (ty, description) = (ty.to_owned(), description.to_owned());
                     let specs = self.pick(own, claimed, |i| {
                         (i.architecture
                             .as_deref()
@@ -1853,15 +1854,29 @@ fn process_kind(p: &Process) -> Cell {
     }
 }
 
-/// The type, description and kind of the signal or port named `key`.
-fn find_object(arch: &Architecture, e: &Entity, key: &str) -> Option<(String, String, AnchorKind)> {
-    if let Some(s) = arch.signals.iter().find(|s| identifier_key(&s.name) == key) {
-        return Some((s.ty.clone(), s.description.clone(), AnchorKind::Signal));
+/// The type, description and kind of each signal and port, by key: a
+/// signal over a port, and the first of a name.
+fn objects<'e>(
+    arch: &'e Architecture,
+    e: &'e Entity,
+) -> HashMap<String, (&'e str, &'e str, AnchorKind)> {
+    let signals = (arch.signals.iter()).map(|s| {
+        (
+            &s.name,
+            (s.ty.as_str(), s.description.as_str(), AnchorKind::Signal),
+        )
+    });
+    let ports = (e.ports.iter()).map(|p| {
+        (
+            &p.name,
+            (p.ty.as_str(), p.description.as_str(), AnchorKind::Port),
+        )
+    });
+    let mut out = HashMap::new();
+    for (name, object) in signals.chain(ports) {
+        out.entry(identifier_key(name)).or_insert(object);
     }
-    e.ports
-        .iter()
-        .find(|p| identifier_key(&p.name) == key)
-        .map(|p| (p.ty.clone(), p.description.clone(), AnchorKind::Port))
+    out
 }
 
 /// When a port changes or is read.

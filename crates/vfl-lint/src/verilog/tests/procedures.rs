@@ -906,3 +906,47 @@ endmodule
         ["`q` is assigned with `<=` here and with `=` at line 3; use one kind for a variable"]
     );
 }
+
+/// A `default` that assigns nothing is never taken when the items list
+/// every value, as the fix of `style/case-others` writes it.
+#[test]
+fn an_empty_default_of_a_case_that_lists_every_value() {
+    check(
+        "module m (input logic [1:0] sel, input logic d, output logic a, b, c, e);
+    always_comb begin
+        case (sel)
+            2'd0: a = d;
+            2'd1: a = ~d;
+            2'd2: a = 1'b0;
+            2'd3: a = 1'b1;
+            default: ;
+        endcase
+    end
+    always_comb begin
+        (* full_case *)
+        case (sel)
+            2'd0: b = d;
+            2'd1: b = ~d;
+            default: ;
+        endcase
+    end
+    // Not every value: the `default` is a path.
+    always_comb begin
+        case (sel)
+            2'd0: c = d; // expect: sema/inferred-latch
+            2'd1: c = ~d;
+            2'd2: c = 1'b0;
+            default: ;
+        endcase
+    end
+    always_comb begin
+        case (sel)
+            2'd0: e = d;
+            default: e = 1'b0;
+        endcase
+    end
+endmodule
+",
+        LATCH,
+    );
+}

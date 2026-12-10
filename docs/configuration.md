@@ -1081,6 +1081,10 @@ Verilog files and packages. The extension of a file decides how it is parsed: fi
 `` `begin_keywords `` directive in a file still changes the reserved words for the part
 of the file it covers.
 
+Statements, items and expressions may nest 128 levels deep; anything deeper is the syntax
+error `nesting too deep`. The branches of an `else if` chain and of a chain of `? :` do not
+count as nesting, up to 1000 of them around one place.
+
 Compiler directives are not run as a separate pass: `` `ifdef `` / `` `ifndef `` /
 `` `elsif `` / `` `else `` pick the branch that is parsed, from the macros defined by
 `defines`, by `` `define `` in the file and in the files it includes. Included files are

@@ -456,7 +456,7 @@ client. It offers:
 - for Verilog and SystemVerilog files, with `[verilog]` `mode = "full"`: lint diagnostics with their fixes, formatting (document, range and on
   type), document symbols (modules, parameters, ports, declarations, functions, tasks,
   instances and named generate blocks), folding ranges, and semantic highlighting of the
-  names declared in the file;
+  names the file declares, imports from a package, names as `pkg::name` or instantiates;
 - code actions that insert an instantiation or a component declaration, or generate a
   testbench, from an entity or a Verilog module (the testbench action is on the entity
   declaration, or on the module header with `[verilog]` `mode = "full"`);

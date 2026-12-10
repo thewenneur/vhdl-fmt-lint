@@ -23,8 +23,7 @@ pub fn enum_members(unit: &Unit, expr: &SyntaxNode) -> Option<Vec<String>> {
         enumeration
             .children()
             .filter(|n| n.kind() == K::ENUM_MEMBER)
-            .filter_map(|m| scope::name_token(&m))
-            .map(|t| ident(&t))
+            .flat_map(|m| scope::enum_names(&m))
             .collect(),
     )
 }

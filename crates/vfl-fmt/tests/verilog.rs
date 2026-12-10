@@ -824,3 +824,42 @@ fn a_macro_stays_apart_from_the_next_token() {
     let out = vfl_fmt::format_verilog(source, &Default::default(), &Default::default()).unwrap();
     assert!(out.contains("`OP x") && out.contains("3 `OP 4"), "{out}");
 }
+
+/// A file that holds a piece of the code of the file that includes it is
+/// left as it is; a file with an error is not formatted.
+#[test]
+fn a_piece_of_another_file_is_left_as_it_is() {
+    let config = FormatConfig::default();
+    let options = Options::default();
+    for piece in [
+        "// names\nIDLE,\n   BUSY,\n",
+        "\u{feff}2'd0:   q = a;\r\ndefault: q = b;\r\n",
+        "input logic a,\n  output logic y\n",
+    ] {
+        assert_eq!(format_verilog(piece, &config, &options).unwrap(), piece);
+        let whole = 0..piece.len();
+        let edits = format_ranges_verilog(piece, std::slice::from_ref(&whole), &config, &options);
+        assert!(edits.unwrap().is_empty());
+    }
+    for broken in ["IDLE,\nBUSY, 3 +\n", "module m;\n  assign = ;\nendmodule\n"] {
+        let result = format_verilog(broken, &config, &options);
+        assert!(matches!(result, Err(FormatError::Syntax(_))), "{broken}");
+    }
+}
+
+/// An `else if` chain and a `? :` chain nest in the tree one level a
+/// branch, and are laid out like short ones.
+#[test]
+fn long_chains_are_formatted() {
+    let n = 1100;
+    let branches: String = (1..n)
+        .map(|i| format!("    else if (a == {i}) b = {i};\n"))
+        .collect();
+    let conditions: String = (1..n).map(|i| format!("(a == {i}) ? {i} :\n")).collect();
+    let text = format!(
+        "module m;\n  always_comb begin\n    if (a == 0) b = 0;\n{branches}    else b = 1;\n  \
+         end\n  assign c = {conditions}0;\nendmodule\n"
+    );
+    let out = fmt(&text);
+    assert!(out.contains("\n    else if (a == 1099) b = 1099;\n    else b = 1;\n"));
+}

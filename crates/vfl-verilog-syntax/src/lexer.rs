@@ -958,6 +958,11 @@ impl<'a> Lexer<'a> {
                 return kind;
             }
         }
+        // A byte order mark, as Windows editors and Vivado write one.
+        if self.pos == 0 && rest.starts_with('\u{feff}') {
+            self.pos += '\u{feff}'.len_utf8();
+            return WHITESPACE;
+        }
         let start = self.pos;
         self.advance_to(self.pos + 1);
         let end = self.pos;
