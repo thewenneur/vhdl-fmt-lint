@@ -4,34 +4,6 @@
 
 ### Added
 
-- **A mixed-language example**, [examples/mixed](examples/mixed/README.md): a VHDL design
-  that instantiates a SystemVerilog module, with `[verilog]` `mode = "full"`, `include_dirs`
-  and `defines`, and the documentation and specification vfl generates from it. The
-  configuration guide has a Verilog lint lesson,
-  [examples/config/lint/07-verilog](examples/config/lint/07-verilog), and
-  [docs/ai.md](docs/ai.md) a recipe and the `[verilog]` keys for assistants that write
-  `vfl.toml`.
-- **Completion in Verilog and SystemVerilog files** (with `[verilog]` `mode = "full"`):
-  after the `.` of a named connection, the ports or parameters of the module that are not
-  connected yet, VHDL entities included; after the `.` of a struct, an interface port or an
-  instance, its members; after `::`, what the package declares; after a backtick, the
-  macros and the directives; after `$`, the system tasks; elsewhere, what is visible at
-  the cursor, the keywords of the file's standard and, where an item of a module goes, the
-  modules and entities of the project, which insert a whole instantiation.
-- **Signature help and inlay hints in Verilog files**: the ports or parameters of the
-  module being instantiated, and the arguments of the function or task being called, with
-  the one being typed highlighted; the formal name before each positional connection or
-  argument, as `[lsp.inlay_hints]` has it for VHDL.
-- **The design hierarchy crosses the languages**: `vfl/hierarchy` starts from the Verilog
-  modules nothing instantiates as well, shows the instances of a module (with its named
-  generate blocks as groups) under it, whichever language instantiates which, and takes a
-  module as `top`, by its name as written where two differ only in case. Its `entities`
-  list has the modules too.
-- **Instance counts and call hierarchy in Verilog files**: the "N instances" code lens is
-  on each module and counts its instances in both languages, the call hierarchy of a
-  module lists what instantiates it and what it instantiates, and that of a function or
-  task its callers and callees.
-
 ### Changed
 
 - **Verilog and SystemVerilog support is no longer "in progress".** With `[verilog]`
@@ -120,6 +92,7 @@
   than `max_width` stays as it is: the others line up without it.
 - **Verilog constructs kept as written, such as `specify` blocks, move as one piece** when
   their first line is indented.
+
 
 ### Fixed
 

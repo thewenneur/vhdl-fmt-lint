@@ -37,7 +37,7 @@ mod fixture;
 mod hazards;
 mod widths;
 
-pub use hazards::{Device, HazardChecks, Timing, glob, glob_matches};
+pub use hazards::{Device, HazardChecks, Timing, WaitTimeout, glob, glob_matches};
 
 /// Which checks to run, with their options.
 #[derive(Debug, Clone, Copy, Default)]

@@ -583,7 +583,7 @@ pub const RULES: &[Rule] = &[
         "A testbench `wait until` or `wait on` has no timeout.",
         Info,
         Info,
-        false,
+        true,
     ),
     rule(
         codes::REDUNDANT_CONVERSION,
@@ -1540,6 +1540,7 @@ fn known_options(id: &str) -> &'static [&'static str] {
         "sema/width-mismatch" | "sema/index-range" | "sema/comparison-width" => &["generics"],
         "sema/missing-branch-assignment" => &["clocked"],
         "sema/multiple-drivers" => &["resolved"],
+        "sema/unbounded-wait" => &["timeout", "message"],
         "sema/constant-condition" => &["constants"],
         "sema/unused-subprogram" => &["public"],
         "sema/logic-depth" => &["family", "clocks", "level-delay"],

@@ -825,7 +825,7 @@ fn case_alternatives(node: &SyntaxNode) -> Vec<Branch> {
 }
 
 /// The leading whitespace of the line holding `offset`.
-fn line_indent(text: &str, offset: TextSize) -> &str {
+pub(crate) fn line_indent(text: &str, offset: TextSize) -> &str {
     let at = usize::from(offset);
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line = &text[start..];
@@ -860,7 +860,7 @@ fn line_end(text: &str, offset: TextSize) -> TextSize {
 }
 
 /// The line ending of the line holding `offset`.
-fn newline(text: &str, offset: TextSize) -> &'static str {
+pub(crate) fn newline(text: &str, offset: TextSize) -> &'static str {
     let end = usize::from(line_end(text, offset));
     if text[end..].starts_with("\r\n") {
         "\r\n"

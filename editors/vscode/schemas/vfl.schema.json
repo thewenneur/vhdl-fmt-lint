@@ -2482,6 +2482,16 @@
                         "error"
                       ],
                       "description": "The level of the rule."
+                    },
+                    "timeout": {
+                      "type": "string",
+                      "default": "5 us",
+                      "description": "The timeout its quick fix adds to the `wait`."
+                    },
+                    "message": {
+                      "type": "string",
+                      "default": "timeout waiting for {condition}",
+                      "description": "The message of the `assert` its quick fix adds after the `wait`; `{condition}` stands for what is awaited."
                     }
                   },
                   "additionalProperties": false

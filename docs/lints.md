@@ -123,7 +123,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/conversion-overflow`](#semaconversion-overflow) | warn | error |  |
 | [`sema/unused-bits`](#semaunused-bits) | info | warn |  |
 | [`sema/process-restarts`](#semaprocess-restarts) | warn | warn |  |
-| [`sema/unbounded-wait`](#semaunbounded-wait) | info | info |  |
+| [`sema/unbounded-wait`](#semaunbounded-wait) | info | info | unsafe |
 | [`sema/redundant-conversion`](#semaredundant-conversion) | info | warn | safe, unsafe |
 | [`sema/logic-depth`](#semalogic-depth) | off | off |  |
 | [`sema/swapped-association`](#semaswapped-association) | off | info |  |
@@ -1293,6 +1293,16 @@ wait until done = '1' for 1 ms;        -- then: assert done = '1' report "no don
 
 Clock edges (`wait until rising_edge(clk)`) and waits in procedures are not reported. `info`
 in every preset.
+
+The fix (unsafe: the wait now ends) adds `for 5 us` and, on the next line, an `assert` of
+the condition (`a'event or b'event` for `wait on a, b`). Both are options:
+
+```toml
+[rules]
+"sema/unbounded-wait" = { timeout = "1 ms", message = "no answer: {condition}" }
+```
+
+`{condition}` stands for what is awaited.
 
 ### `sema/redundant-conversion`
 
