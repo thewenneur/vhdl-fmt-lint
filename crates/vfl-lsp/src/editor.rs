@@ -828,6 +828,10 @@ pub fn quick_fixes(world: &mut World, path: &Path, start: usize, end: usize) -> 
             if let Some(a) = action.associate {
                 action.edits = crate::associate::edits(world, file, problem, a.ports, a.all)?;
             }
+            // The editor applies edits to this file only.
+            if action.edits.iter().any(|(f, _, _)| *f != file) {
+                return None;
+            }
             Some(QuickFix {
                 title: action.title,
                 safe: action.safe,

@@ -33,7 +33,7 @@ use vfl_sema::{Analysis, FileId};
 use vfl_syntax::green_walk::ChildTokens;
 use vfl_syntax::{GreenNode, SyntaxError, TextRange};
 
-pub use hazards::Target;
+pub use hazards::{Target, Vendor};
 pub use rules::{NAMING_KINDS, RULES, Rule, VERILOG_NAMING_KINDS};
 pub use suppress::{Suppressions, matches as rule_matches};
 /// What a Verilog design unit declares and how its names are used: the

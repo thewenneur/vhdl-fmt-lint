@@ -4387,3 +4387,94 @@ fn call_hierarchy_of_verilog_functions_and_tasks() {
     // A signal has no hierarchy.
     assert_eq!(prepare(&mut client, "mid;"), Value::Null);
 }
+
+const FSM_PKG: &str = "\
+package fsm_pkg is
+  type t_state is (idle, run, done);
+end package;
+";
+
+const FSM_TOP: &str = "\
+library ieee;
+use ieee.std_logic_1164.all;
+use work.fsm_pkg.all;
+entity fsm is
+  port (clk : in std_logic);
+end entity;
+architecture rtl of fsm is
+  signal state : t_state;
+begin
+  process (clk) begin
+    if rising_edge(clk) then
+      case state is
+        when idle => state <= run;
+        when run => state <= done;
+        when done => state <= idle;
+      end case;
+    end if;
+  end process;
+end architecture;
+";
+
+/// A project of the FSM above with `vendor_files`, and the
+/// `sema/unsafe-fsm` quick fixes on its state signal (not silencing).
+fn safe_fsm_fixes(
+    vendor_files: &[(&str, &str)],
+) -> (tempfile::TempDir, String, String, Vec<Value>) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[lint.rules]\n\"sema/unsafe-fsm\" = \"warn\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("fsm_pkg.vhd"), FSM_PKG).unwrap();
+    std::fs::write(dir.path().join("fsm.vhd"), FSM_TOP).unwrap();
+    for (name, text) in vendor_files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let top = url(&dir.path().join("fsm.vhd"));
+    let pkg = url(&dir.path().join("fsm_pkg.vhd"));
+    let mut client = Client::start(dir.path());
+    let fixes = quick_fixes(&mut client, &top, 7)
+        .into_iter()
+        .filter(|f| !f["title"].as_str().unwrap().starts_with("Ignore"))
+        .collect();
+    (dir, top, pkg, fixes)
+}
+
+#[test]
+fn quick_fixes_add_the_vendors_safe_state_attribute() {
+    const AMD: &str = "Add the AMD Vivado safe-state attribute `fsm_safe_state`";
+    const SYN: &str = "safe-state attribute `syn_encoding = \"safe\"`";
+    // An AMD project: on the signal, in this file.
+    let (_dir, top, _, fixes) =
+        safe_fsm_fixes(&[("top.xdc", "set_property PACKAGE_PIN W5 [get_ports clk]\n")]);
+    assert_eq!(fixes.len(), 1, "{fixes:#?}");
+    let amd = fix(&fixes, AMD);
+    assert_eq!(amd["isPreferred"], true);
+    assert!(apply(FSM_TOP, &amd["edit"], &top).contains(
+        "  signal state : t_state;\n  attribute fsm_safe_state : string;\n  \
+         attribute fsm_safe_state of state : signal is \"reset_state\";\nbegin"
+    ));
+
+    // An Intel project: on the type, in the package.
+    let (_dir, _, pkg, fixes) = safe_fsm_fixes(&[(
+        "top.qsf",
+        "set_global_assignment -name FAMILY \"Cyclone V\"\n",
+    )]);
+    assert_eq!(fixes.len(), 1, "{fixes:#?}");
+    let intel = fix(&fixes, &format!("Add the Intel {SYN}"));
+    assert!(apply(FSM_PKG, &intel["edit"], &pkg).contains(
+        "  type t_state is (idle, run, done);\n  attribute syn_encoding : string;\n  \
+         attribute syn_encoding of t_state : type is \"safe\";\nend package;"
+    ));
+
+    // No vendor files: both, neither preferred.
+    let (_dir, _, _, fixes) = safe_fsm_fixes(&[]);
+    assert_eq!(fixes.len(), 2, "{fixes:#?}");
+    assert_ne!(fix(&fixes, AMD)["isPreferred"], true);
+    fix(
+        &fixes,
+        &format!("Add the Intel/Lattice/Microchip/Gowin {SYN}"),
+    );
+}

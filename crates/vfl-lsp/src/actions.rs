@@ -124,6 +124,20 @@ pub(crate) fn actions(world: &World, file: FileId, start: TextSize, end: TextSiz
                 }
             }
         }
+        if d.rule == vfl_sema::extra_codes::UNSAFE_FSM && world.is_vhdl(file) {
+            fixes.extend(safe_fsm(world, file, d.range).into_iter().map(
+                |(title, preferred, edits)| Action {
+                    title,
+                    problem: index,
+                    safe: true,
+                    preferred,
+                    rename: None,
+                    silences: false,
+                    associate: None,
+                    edits,
+                },
+            ));
+        }
         if d.rule != "syntax/error" && d.rule != crate::world::TOO_LARGE {
             for (title, edit) in silence(world, file, d.range, d.rule) {
                 if silencing.iter().any(|a: &Action| a.title == title) {
@@ -144,6 +158,83 @@ pub(crate) fn actions(world: &World, file: FileId, start: TextSize, end: TextSiz
     }
     fixes.extend(silencing);
     fixes
+}
+
+/// The safe-state attributes for the state register named at `range`
+/// (`sema/unsafe-fsm`), with whether each is preferred: the one the
+/// target vendor's synthesis reads, or one per attribute when the vendor
+/// files do not tell the vendor. AMD Vivado reads `fsm_safe_state` on the
+/// signal; Quartus, Synplify (Lattice, Microchip) and Gowin read
+/// `syn_encoding` on the type, so that one goes after the type, in its
+/// file.
+fn safe_fsm(world: &World, file: FileId, range: TextRange) -> Vec<(String, bool, Edits)> {
+    use vfl_lint::Vendor;
+    let analysis = &world.analysis;
+    let Some((signal, decl)) = analysis
+        .decls()
+        .find(|(_, d)| d.file == file && d.range == range && d.kind == DeclKind::Signal)
+    else {
+        return Vec::new();
+    };
+    let Some(ty) = analysis
+        .base_type(decl.subtype.unwrap_or(signal))
+        .and_then(|t| analysis.decl(t))
+    else {
+        return Vec::new();
+    };
+    // After the declaration, on lines of its indentation.
+    let after = |file: FileId, full: TextRange, lines: [String; 2]| {
+        let text = world.doc(file).text;
+        let end = usize::from(full.end());
+        let line = text[..end].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = text[line..]
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .collect();
+        let inserted: String = lines.iter().map(|l| format!("\n{indent}{l}")).collect();
+        vec![(file, TextRange::empty(full.end()), inserted)]
+    };
+    let amd = || {
+        after(
+            file,
+            decl.full_range,
+            [
+                "attribute fsm_safe_state : string;".to_string(),
+                format!(
+                    "attribute fsm_safe_state of {} : signal is \"reset_state\";",
+                    decl.spelling
+                ),
+            ],
+        )
+    };
+    let synplify = || {
+        after(
+            ty.file,
+            ty.full_range,
+            [
+                "attribute syn_encoding : string;".to_string(),
+                format!(
+                    "attribute syn_encoding of {} : type is \"safe\";",
+                    ty.spelling
+                ),
+            ],
+        )
+    };
+    let amd_title = "Add the AMD Vivado safe-state attribute `fsm_safe_state`";
+    let synplify_title =
+        |who: &str| format!("Add the {who} safe-state attribute `syn_encoding = \"safe\"`");
+    match world.target().and_then(|t| t.vendor) {
+        Some(Vendor::Amd) => vec![(amd_title.to_string(), true, amd())],
+        Some(vendor) => vec![(synplify_title(vendor.name()), true, synplify())],
+        None => vec![
+            (amd_title.to_string(), false, amd()),
+            (
+                synplify_title("Intel/Lattice/Microchip/Gowin"),
+                false,
+                synplify(),
+            ),
+        ],
+    }
 }
 
 /// `use` clauses that would make the name at `range` visible: one per
