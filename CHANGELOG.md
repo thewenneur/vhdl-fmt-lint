@@ -320,6 +320,10 @@
 
 ### Fixed
 
+- The **Ignore in this file** quick fix no longer writes above the file header: it adds the
+  rule to the header's `vfl-ignore-file` comment if there is one, else goes just after the
+  header. `[lint] ignore_file_zone`, a pattern, names a zone of the header for these
+  comments: they go on their own line below it.
 - **An expression of thousands of terms no longer crashes vfl**: a long chain of binary
   operators (a few nested macros can make one) overflowed the stack in `vfl lint` and the
   language server. One macro use now expands to 64 KiB of code at most and is left as written

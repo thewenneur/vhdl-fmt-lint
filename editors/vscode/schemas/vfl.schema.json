@@ -7033,6 +7033,11 @@
         "baseline": {
           "description": "A baseline file, relative to the project root, written by `vfl lint --write-baseline`: `vfl lint` does not report the findings it lists (see cli.md). `--baseline` overrides it.",
           "type": "string"
+        },
+        "ignore_file_zone": {
+          "description": "A regular expression. The first file-header comment that matches it is where the Ignore in this file quick fix writes its vfl-ignore-file comment, on a line of its own below it. Example: '(?i)waivers:'.",
+          "type": "string",
+          "format": "regex"
         }
       },
       "additionalProperties": false
