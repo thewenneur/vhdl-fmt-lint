@@ -86,8 +86,14 @@ fuzz_target!(|data: &[u8]| {
             .filter(|d| d.file as usize == i)
             .filter_map(|d| d.fix.as_ref());
         let (fixed, _) = apply_fixes(text, fixes);
-        if verilog[j].errors().is_empty() {
-            let standard = vfl_verilog_syntax::Standard::Sv2017;
+        // A file that is a piece of another is parsed as that piece, so
+        // the text is compared with itself parsed as a whole file.
+        let standard = vfl_verilog_syntax::Standard::Sv2017;
+        if verilog[j].errors().is_empty()
+            && vfl_verilog_syntax::parse(text, standard)
+                .errors()
+                .is_empty()
+        {
             let errors = vfl_verilog_syntax::parse(&fixed, standard)
                 .errors()
                 .to_vec();
