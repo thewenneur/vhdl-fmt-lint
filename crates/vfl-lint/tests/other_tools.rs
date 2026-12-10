@@ -947,5 +947,8 @@ end architecture;
     let count = |others: &str| findings(&fsm(others), &["sema/unsafe-fsm"]).len();
     assert_eq!(count("when others => state <= idle;"), 0);
     assert_eq!(count("when others => null;"), 1);
-    assert_eq!(count("when done => state <= idle; when spare => state <= idle;"), 1);
+    assert_eq!(
+        count("when done => state <= idle; when spare => state <= idle;"),
+        1
+    );
 }
