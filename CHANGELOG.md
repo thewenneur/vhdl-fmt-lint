@@ -4,6 +4,9 @@
 
 ### Added
 
+- Quick fix for `sema/unbounded-wait`: adds `for 5 us` to the `wait` and an `assert` of
+  its condition on the next line. Options `timeout` and `message` (`{condition}` stands
+  for what is awaited): `"sema/unbounded-wait" = { timeout = "1 ms", message = "..." }`.
 ### Changed
 
 - **Verilog and SystemVerilog support is no longer "in progress".** With `[verilog]`
