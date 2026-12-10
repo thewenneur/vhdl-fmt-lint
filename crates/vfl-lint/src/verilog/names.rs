@@ -515,7 +515,7 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
                 Some((
                     codes::UNUSED_SUBPROGRAM,
                     format!("{what} `{}` is never called", decl.name),
-                    None,
+                    whole_removal(unit, decl, &[K::FUNCTION_DECL, K::TASK_DECL]),
                 ))
             }
             // The names of an enumeration are used without its type.
@@ -529,7 +529,7 @@ fn usage(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
                     (
                         UNUSED_TYPE,
                         format!("type `{}` is never used", decl.name),
-                        None,
+                        whole_removal(unit, decl, &[K::TYPEDEF_DECL]),
                     )
                 })
             }
@@ -638,8 +638,20 @@ fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
     {
         return None;
     }
+    remove_node(unit, &declaration, &decl.name)
+}
+
+/// Removing the whole declaration of `decl`: its nearest ancestor (or
+/// itself) of one of `kinds`.
+fn whole_removal(unit: &Unit, decl: &Decl, kinds: &[K]) -> Option<Fix> {
+    let declaration = decl.node.ancestors().find(|n| kinds.contains(&n.kind()))?;
+    remove_node(unit, &declaration, &decl.name)
+}
+
+/// Removing `declaration`: the whole lines, if nothing else is on them.
+fn remove_node(unit: &Unit, declaration: &SyntaxNode, name: &str) -> Option<Fix> {
     let text = unit.ctx.text;
-    let range = super::trimmed_range(&declaration);
+    let range = super::trimmed_range(declaration);
     let start = usize::from(range.start());
     let end = usize::from(range.end());
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
@@ -654,7 +666,7 @@ fn removal(unit: &Unit, decl: &Decl) -> Option<Fix> {
         range
     };
     Some(Fix {
-        title: format!("Remove `{}`", decl.name),
+        title: format!("Remove `{name}`"),
         edits: vec![Edit {
             range: removed,
             text: String::new(),

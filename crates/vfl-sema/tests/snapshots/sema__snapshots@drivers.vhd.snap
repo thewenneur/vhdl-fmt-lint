@@ -1,13 +1,12 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
-assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/drivers.vhd
 ---
 leaf.vhd: work
 drivers.vhd: work
 loops.vhd: work
-drivers.vhd:9:5: sema/inout-port: inout port `bus_io` is never read, so it could be `out`
+drivers.vhd:9:5: sema/inout-port: inout port `bus_io` is never read, so it could be `out` [fix: Change the mode to `out`]
 drivers.vhd:18:10: sema/unread-signal: signal `flag` is assigned but never read [fix: Remove `flag` and its assignments]
 drivers.vhd:19:10: sema/unread-signal: signal `both` is assigned but never read [fix: Remove `both` and its assignments]
 drivers.vhd:21:10: sema/unread-signal: signal `v` is assigned but never read [fix: Remove `v` and its assignments]
@@ -22,5 +21,5 @@ drivers.vhd:51:3: sema/multiple-drivers: `w` is also driven by the statement at 
 loops.vhd:18:3: sema/combinational-loop: combinational loop with no register on the way: `x1` -> `x2` -> `x3` -> `x1`
 loops.vhd:23:3: sema/combinational-loop: combinational loop: `s` depends on itself with no register on the way
 loops.vhd:49:7: sema/combinational-loop: combinational loop with no register on the way: `p` -> `q` -> `p`
-loops.vhd:14:36: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset
-loops.vhd:42:26: sema/synthesis-delay: synthesis ignores `after` delays: simulation and hardware differ
+loops.vhd:14:36: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+loops.vhd:42:26: sema/synthesis-delay: synthesis ignores `after` delays: simulation and hardware differ [fix: Remove the delay]

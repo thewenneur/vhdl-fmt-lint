@@ -4,6 +4,18 @@
 
 ### Added
 
+- Quick fixes (and `vfl lint --fix` fixes) for 32 more rules: `style/multiple-declarations`,
+  `style/operator-precedence`, `style/literal-form`, `style/range-direction`,
+  `style/unknown-pragma`, `style/missing-label`, `style/process-label`,
+  `style/association-order`, `style/deprecated-package`, `sema/impure-function`,
+  `sema/swapped-association`, `sema/broken-sequence`, `sema/unreachable-branch`,
+  `sema/unreachable-code`, `sema/process-restarts`, `sema/synthesis-delay`,
+  `sema/synthesis-initial-value`, `sema/unused-subprogram`, `sema/inout-port`,
+  `sema/unneeded-others`, `sema/superfluous-reset`, `sema/missing-wait`,
+  `sema/duplicate-choice`, `sema/init-reset-mismatch`, `doc/stale-reference`,
+  `verilog/casex`, `verilog/default-nettype`, `verilog/unused-type`,
+  `vendor/misspelled-name`, `vendor/unknown-command`, `vendor/unknown-option` and
+  `vendor/duplicate-assignment`. docs/lints.md says what each fix does and whether it is safe.
 - Quick fix for `sema/unsafe-fsm`: adds the safe-state attribute of the project's FPGA
   vendor, told by its vendor files (`fsm_safe_state` for AMD, `syn_encoding = "safe"` for
   Intel, Lattice, Microchip and Gowin; both when unknown). The rule now also sees the

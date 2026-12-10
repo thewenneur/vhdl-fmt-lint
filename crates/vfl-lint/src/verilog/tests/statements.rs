@@ -513,3 +513,61 @@ endmodule
         ]
     );
 }
+
+#[test]
+fn casex_fix_writes_casez_with_question_marks() {
+    let text = "module m(input [1:0] op, output reg y);
+  always @* begin
+    casex (op)
+      2'b1x: y = 1;
+      default: y = 0;
+    endcase
+  end
+endmodule
+";
+    assert_eq!(
+        fixed(text, "verilog/casex"),
+        text.replace("casex", "casez").replace("2'b1x", "2'b1?")
+    );
+}
+
+#[test]
+fn default_nettype_and_unused_declarations_are_fixed() {
+    let text = "module m(input a, output y);\n  assign y = a;\nendmodule\n";
+    assert_eq!(
+        fixed(text, "verilog/default-nettype"),
+        format!("`default_nettype none\n{text}")
+    );
+    let text = "module m(input a, output y);
+  typedef logic [3:0] nibble_t;
+  function automatic logic inv(input logic x);
+    return ~x;
+  endfunction
+  assign y = a;
+endmodule
+";
+    assert_eq!(
+        fixed(text, "verilog/unused-type"),
+        text.replace("  typedef logic [3:0] nibble_t;\n", "")
+    );
+    assert_eq!(
+        fixed(text, "sema/unused-subprogram"),
+        text.replace(
+            "  function automatic logic inv(input logic x);\n    return ~x;\n  endfunction\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn delays_and_initial_values_are_removed() {
+    let text = "module m(input clk, input d, output reg q);\n  always_ff @(posedge clk) q <= #1 d;\nendmodule\n";
+    assert_eq!(fixed(text, "sema/synthesis-delay"), text.replace("#1 ", ""));
+    let text = "module m(input clk, input d, output y);\n  assign #1 y = d;\nendmodule\n";
+    assert_eq!(fixed(text, "sema/synthesis-delay"), text.replace("#1 ", ""));
+    let text = "module m(input clk, input d, output y);\n  logic r = 1'b0;\n  always_ff @(posedge clk) r <= d;\n  assign y = r;\nendmodule\n";
+    assert_eq!(
+        fixed(text, "sema/synthesis-initial-value"),
+        text.replace(" = 1'b0", "")
+    );
+}

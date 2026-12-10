@@ -88,45 +88,45 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/missing-branch-assignment`](#semamissing-branch-assignment) | warn | error | safe, unsafe |
 | [`sema/clock-domain-crossing`](#semaclock-domain-crossing) | info | warn | |
 | [`sema/open-input`](#semaopen-input) | warn | error | |
-| [`sema/inout-port`](#semainout-port) | info | warn | |
+| [`sema/inout-port`](#semainout-port) | info | warn | unsafe |
 | [`sema/missing-reset`](#semamissing-reset) | info | warn | |
 | [`sema/mixed-reset`](#semamixed-reset) | warn | warn | |
 | [`sema/reset-polarity`](#semareset-polarity) | warn | error | |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state) | warn | warn | |
 | [`sema/fsm-stuck-state`](#semafsm-stuck-state) | info | warn | |
 | [`sema/incomplete-case`](#semaincomplete-case) | error | error | unsafe |
-| [`sema/duplicate-choice`](#semaduplicate-choice) | error | error | |
+| [`sema/duplicate-choice`](#semaduplicate-choice) | error | error | safe |
 | [`sema/multiple-drivers`](#semamultiple-drivers) | warn | error | |
 | [`sema/combinational-loop`](#semacombinational-loop) | warn | error | |
 | [`sema/index-range`](#semaindex-range) | warn | error | |
 | [`sema/value-range`](#semavalue-range) | warn | error | |
-| [`sema/unreachable-code`](#semaunreachable-code) | warn | warn | |
+| [`sema/unreachable-code`](#semaunreachable-code) | warn | warn | unsafe |
 | [`sema/constant-condition`](#semaconstant-condition) | info | warn | |
-| [`sema/unused-subprogram`](#semaunused-subprogram) | warn | warn | |
+| [`sema/unused-subprogram`](#semaunused-subprogram) | warn | warn | unsafe |
 | [`sema/comparison-width`](#semacomparison-width) | warn | error | |
-| [`sema/synthesis-delay`](#semasynthesis-delay) | off | warn | |
+| [`sema/synthesis-delay`](#semasynthesis-delay) | off | warn | unsafe |
 | [`sema/synthesis-file-io`](#semasynthesis-file-io) | off | warn | |
 | [`sema/synthesis-loop`](#semasynthesis-loop) | off | warn | |
-| [`sema/synthesis-initial-value`](#semasynthesis-initial-value) | off | info | |
+| [`sema/synthesis-initial-value`](#semasynthesis-initial-value) | off | info | unsafe |
 | [`sema/synthesis-real-port`](#semasynthesis-real-port) | off | warn | |
 | [`sema/integer-overflow`](#semainteger-overflow) | warn | error |  |
 | [`sema/dont-care-compare`](#semadont-care-compare) | warn | error | unsafe |
 | [`sema/latency-mismatch`](#semalatency-mismatch) | info | warn |  |
 | [`sema/handshake`](#semahandshake) | warn | warn |  |
 | [`sema/power-of-two-wrap`](#semapower-of-two-wrap) | info | warn |  |
-| [`sema/init-reset-mismatch`](#semainit-reset-mismatch) | warn | warn |  |
-| [`sema/broken-sequence`](#semabroken-sequence) | warn | warn |  |
-| [`sema/unreachable-branch`](#semaunreachable-branch) | error | error |  |
+| [`sema/init-reset-mismatch`](#semainit-reset-mismatch) | warn | warn | unsafe |
+| [`sema/broken-sequence`](#semabroken-sequence) | warn | warn | unsafe |
+| [`sema/unreachable-branch`](#semaunreachable-branch) | error | error | unsafe |
 | [`sema/branch-clone`](#semabranch-clone) | info | warn |  |
 | [`sema/signed-resize`](#semasigned-resize) | warn | warn |  |
 | [`sema/signed-logical-shift`](#semasigned-logical-shift) | warn | error | unsafe |
 | [`sema/conversion-overflow`](#semaconversion-overflow) | warn | error |  |
 | [`sema/unused-bits`](#semaunused-bits) | info | warn |  |
-| [`sema/process-restarts`](#semaprocess-restarts) | warn | warn |  |
+| [`sema/process-restarts`](#semaprocess-restarts) | warn | warn | unsafe |
 | [`sema/unbounded-wait`](#semaunbounded-wait) | info | info | unsafe |
 | [`sema/redundant-conversion`](#semaredundant-conversion) | info | warn | safe, unsafe |
 | [`sema/logic-depth`](#semalogic-depth) | off | off |  |
-| [`sema/swapped-association`](#semaswapped-association) | off | info |  |
+| [`sema/swapped-association`](#semaswapped-association) | off | info | unsafe |
 | [`sema/expensive-operator`](#semaexpensive-operator) | info | warn |  |
 | [`sema/ambiguous-call`](#semaambiguous-call) | error | error |  |
 | [`sema/assignment-kind`](#semaassignment-kind) | error | error | safe |
@@ -142,13 +142,13 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
-| [`sema/impure-function`](#semaimpure-function) | error | error |  |
+| [`sema/impure-function`](#semaimpure-function) | error | error | safe |
 | [`sema/infinite-loop`](#semainfinite-loop) | warn | error |  |
 | [`sema/internal-tristate`](#semainternal-tristate) | warn | warn |  |
 | [`sema/metavalue-assignment`](#semametavalue-assignment) | off | info |  |
 | [`sema/misplaced-statement`](#semamisplaced-statement) | error | error |  |
 | [`sema/missing-body`](#semamissing-body) | error | error |  |
-| [`sema/missing-wait`](#semamissing-wait) | error | error |  |
+| [`sema/missing-wait`](#semamissing-wait) | error | error | unsafe |
 | [`sema/mixed-clock-edges`](#semamixed-clock-edges) | warn | warn |  |
 | [`sema/mode-view`](#semamode-view) | error | error |  |
 | [`sema/multi-bit-synchronizer`](#semamulti-bit-synchronizer) | warn | warn |  |
@@ -162,9 +162,9 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/standard-feature`](#semastandard-feature) | error | error |  |
 | [`sema/state-type`](#semastate-type) | off | info |  |
 | [`sema/static-condition`](#semastatic-condition) | info | warn |  |
-| [`sema/superfluous-reset`](#semasuperfluous-reset) | info | warn |  |
+| [`sema/superfluous-reset`](#semasuperfluous-reset) | info | warn | unsafe |
 | [`sema/unconstrained-integer`](#semaunconstrained-integer) | info | warn |  |
-| [`sema/unneeded-others`](#semaunneeded-others) | off | off |  |
+| [`sema/unneeded-others`](#semaunneeded-others) | off | off | unsafe |
 | [`sema/unregistered-output`](#semaunregistered-output) | off | info |  |
 | [`sema/unsafe-fsm`](#semaunsafe-fsm) | off | info |  |
 | [`sema/wait-in-sensitized-process`](#semawait-in-sensitized-process) | error | error |  |
@@ -174,14 +174,14 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`verilog/multiple-drivers`](#verilogmultiple-drivers) | warn | error | |
 | [`verilog/implicit-net`](#verilogimplicit-net) | warn | error | |
 | [`verilog/unknown-module`](#verilogunknown-module) | info | warn | |
-| [`verilog/unused-type`](#verilogunused-type) | off | warn | |
+| [`verilog/unused-type`](#verilogunused-type) | off | warn | unsafe |
 | [`verilog/unconnected-input`](#verilogunconnected-input) | off | warn | |
-| [`verilog/default-nettype`](#verilogdefault-nettype) | off | warn | |
+| [`verilog/default-nettype`](#verilogdefault-nettype) | off | warn | unsafe |
 | [`verilog/missing-include`](#verilogmissing-include) | warn | error | |
 | [`verilog/undefined-macro`](#verilogundefined-macro) | warn | error | |
 | [`verilog/unchecked-names`](#verilogunchecked-names) | info | warn | |
 | [`verilog/case-default`](#verilogcase-default) | off | warn | |
-| [`verilog/casex`](#verilogcasex) | off | warn |  |
+| [`verilog/casex`](#verilogcasex) | off | warn | unsafe |
 | [`verilog/defparam`](#verilogdefparam) | off | warn |  |
 | [`verilog/empty-statement`](#verilogempty-statement) | off | warn | safe |
 | [`style/no-buffer-ports`](#styleno-buffer-ports) | warn | warn | unsafe |
@@ -190,7 +190,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`style/trailing-whitespace`](#styletrailing-whitespace) | off | warn | safe |
 | [`style/tabs`](#styletabs) | off | warn | safe |
 | [`style/case-others`](#stylecase-others) | warn | warn | safe |
-| [`style/process-label`](#styleprocess-label) | off | warn | |
+| [`style/process-label`](#styleprocess-label) | off | warn | safe |
 | [`style/positional-association`](#stylepositional-association) | off | warn | safe |
 | [`style/clock-edge`](#styleclock-edge) | off | warn | unsafe |
 | [`style/file-name`](#stylefile-name) | off | warn | |
@@ -203,28 +203,28 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`style/port-order`](#styleport-order) | off | info | |
 | [`style/process-all`](#styleprocess-all) | off | info | unsafe |
 | [`style/shared-variable`](#styleshared-variable) | off | warn | |
-| [`style/association-order`](#styleassociation-order) | off | info |  |
-| [`style/deprecated-package`](#styledeprecated-package) | warn | warn |  |
-| [`style/literal-form`](#styleliteral-form) | warn | error |  |
-| [`style/missing-label`](#stylemissing-label) | off | info |  |
-| [`style/multiple-declarations`](#stylemultiple-declarations) | off | info |  |
+| [`style/association-order`](#styleassociation-order) | off | info | safe |
+| [`style/deprecated-package`](#styledeprecated-package) | warn | warn | safe |
+| [`style/literal-form`](#styleliteral-form) | warn | error | safe, unsafe |
+| [`style/missing-label`](#stylemissing-label) | off | info | safe |
+| [`style/multiple-declarations`](#stylemultiple-declarations) | off | info | safe |
 | [`style/nested-comment`](#stylenested-comment) | warn | warn |  |
 | [`style/nesting-depth`](#stylenesting-depth) | off | warn |  |
-| [`style/operator-precedence`](#styleoperator-precedence) | info | warn |  |
+| [`style/operator-precedence`](#styleoperator-precedence) | info | warn | safe |
 | [`style/prohibited`](#styleprohibited) | off | off |  |
-| [`style/range-direction`](#stylerange-direction) | off | info |  |
+| [`style/range-direction`](#stylerange-direction) | off | info | unsafe |
 | [`style/reserved-word`](#stylereserved-word) | info | warn |  |
 | [`style/secondary-unit-file`](#stylesecondary-unit-file) | off | info |  |
-| [`style/unknown-pragma`](#styleunknown-pragma) | warn | warn |  |
+| [`style/unknown-pragma`](#styleunknown-pragma) | warn | warn | unsafe |
 | [`style/unneeded-library`](#styleunneeded-library) | warn | warn | safe |
-| [`doc/stale-reference`](#docstale-reference) | info | warn |  |
+| [`doc/stale-reference`](#docstale-reference) | info | warn | safe |
 | [`vendor/syntax`](#vendorsyntax) | error | error | |
-| [`vendor/unknown-command`](#vendorunknown-command) | warn | warn | |
-| [`vendor/unknown-option`](#vendorunknown-option) | warn | error | |
-| [`vendor/misspelled-name`](#vendormisspelled-name) | warn | error | |
+| [`vendor/unknown-command`](#vendorunknown-command) | warn | warn | unsafe |
+| [`vendor/unknown-option`](#vendorunknown-option) | warn | error | unsafe |
+| [`vendor/misspelled-name`](#vendormisspelled-name) | warn | error | unsafe |
 | [`vendor/missing-argument`](#vendormissing-argument) | error | error | |
 | [`vendor/missing-file`](#vendormissing-file) | error | error | |
-| [`vendor/duplicate-assignment`](#vendorduplicate-assignment) | warn | warn | |
+| [`vendor/duplicate-assignment`](#vendorduplicate-assignment) | warn | warn | safe |
 | [`vendor/pin-conflict`](#vendorpin-conflict) | error | error | |
 | [`vendor/unknown-port`](#vendorunknown-port) | info | warn | |
 | [`vendor/inference`](#vendorinference) | warn | warn |  |
@@ -637,6 +637,8 @@ An `inout` port passed to an instance's `inout` port counts as both read and dri
 Entities without an architecture in the project are skipped. `info` in `recommended`,
 `warn` in `strict`.
 
+Fix (unsafe, a port declared alone): changes the mode to `in` or `out`. Component declarations of the entity keep `inout` until changed too.
+
 ### `sema/missing-reset`
 
 A clocked process with a reset assigns a register that the reset branch does not. While
@@ -793,6 +795,8 @@ case n is              -- n : integer range 0 to 3
 end case;
 ```
 
+Fix (safe, a choice wholly covered by an earlier one, among other choices of its alternative): removes it and its `|`.
+
 ### `sema/multiple-drivers`
 
 A signal, or an overlapping part of it, is driven by more than one statement of an
@@ -930,6 +934,8 @@ end if;
 Only the first unreachable statement of a sequence is reported. Files with syntax errors are
 not checked. `warn` in every preset.
 
+Fix (unsafe): removes the statements that are never reached, up to the end of their list.
+
 ### `sema/constant-condition`
 
 A condition of an `if` or `elsif`, or of a conditional assignment (`when`), is the literal
@@ -970,6 +976,8 @@ every Verilog file of the project.
 | `public` | boolean | `false` |
 
 `warn` in every preset.
+
+Fix (unsafe): removes the subprogram, its declaration and its body when they are in the same unit. A subprogram of a package, whose body is in the package body, has no fix. In Verilog, removes the function or task.
 
 ### `sema/comparison-width`
 
@@ -1018,6 +1026,8 @@ rules = ["sema/synthesis-delay", "sema/synthesis-file-io", "sema/synthesis-loop"
 
 `off` in `recommended`, `warn` in `strict`.
 
+Fix (unsafe, `after` delays and Verilog `#` delays): removes the delay. Simulation then matches the hardware.
+
 ### `sema/synthesis-file-io`
 
 A process in RTL declares a file, or uses a file object or `std.textio` (`line`,
@@ -1039,6 +1049,8 @@ A signal in RTL has an initial value. Most FPGA tools load it into the registers
 configuration, but ASIC flows and some FPGA families ignore it, so a design that relies on it
 needs a reset instead. Off in `recommended`, as FPGA designs often rely on initial values;
 `info` in `strict`.
+
+Fix (unsafe, initial values in declarations): removes the initial value.
 
 ### `sema/synthesis-real-port`
 
@@ -1164,6 +1176,8 @@ if rst = '1' then state <= WAIT_CFG;   -- after configuration IDLE, after a rese
 Values are compared as values where it is simple: `x"00"`, `"0000"` and `(others => '0')`
 are the same. Testbenches are skipped. Computed on demand. `warn` in every preset.
 
+Fix (unsafe, VHDL): gives the signal its reset value as initial value.
+
 ### `sema/broken-sequence`
 
 In a run of neighboring assignments `t(i) <= s(j)`, or of named associations `fi => s(j)`
@@ -1180,6 +1194,8 @@ q(3) <= d(3);
 At least three elements must agree, so short runs and deliberate permutations are left
 alone. `warn` in every preset.
 
+Fix (unsafe): writes the index the pattern expects.
+
 ### `sema/unreachable-branch`
 
 An `elsif` whose condition repeats an earlier one of the same `if`: its branch never runs,
@@ -1192,6 +1208,8 @@ elsif sel = "00" then y <= c;   -- never runs
 ```
 
 Conditions are compared as written, case and spacing aside. `error` in every preset.
+
+Fix (unsafe): removes the `elsif` branch that never runs.
 
 ### `sema/branch-clone`
 
@@ -1284,6 +1302,8 @@ end process;   -- plays the reset and the frame again, forever
 A clock generator (assignments to one signal, ending with a `wait for`) restarts on purpose
 and is not reported. `warn` in every preset.
 
+Fix (unsafe): adds `wait;` after the last statement.
+
 ### `sema/unbounded-wait`
 
 In a testbench (an architecture of an entity without ports), a `wait until` or `wait on`
@@ -1373,6 +1393,8 @@ port map (din_a => s_din_b, din_b => s_din_a)
 
 Crossed connections are sometimes intended (`tx => rx_line`), hence a note, off in
 `recommended`, `info` in `strict`.
+
+Fix (unsafe): swaps the two actuals.
 
 ### `sema/expensive-operator`
 
@@ -1473,6 +1495,8 @@ A pure function uses a signal, variable or file declared outside it, or calls an
 
 Calls of functions declared `impure` are reported too.
 
+Fix (safe): declares the function `impure`, in its body and in its declaration when that is in the same file. A function declared in another file has no fix: the two must agree.
+
 ### `sema/infinite-loop`
 
 A loop without `while` or `for` is empty, or has no `exit`, `return` or `wait` and never ends.
@@ -1506,6 +1530,8 @@ Only packages of the project are checked; a package of a library outside the pro
 A process has neither a sensitivity list nor a `wait`, so simulation loops forever at time 0.
 
 A process that calls a procedure is not reported, since the procedure may wait.
+
+Fix (unsafe, VHDL-2008 and later): makes it `process (all)`, the combinational process it most often is.
 
 ### `sema/mixed-clock-edges`
 
@@ -1585,6 +1611,8 @@ A signal is reset but never assigned on the clock edge.
 
 Signals assigned elsewhere too are left to [`sema/multiple-drivers`](#semamultiple-drivers).
 
+Fix (unsafe): removes the assignment in the reset branch. The signal then keeps its initial value.
+
 ### `sema/unconstrained-integer`
 
 A signal or port of RTL code is an integer without a range, which synthesis makes 32 bits wide.
@@ -1596,6 +1624,8 @@ Generics, constants, loop parameters and testbenches are not checked.
 A `case` has `when others` though its choices cover every value.
 
 Only enumeration selectors. Many guidelines want `when others` in every `case`, so the rule is off in both presets.
+
+Fix (unsafe): removes the `when others` alternative.
 
 ### `sema/unregistered-output`
 
@@ -1766,6 +1796,8 @@ is not reported, nor is a type with `unused` in its name, a type of a package or
 interface (other files may use it), or a type of a module that includes a file in its body
 or has a macro that is not expanded where a declaration goes: either may name the type.
 
+Fix (unsafe): removes the `typedef`, with its lines.
+
 ### `verilog/unconnected-input`
 
 An instance of a module of the project leaves an input port unconnected: the port is not
@@ -1782,6 +1814,8 @@ leaf u2 (.d(d), .q(q2));    // input port `en` of `leaf` is not connected
 A file declares a module without `` `default_nettype none `` in effect, so a name nothing
 declares becomes an implicit wire instead of an error. Each such module is reported, at its
 keyword. The directive is in effect from where it appears to the next `` `default_nettype ``.
+
+Fix (unsafe): adds `` `default_nettype none `` on the line before the module. A name the code leaves undeclared no longer compiles.
 
 ### `verilog/missing-include`
 
@@ -1831,6 +1865,8 @@ A `casex` statement. It takes an `x` or a `z` as matching anything, in its items
 selector alike: a selector that is unknown in simulation takes the first item, and the
 simulation shows a value the hardware may not have. `casez` with `?` in the items says the
 same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
+
+Fix (unsafe): writes `casez`, with the `x` digits of the items written `?`. The items match as before; an unknown selector no longer matches.
 
 ### `verilog/defparam`
 
@@ -1910,6 +1946,8 @@ reported again, so a safe fix cannot hide that error.
 ### `style/process-label`
 
 A process has no label. Labels name processes in simulators and synthesis reports.
+
+Fix (safe): adds a label named after the first signal the process assigns (`count_proc`), or `process_<line>`, with `_` added while the file uses the name.
 
 ### `style/positional-association`
 
@@ -2054,9 +2092,13 @@ defines, in a VHDL file or in a comment of a Verilog one. The tags are those of
 
 `info` in `recommended`, `warn` in `strict`.
 
+Fix (safe, header lines): writes the name of the file, with or without its extension as written, or of the first unit of the file.
+
 ### `style/association-order`
 
 Named associations are not in the order of the declarations. `info` in `strict`.
+
+Fix (safe, when every association is named): puts the associations in the order of the declarations, keeping the layout of the list.
 
 ### `style/deprecated-package`
 
@@ -2064,11 +2106,15 @@ A use clause names a deprecated or non-IEEE package of the `ieee` library, or on
 
 `std_logic_textio` (deprecated by VHDL-2008), `std_logic_misc`, and the VHDL-2008 packages (`numeric_std_unsigned`, `fixed_pkg`, `float_pkg`, …) before VHDL-2008. `std_logic_arith` and its siblings are [`style/no-std-logic-arith`](#styleno-std-logic-arith)'s.
 
+Fix (safe, `std_logic_textio` only): removes it from the use clause, or the whole clause.
+
 ### `style/literal-form`
 
 An integer literal has a negative exponent, or a range is in parentheses.
 
 `1e-3` is not an integer literal; `(0 to 7)` where a range is expected is an aggregate in some tools.
+
+Fix: removes the parentheses around a range (safe), or writes the literal as a real one, `1.0e-3` (unsafe: its type changes).
 
 ### `style/missing-label`
 
@@ -2078,11 +2124,15 @@ A statement of a kind the `statements` option lists has no label. `info` in `str
 |--------|------|---------|
 | `statements` | list of `"loop"`, `"if"`, `"case"` | `["loop"]` |
 
+Fix (safe): adds a label: `i_loop` for `for i in`, `state_case` for `case state is`, otherwise the statement and its line (`if_14`), with `_` added while the file uses the name.
+
 ### `style/multiple-declarations`
 
 A declaration declares several objects. `info` in `strict`.
 
 For example `signal a, b : bit;`.
+
+Fix (safe): writes one declaration per name, each on its own line.
 
 ### `style/nested-comment`
 
@@ -2101,6 +2151,8 @@ Statements are nested deeper than `max` (5). `warn` in `strict`.
 An operator's precedence differs from what the expression suggests: `not a = b`, `a sll n + 1`.
 
 `not a = b` is `(not a) = b`; `a sll n + 1` is `a sll (n + 1)`.
+
+Fix (safe): adds the parentheses that show what the expression already computes: `(not a) = b`, `a sll (n + 1)`.
 
 ### `style/prohibited`
 
@@ -2123,6 +2175,8 @@ A vector's range goes in the other direction than the project's (`downto` by def
 |--------|------|---------|
 | `direction` | `"to"` or `"downto"` | `"downto"` |
 
+Fix (unsafe): writes the range the other way, `7 downto 0` for `0 to 7`. The bits are numbered the other way, so literals, slices and indexes of the object change meaning.
+
 ### `style/reserved-word`
 
 A name is a reserved word of a later VHDL standard, or an entity or port name is a SystemVerilog keyword.
@@ -2138,6 +2192,8 @@ An architecture or package body is away from its primary unit, in a file whose n
 A `-- synthesis` or `-- pragma` comment has a directive tools do not know.
 
 Comments starting with `pragma`, `synthesis`, `synopsys`, `rtl_synthesis`, `exemplar` or `cadence` are checked; a word that looks like a directive (with `_`, or ending in `on` or `off`) and is not one of the Synopsys, Cadence and vendor directives is reported, with the nearest known one.
+
+Fix (unsafe, when a known directive is one or two letters away): writes that directive. Tools then act on it.
 
 ### `style/unneeded-library`
 
@@ -2188,6 +2244,8 @@ the `strict` option, which also reports the unknown commands that are not near m
 |--------|------|---------|
 | `strict` | boolean | `false` |
 
+Fix (unsafe, when a known command is close): writes that command.
+
 ### `vendor/unknown-option`
 
 A command is passed an option it does not take, such as `-nmae` for `-name`. Checked for the
@@ -2195,6 +2253,8 @@ Quartus assignment commands and the main SDC commands (`create_clock`,
 `create_generated_clock`, `set_false_path`, `set_multicycle_path`, `set_max_delay`,
 `set_min_delay`, `set_input_delay`, `set_output_delay`, `set_clock_groups`,
 `set_clock_uncertainty`); the tool would stop on it.
+
+Fix (unsafe, when a known option is close): writes that option.
 
 ### `vendor/misspelled-name`
 
@@ -2209,6 +2269,8 @@ set_property IOSTANDRD LVCMOS33 [get_ports led]           # did you mean `IOSTAN
 
 The attributes of `IOBUF` in a `.lpf` and of `IO_PORT` in a `.cst` are checked the same way
 (`PULLMODE=UP` in a `.cst`: did you mean `PULL_MODE`?).
+
+Fix (unsafe): writes the name it is close to. The tool then applies the assignment.
 
 ### `vendor/missing-argument`
 
@@ -2240,6 +2302,8 @@ of the same name (without `-add`). The second
 usually overrides the first by mistake. Assignments that take several values (source files,
 `SEARCH_PATH`, `VERILOG_MACRO`, ...) are reported only when the value repeats too.
 Assignments inside `if` or `proc` bodies are not compared.
+
+Fix (safe, when both set the same value): removes the repeated command and its line.
 
 ### `vendor/pin-conflict`
 

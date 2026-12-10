@@ -771,7 +771,35 @@ pub(crate) fn stale_references(
                 !units.is_empty() && !units.iter().any(|u| u == value)
             };
             if stale {
-                findings.push(Finding::new(
+                // The name the header should give: the file's, with or
+                // without its extension as written, or the first unit's.
+                let name = if kind.starts_with("file") {
+                    let path = &analyzed.path;
+                    let name = if value.contains('.') {
+                        path.file_name()
+                    } else {
+                        path.file_stem()
+                    };
+                    name.map(|n| n.to_string_lossy().into_owned())
+                } else {
+                    file_units.as_ref().and_then(|u| u.first().cloned())
+                };
+                let written = capture.get(2).map(|m| {
+                    let value = m.as_str().trim_end_matches('.');
+                    TextRange::at(
+                        range.start() + vfl_syntax::TextSize::from(m.start() as u32),
+                        (value.len() as u32).into(),
+                    )
+                });
+                let fix = name.zip(written).map(|(name, at)| vfl_sema::Fix {
+                    title: format!("Change it to `{name}`"),
+                    edits: vec![vfl_sema::Edit {
+                        range: at,
+                        text: name,
+                    }],
+                    safe: true,
+                });
+                let mut finding = Finding::new(
                     STALE_REFERENCE,
                     range,
                     format!(
@@ -789,7 +817,9 @@ pub(crate) fn stale_references(
                             "a unit of this file"
                         }
                     ),
-                ));
+                );
+                finding.fix = fix;
+                findings.push(finding);
             }
             continue;
         }

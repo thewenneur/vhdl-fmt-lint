@@ -157,11 +157,17 @@ pub fn check(
                 && let Some((_, exponent)) = text.split_once(['e', 'E'])
                 && exponent.starts_with('-')
             {
-                token_out.push(Finding::new(
+                let at = text.find(['e', 'E']).unwrap_or(text.len());
+                let real = format!("{}.0{}", &text[..at], &text[at..]);
+                token_out.push(
+                    Finding::new(
                         LITERAL_FORM,
                         range,
                         "an integer literal cannot have a negative exponent; write a real literal (`1.0e-3`)",
-                    ));
+                    )
+                    // The type changes from integer to real.
+                    .with_fix(replace(format!("Write `{real}`"), range, &real, false)),
+                );
             }
         }
         // Reserved words are checked where names are declared (below).
@@ -231,14 +237,14 @@ pub fn check(
                 nesting(&node, options.max_depth.max(1), out)
             }
             SyntaxKind::SIGNAL_DECL | SyntaxKind::VARIABLE_DECL | SyntaxKind::CONSTANT_DECL => {
-                multiple_declaration(&node, out)
+                multiple_declaration(ctx, &node, out)
             }
             SyntaxKind::CASE_STMT => {
                 if others && others_misplaced_node(&node) {
                     others_position(&node, out);
                 }
                 if labels {
-                    missing_label(&node, &options.labels, out);
+                    missing_label(ctx, &node, &options.labels, out);
                 }
             }
             SyntaxKind::AGGREGATE | SyntaxKind::SELECTED_WAVEFORMS => others_position(&node, out),
@@ -251,7 +257,7 @@ pub fn check(
             SyntaxKind::SUBTYPE_INDICATION => range_direction(&node, options.ascending, out),
             SyntaxKind::ATTRIBUTE_NAME => prohibited_attribute(&node, options, out),
             SyntaxKind::LOOP_STMT | SyntaxKind::IF_STMT => {
-                missing_label(&node, &options.labels, out)
+                missing_label(ctx, &node, &options.labels, out)
             }
             _ => {}
         }
@@ -311,7 +317,7 @@ fn nesting(body: &SyntaxNode, max: usize, out: &mut Vec<Finding>) {
 
 // ---- E26: several objects in one declaration ---------------------------------------
 
-fn multiple_declaration(node: &SyntaxNode, out: &mut Vec<Finding>) {
+fn multiple_declaration(ctx: &StyleContext, node: &SyntaxNode, out: &mut Vec<Finding>) {
     let Some(list) = node.children().find(|n| n.kind() == SyntaxKind::IDENT_LIST) else {
         return;
     };
@@ -320,11 +326,52 @@ fn multiple_declaration(node: &SyntaxNode, out: &mut Vec<Finding>) {
         .filter(|e| matches!(e.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))
         .count();
     if names > 1 {
-        out.push(Finding::new(
-            MULTIPLE_DECLARATIONS,
-            list.text_range(),
-            format!("{names} objects in one declaration: declare one per line"),
-        ));
+        out.push(
+            Finding::new(
+                MULTIPLE_DECLARATIONS,
+                list.text_range(),
+                format!("{names} objects in one declaration: declare one per line"),
+            )
+            .with_fix(split_declaration(ctx.text, node, &list)),
+        );
+    }
+}
+
+/// One declaration per name of `list`, each on its own line with the
+/// declaration's indentation.
+fn split_declaration(text: &str, node: &SyntaxNode, list: &SyntaxNode) -> Fix {
+    let whole = node.text_range();
+    let start = usize::from(whole.start());
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = text[line_start..start]
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .collect();
+    let before = &text[start..usize::from(list.text_range().start())];
+    let after = &text[usize::from(list.text_range().end())..usize::from(whole.end())];
+    let declarations: Vec<String> = list
+        .children_with_tokens()
+        .filter(|e| matches!(e.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))
+        .map(|name| format!("{before}{name}{after}"))
+        .collect();
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    replace(
+        "Declare one per line".into(),
+        whole,
+        &declarations.join(&format!("{newline}{indent}")),
+        true,
+    )
+}
+
+/// A fix that replaces `range` with `text`.
+fn replace(title: String, range: TextRange, text: &str, safe: bool) -> Fix {
+    Fix {
+        title,
+        edits: vec![Edit {
+            range,
+            text: text.to_string(),
+        }],
+        safe,
     }
 }
 
@@ -593,7 +640,22 @@ fn deprecated_package(ctx: &StyleContext, clause: &SyntaxNode, out: &mut Vec<Fin
             }
             _ => continue,
         };
-        out.push(Finding::new(DEPRECATED_PACKAGE, item.text_range(), message));
+        let finding = Finding::new(DEPRECATED_PACKAGE, item.text_range(), message);
+        // `std_logic_1164` has what `std_logic_textio` had: the clause
+        // can go.
+        let removal = (package == "std_logic_textio")
+            .then(|| {
+                if clause.children().count() == 1 {
+                    Some(whole_lines(ctx.text, clause.text_range()))
+                } else {
+                    vfl_sema_list_removal(ctx.text, item.text_range())
+                }
+            })
+            .flatten();
+        out.push(match removal {
+            Some(range) => finding.with_fix(replace("Remove it".into(), range, "", true)),
+            None => finding,
+        });
     }
 }
 
@@ -753,16 +815,19 @@ fn operator_precedence(node: &SyntaxNode, out: &mut Vec<Finding>) {
             .child_token(|k| !k.is_trivia())
             .is_some_and(|t| t.kind() == NOT_KW)
     {
-        out.push(Finding::new(
-            OPERATOR_PRECEDENCE,
-            node.text_range(),
-            format!(
-                "`not` applies to its operand only, before `{}`: write `(not a) {} b` or `not (a {} b)`",
-                op.text(),
-                op.text(),
-                op.text()
-            ),
-        ));
+        out.push(
+            Finding::new(
+                OPERATOR_PRECEDENCE,
+                node.text_range(),
+                format!(
+                    "`not` applies to its operand only, before `{}`: write `(not a) {} b` or `not (a {} b)`",
+                    op.text(),
+                    op.text(),
+                    op.text()
+                ),
+            )
+            .with_fix(parenthesize(&left)),
+        );
         return;
     }
     if shift {
@@ -772,18 +837,37 @@ fn operator_precedence(node: &SyntaxNode, out: &mut Vec<Finding>) {
                     .child_token(|k| !k.is_trivia())
                     .is_some_and(|t| matches!(t.kind(), PLUS | MINUS | AMP))
             {
-                out.push(Finding::new(
-                    OPERATOR_PRECEDENCE,
-                    operand.text_range(),
-                    format!(
-                        "`{}` is computed before `{}`: add parentheses to show it",
-                        operand.text().to_string().trim(),
-                        op.text()
-                    ),
-                ));
+                out.push(
+                    Finding::new(
+                        OPERATOR_PRECEDENCE,
+                        operand.text_range(),
+                        format!(
+                            "`{}` is computed before `{}`: add parentheses to show it",
+                            operand.text().to_string().trim(),
+                            op.text()
+                        ),
+                    )
+                    .with_fix(parenthesize(&operand)),
+                );
             }
         }
     }
+}
+
+/// Parentheses around an operand, which keep the expression's meaning.
+fn parenthesize(operand: &SyntaxNode) -> Fix {
+    let text = operand.text().to_string();
+    let trimmed = text.trim();
+    // The node's range may start with trivia the tree hangs on it.
+    let start = operand.text_range().start()
+        + TextSize::from((text.len() - text.trim_start().len()) as u32);
+    let range = TextRange::at(start, (trimmed.len() as u32).into());
+    replace(
+        "Add parentheses".into(),
+        range,
+        &format!("({trimmed})"),
+        true,
+    )
 }
 
 // ---- E34: literal forms ------------------------------------------------------------------
@@ -802,11 +886,20 @@ fn parenthesized_range(node: &SyntaxNode, out: &mut Vec<Finding>) {
             .next()
             .is_some_and(|n| n.kind() == SyntaxKind::RANGE_EXPR)
     {
-        out.push(Finding::new(
-            LITERAL_FORM,
-            aggregate.text_range(),
-            "a range in parentheses is an aggregate, not a range; remove the parentheses",
-        ));
+        let inner = single[0].text().to_string();
+        out.push(
+            Finding::new(
+                LITERAL_FORM,
+                aggregate.text_range(),
+                "a range in parentheses is an aggregate, not a range; remove the parentheses",
+            )
+            .with_fix(replace(
+                "Remove the parentheses".into(),
+                aggregate.text_range(),
+                inner.trim(),
+                true,
+            )),
+        );
     }
 }
 
@@ -848,11 +941,27 @@ fn range_direction(indication: &SyntaxNode, ascending: bool, out: &mut Vec<Findi
         (SyntaxKind::TO_KW, "downto")
     };
     if let Some(t) = range.child_token(|k| k == wrong) {
-        out.push(Finding::new(
+        let finding = Finding::new(
             RANGE_DIRECTION,
             t.text_range(),
             format!("vectors in this project use `{right}`"),
-        ));
+        );
+        let bounds: Vec<_> = range.children().collect();
+        out.push(match bounds.as_slice() {
+            // `7 downto 0` becomes `0 to 7`: the same bits, numbered the
+            // other way, so literals and slices of it change meaning.
+            [low, high] => finding.with_fix(replace(
+                format!("Change to `{right}`"),
+                range.text_range(),
+                &format!(
+                    "{} {right} {}",
+                    high.text().to_string().trim(),
+                    low.text().to_string().trim()
+                ),
+                false,
+            )),
+            _ => finding,
+        });
     }
 }
 
@@ -961,20 +1070,31 @@ pub(crate) fn pragma(
     // only words that look like one (`translate_of`).
     let looks_like = key.contains('_') || key.ends_with("off") || key.ends_with("on");
     if unknown && looks_like && !KNOWN_PRAGMAS.contains(&key.as_str()) {
-        let suggestion = vfl_vendor::near(&key, KNOWN_PRAGMAS.iter().copied())
+        let near = vfl_vendor::near(&key, KNOWN_PRAGMAS.iter().copied());
+        let suggestion = near
             .map(|s| format!("; did you mean `{s}`?"))
             .unwrap_or_default();
-        out.push(Finding::new(
+        let finding = Finding::new(
             UNKNOWN_PRAGMA,
             range,
             format!("unknown pragma `{prefix} {word}`: tools ignore it{suggestion}"),
-        ));
+        );
+        // Tools act on the corrected directive, so it can change the design.
+        out.push(match near {
+            Some(s) => finding.with_fix(replace(format!("Change to `{s}`"), range, s, false)),
+            None => finding,
+        });
     }
 }
 
 // ---- E42: labels -----------------------------------------------------------------------------
 
-fn missing_label(node: &SyntaxNode, statements: &[String], out: &mut Vec<Finding>) {
+fn missing_label(
+    ctx: &StyleContext,
+    node: &SyntaxNode,
+    statements: &[String],
+    out: &mut Vec<Finding>,
+) {
     let what = match node.kind() {
         SyntaxKind::LOOP_STMT => "loop",
         SyntaxKind::IF_STMT => "if",
@@ -990,9 +1110,70 @@ fn missing_label(node: &SyntaxNode, statements: &[String], out: &mut Vec<Finding
         .filter_map(|e| e.into_token())
         .find(|t| !t.kind().is_trivia())
         .map_or_else(|| node.text_range(), |t| t.text_range());
-    out.push(Finding::new(
-        MISSING_LABEL,
-        keyword,
-        format!("`{what}` statement without a label"),
-    ));
+    // `for i in` names a loop `i_loop`, `case state is` a case `state_case`.
+    let base = match node.kind() {
+        SyntaxKind::LOOP_STMT => node
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .find(|t| t.kind() == SyntaxKind::IDENT)
+            .filter(|_| node.has_child(|k| k == SyntaxKind::FOR_SCHEME))
+            .map(|t| format!("{}_loop", t.text())),
+        SyntaxKind::CASE_STMT => node
+            .children()
+            .next()
+            .map(|n| n.text().to_string())
+            .filter(|t| {
+                t.trim()
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+            .map(|t| format!("{}_case", t.trim())),
+        _ => None,
+    };
+    out.push(
+        Finding::new(
+            MISSING_LABEL,
+            keyword,
+            format!("`{what}` statement without a label"),
+        )
+        .with_fix(add_label(
+            ctx.text,
+            node.children_with_tokens()
+                .find(|e| !e.kind().is_trivia())
+                .map_or(keyword.start(), |e| e.text_range().start()),
+            base,
+            what,
+        )),
+    );
+}
+
+/// Inserts `label: ` at `at`: `base` when the file does not use that name
+/// yet, otherwise `<what>_<line>`.
+pub(crate) fn add_label(text: &str, at: TextSize, base: Option<String>, what: &str) -> Fix {
+    let used = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        text.to_ascii_lowercase()
+            .match_indices(&lower)
+            .any(|(i, _)| {
+                let word =
+                    |c: Option<u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_');
+                !word(i.checked_sub(1).map(|j| text.as_bytes()[j]))
+                    && !word(text.as_bytes().get(i + lower.len()).copied())
+            })
+    };
+    let line = text[..usize::from(at)].matches('\n').count() + 1;
+    let mut label = base
+        .filter(|b| !used(b))
+        .unwrap_or_else(|| format!("{what}_{line}"));
+    while used(&label) {
+        label.push('_');
+    }
+    Fix {
+        title: format!("Add the label `{label}`"),
+        edits: vec![Edit {
+            range: TextRange::empty(at),
+            text: format!("{label}: "),
+        }],
+        safe: true,
+    }
 }

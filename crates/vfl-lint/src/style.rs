@@ -122,11 +122,34 @@ pub fn check(ctx: &StyleContext, enabled: impl Fn(&str) -> bool, out: &mut Vec<F
                 if !node.children().any(|n| n.kind() == SyntaxKind::LABEL)
                     && let Some(kw) = first_token(&node, SyntaxKind::PROCESS_KW)
                 {
-                    out.push(Finding::new(
-                        "style/process-label",
-                        kw.text_range(),
-                        "process without a label",
-                    ));
+                    // Named after the first signal it assigns: `count_proc`.
+                    let target = node
+                        .descendants()
+                        .find(|n| {
+                            matches!(
+                                n.kind(),
+                                SyntaxKind::SIGNAL_ASSIGN_STMT | SyntaxKind::VARIABLE_ASSIGN_STMT
+                            )
+                        })
+                        .and_then(|n| n.children().next())
+                        .and_then(|t| {
+                            t.descendants_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .find(|t| t.kind() == SyntaxKind::IDENT)
+                        })
+                        .map(|t| format!("{}_proc", t.text()));
+                    let at = node
+                        .children_with_tokens()
+                        .find(|e| !e.kind().is_trivia())
+                        .map_or(kw.text_range().start(), |e| e.text_range().start());
+                    out.push(
+                        Finding::new(
+                            "style/process-label",
+                            kw.text_range(),
+                            "process without a label",
+                        )
+                        .with_fix(crate::structure::add_label(ctx.text, at, target, "process")),
+                    );
                 }
             }
             SyntaxKind::GENERIC_MAP_ASPECT | SyntaxKind::PORT_MAP_ASPECT

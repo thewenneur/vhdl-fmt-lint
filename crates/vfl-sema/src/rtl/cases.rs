@@ -361,20 +361,33 @@ impl<'a> Checker<'a> {
                     let earlier = spans
                         .iter()
                         .find(|(l, h, _)| l <= hi && lo <= h)
-                        .map(|(.., r)| *r);
+                        .map(|(l, h, r)| (*r, l <= lo && hi <= h));
                     spans.push((*lo, *hi, *range));
                     earlier
                 }
-                Values::Word(w) => words.get(w.as_str()).copied().or_else(|| {
+                Values::Word(w) => words.get(w.as_str()).map(|r| (*r, true)).or_else(|| {
                     words.insert(w, *range);
                     None
                 }),
             };
-            let Some(earlier) = earlier else {
+            let Some((earlier, covered)) = earlier else {
                 continue;
             };
             let text = &self.ctx.files[self.file as usize].text;
             let choice = text[std::ops::Range::<usize>::from(*range)].trim();
+            // A choice wholly covered before, among others of its
+            // alternative (`a | b`): removing it changes nothing.
+            let fix = covered
+                .then(|| bar_removal(text, *range))
+                .flatten()
+                .map(|r| Fix {
+                    title: format!("Remove `{choice}`"),
+                    edits: vec![Edit {
+                        range: r,
+                        text: String::new(),
+                    }],
+                    safe: true,
+                });
             diags.push(Diagnostic {
                 code: codes::DUPLICATE_CHOICE,
                 file: self.file,
@@ -383,7 +396,7 @@ impl<'a> Checker<'a> {
                     "`{choice}` is already covered by the choice at line {}",
                     self.ctx.line_of(self.file, earlier.start())
                 ),
-                fix: None,
+                fix,
             });
         }
         self.diags.extend(diags);
@@ -634,4 +647,24 @@ fn uncovered(values: &[(Values, TextRange)], lo: i64, hi: i64) -> Vec<(i64, i64)
         missing.push((next, hi));
     }
     missing
+}
+
+/// The choice at `range` and the `|` that joins it to the next one (or
+/// the previous one, when it is last). `None` when it is alone.
+fn bar_removal(text: &str, range: TextRange) -> Option<TextRange> {
+    let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+    let after = &text[end..];
+    let gap = after.len() - after.trim_start().len();
+    if after[gap..].starts_with('|') {
+        let rest = &after[gap + 1..];
+        let spaces = rest.len() - rest.trim_start().len();
+        return Some(TextRange::new(
+            range.start(),
+            ((end + gap + 1 + spaces) as u32).into(),
+        ));
+    }
+    let before = text[..start].trim_end();
+    before
+        .strip_suffix('|')
+        .map(|b| TextRange::new((b.trim_end().len() as u32).into(), range.end()))
 }

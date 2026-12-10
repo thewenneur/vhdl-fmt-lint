@@ -11,7 +11,7 @@ use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange};
 use super::graph::Graph;
 use super::{Hazards, call_args, canonical, op};
 use crate::decl::{Access, DeclId, DeclKind, Mode};
-use crate::diagnostic::codes;
+use crate::diagnostic::{Edit, Fix, codes};
 
 /// The prefix of a name that ends with one of `suffixes`: `m_` for
 /// `m_tvalid`, `` for `valid`.
@@ -322,16 +322,25 @@ impl Hazards<'_, '_, '_> {
             if a == b || !reported.insert(assign.target) {
                 continue;
             }
-            self.report(
+            let reset = self.text(value).trim().to_string();
+            let fix = Fix {
+                title: format!("Start it as `{reset}`"),
+                edits: vec![Edit {
+                    range: crate::extra::trimmed(&initial),
+                    text: reset.clone(),
+                }],
+                safe: false,
+            };
+            self.report_fix(
                 codes::INIT_RESET_MISMATCH,
                 assign.statement.text_range(),
                 format!(
-                    "`{}` starts as `{}` (its initial value) but resets to `{}`: the design is \
+                    "`{}` starts as `{}` (its initial value) but resets to `{reset}`: the design is \
                      in a different state after configuration than after a reset",
                     decl.spelling,
                     self.text(&initial).trim(),
-                    self.text(value).trim()
                 ),
+                fix,
             );
         }
     }
