@@ -6,6 +6,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-10
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-10
+
 ### Added
 
 - Quick fixes (and `vfl lint --fix` fixes) for 32 more rules: `style/multiple-declarations`,
