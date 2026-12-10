@@ -229,6 +229,14 @@
 - Quick fix for `sema/unbounded-wait`: adds `for 5 us` to the `wait` and an `assert` of
   its condition on the next line. Options `timeout` and `message` (`{condition}` stands
   for what is awaited): `"sema/unbounded-wait" = { timeout = "1 ms", message = "..." }`.
+- **Rename works for what Verilog declares** (with `[verilog]` `mode = "full"`), from a
+  Verilog file or from the VHDL that instantiates a module: the new name must be an
+  identifier of the file's standard and not a keyword, nor a VHDL extended identifier
+  (`\x\`) when both languages name it, and the rename is refused, with the reason, when
+  the name is taken,
+  when a `.name` or `.*` connection names it, when a macro expands to that very name,
+  or, for a member of a `struct`, when it is selected from something whose type vfl
+  cannot tell.
 
 ### Changed
 
@@ -320,10 +328,6 @@
 
 ### Fixed
 
-- The **Ignore in this file** quick fix no longer writes above the file header: it adds the
-  rule to the header's `vfl-ignore-file` comment if there is one, else goes just after the
-  header. `[lint] ignore_file_zone`, a pattern, names a zone of the header for these
-  comments: they go on their own line below it.
 - **An expression of thousands of terms no longer crashes vfl**: a long chain of binary
   operators (a few nested macros can make one) overflowed the stack in `vfl lint` and the
   language server. One macro use now expands to 64 KiB of code at most and is left as written
@@ -361,6 +365,62 @@
   whose `@verifies` comment names a requirement written in a `// @req` comment is no
   longer told that nothing defines it. The editor reads a file for its requirements once,
   not each time it lints a file with a `@verifies` comment.
+- **`vfl doc` on a Verilog module and a VHDL entity of one name**: the architecture of the
+  entity was written on the page of the module. It is on the page of the entity, and what
+  it instantiates names it (`top(rtl)`).
+- **`sema/inferred-latch` on a `default` that is never taken**: `default: ;` after items
+  that list every value of the selector, which is what the fix of `style/case-others`
+  writes, was reported as a path that assigns nothing.
+- **A request sent right after a file was saved could wait for the next message**: when
+  the editor reported a change of a file whose content was the same, the language server
+  answered the request that followed only once something else arrived.
+- **Code actions on a file with thousands of fixable findings** took seconds, on every
+  move of the cursor: the fixes that "Fix all safe vfl problems" can make together are
+  now found by comparing their ranges.
+- **`sema/unresolved-name` on what a wildcard import gives**: a DPI import, a `let`, a
+  class or a covergroup of a package is declared in the modules that `import pkg::*;`, as
+  it was for `import pkg::name;` and `pkg::name`. `sema/unused-use` no longer reports such
+  an import as giving nothing when only one of these is used.
+- **`for (int i = 0, j = 7; ...)` declares both variables**: the second one was reported as
+  not declared.
+- **A range of enumeration names declares its names**: `S0`, `S1` and `S2` for `S[3]`, `T2`
+  and `T3` for `T[2:3]`. They were reported as not declared, and a `case` that lists them
+  all is complete.
+- **A name that starts with an instance of the project is not reported as not declared**:
+  `u_dut.q` in a checker bound into a module is looked up through the modules above it
+  (IEEE 1800-2017 23.8).
+- **Long `else if` chains and `? :` chains parse**: 125 branches or more (an address
+  decoder, a priority mux) were the syntax error `nesting too deep`, in statements, in
+  generate constructs and in expressions. The branches of a chain are no longer nesting,
+  up to 1000 of them around one place.
+- **`vfl lint --fix` no longer leaves a latch behind**: the `default: ;` that the fix of
+  `style/case-others` adds to a `case` that lists every value made `sema/inferred-latch`
+  report an error. A `default` that assigns less than the items do is not a path of a `case`
+  that lists every value or has a `full_case` directive.
+- **`vfl fmt` leaves a piece of code another file includes as it is**, as documented: it
+  failed with the syntax errors of reading the piece as a whole file, so that
+  `vfl fmt --check` could not pass in a project with such a file. Formatting it in an editor
+  changes nothing either.
+- **Ports with escaped names** (`\d-in `, `\bus$out `): the VHDL instantiation and
+  testbench that `vfl new --lang vhdl` writes for such a module (`\d-in\ => ...`) are
+  accepted by `vfl lint`, which reported that the module has no such port and that the port
+  is not associated; a Verilog instance that connects one (`.\d-in (d)`) is no longer told
+  that the module has no port `d-in`; and the diagrams of `vfl doc` show each of these ports
+  once, not once connected and once open.
+- **A module whose port or parameter list holds a macro that is not expanded** may have
+  more ports than those written: a VHDL port map or a Verilog instance that names another
+  one is no longer reported, also in the default `mode = "names"`.
+- **A UTF-8 byte order mark at the start of a file is not a syntax error**, in VHDL and in
+  Verilog files: `vfl check`, `vfl lint` and the language server reported `unexpected
+  character` on files that Windows editors and Vivado write, which `vfl fmt` formatted.
+- **Linting a Verilog module with thousands of `always` blocks** took time that grew with
+  the square of their number (8 s for 32768 blocks, now under 1 s), and so did formatting a
+  Verilog line of thousands of operands and `vfl spec` on a design unit with thousands of
+  registers, in both languages.
+- The **Ignore in this file** quick fix no longer writes above the file header: it adds the
+  rule to the header's `vfl-ignore-file` comment if there is one, else goes just after the
+  header. `[lint] ignore_file_zone`, a pattern, names a zone of the header for these
+  comments: they go on their own line below it.
 
 ## [0.19.0] - 2026-12-09
 
