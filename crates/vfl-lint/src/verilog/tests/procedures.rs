@@ -83,6 +83,9 @@ fn nonblocking_assignments_in_combinational_blocks() {
     always @(a or b) w <= a | b; // expect: verilog/nonblocking-in-combinational
     always @(posedge a) w <= b;
     always_latch if (a) y <= b;
+    // A transport delay.
+    always @(a) y <= #5 a;
+    always @(a) z <= @(posedge b) a;
 endmodule
 ";
     check(text, NONBLOCKING);

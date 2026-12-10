@@ -1,6 +1,6 @@
 [package]
 name = "vfl-cli"
-description = "The vfl command-line tool: VHDL formatter and linter"
+description = "The vfl command-line tool: VHDL, Verilog and SystemVerilog formatter and linter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

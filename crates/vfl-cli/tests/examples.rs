@@ -45,6 +45,7 @@ const EXAMPLES: &[(&str, Kind)] = &[
     ("lint/04-naming", Kind::Manual),
     ("lint/05-suppressions", Kind::Manual),
     ("lint/06-bus-widths", Kind::Manual),
+    ("lint/07-verilog", Kind::Manual),
 ];
 
 fn root() -> PathBuf {
@@ -205,10 +206,23 @@ fn examples_are_up_to_date() {
 }
 
 /// `vfl lint` run in `examples/` checks the UART design alone, and finds nothing:
-/// the lessons of `config/` are projects of their own.
+/// the lessons of `config/` and the mixed-language design are projects of their own.
 #[test]
 fn examples_dir_lints_clean() {
     let examples = root().join("..");
     let findings = vfl(&examples, &["lint", "--output-format", "concise"], None);
     assert_eq!(findings, "", "vfl lint in examples/ reports findings");
+}
+
+/// The mixed-language design has no finding, in VHDL or in SystemVerilog, and
+/// is formatted as `vfl fmt` does.
+#[test]
+fn mixed_example_is_clean() {
+    let mixed = root().join("../mixed");
+    let findings = vfl(&mixed, &["lint", "--output-format", "concise"], None);
+    assert_eq!(findings, "", "vfl lint in examples/mixed reports findings");
+    let project = vfl(&mixed, &["project"], None);
+    assert!(project.contains("rtl/sync_fifo.sv"), "{project}");
+    let unformatted = vfl(&mixed, &["fmt", "--check"], None);
+    assert_eq!(unformatted, "", "vfl fmt would change examples/mixed");
 }

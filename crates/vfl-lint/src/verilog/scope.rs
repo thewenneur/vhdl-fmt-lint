@@ -652,7 +652,10 @@ pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> (Vec<Use>, Vec<Sy
         if node.kind() != K::NAME_REF {
             continue;
         }
-        walk.skip_subtree();
+        // `pkg::cls #(.T(WIDTH))`: the values given to a class are names too.
+        if !node.children().any(|c| c.kind() == K::PARAM_VALUES) {
+            walk.skip_subtree();
+        }
         let Some(token) = ref_name(&node) else {
             continue;
         };
@@ -691,6 +694,43 @@ fn is_type_position(node: &SyntaxNode) -> bool {
     }
 }
 
+/// The built-in methods of queues, arrays, strings, enumerations and events
+/// that leave what they are called on as it is.
+const READING_METHODS: &[&str] = &[
+    "size",
+    "num",
+    "exists",
+    "len",
+    "name",
+    "triggered",
+    "sum",
+    "product",
+    "and",
+    "or",
+    "xor",
+    "min",
+    "max",
+    "unique",
+    "unique_index",
+    "find",
+    "find_index",
+    "find_first",
+    "find_first_index",
+    "find_last",
+    "find_last_index",
+    "getc",
+    "substr",
+    "toupper",
+    "tolower",
+    "compare",
+    "icompare",
+    "atoi",
+    "atohex",
+    "atooct",
+    "atobin",
+    "atoreal",
+];
+
 /// How the `NAME_REF` `node` is used: read, written or both.
 pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
     // Climb through what an assignment target can be made of.
@@ -712,6 +752,17 @@ pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
         return Access::Read;
     };
     let first = parent.first_child().as_ref() == Some(&top);
+    // `q.push_back(x);`, `q.delete;`: a method may change what it is called
+    // on, unless it is one of those that only read a queue, an array or a
+    // string.
+    if top.kind() == K::FIELD_EXPR
+        && top != *node
+        && (parent.kind() == K::EXPR_STMT || parent.kind() == K::CALL_EXPR && first)
+    {
+        let method = tokens(&top).filter(|t| is_ident(t.kind())).last();
+        let reads = method.is_some_and(|m| READING_METHODS.contains(&m.text()));
+        return if reads { Access::Read } else { Access::Both };
+    }
     match parent.kind() {
         K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN | K::ASSIGN_EXPR if first => Access::Write,
         K::COMPOUND_ASSIGN if first => Access::Both,

@@ -1,6 +1,6 @@
 [package]
 name = "vfl-npp"
-description = "Notepad++ plugin that formats and lints VHDL with vfl"
+description = "Notepad++ plugin that formats and lints VHDL, Verilog and SystemVerilog with vfl"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

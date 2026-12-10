@@ -4,6 +4,13 @@
 
 ### Added
 
+- **A mixed-language example**, [examples/mixed](examples/mixed/README.md): a VHDL design
+  that instantiates a SystemVerilog module, with `[verilog]` `mode = "full"`, `include_dirs`
+  and `defines`, and the documentation and specification vfl generates from it. The
+  configuration guide has a Verilog lint lesson,
+  [examples/config/lint/07-verilog](examples/config/lint/07-verilog), and
+  [docs/ai.md](docs/ai.md) a recipe and the `[verilog]` keys for assistants that write
+  `vfl.toml`.
 - **Completion in Verilog and SystemVerilog files** (with `[verilog]` `mode = "full"`):
   after the `.` of a named connection, the ports or parameters of the module that are not
   connected yet, VHDL entities included; after the `.` of a struct, an interface port or an
@@ -27,6 +34,14 @@
 
 ### Changed
 
+- **Verilog and SystemVerilog support is no longer "in progress".** With `[verilog]`
+  `mode = "full"`, `vfl` no longer warns on standard error that it is, and VS Code and
+  Notepad++ no longer show the message. The default is still `mode = "names"`: without a
+  `vfl.toml` that sets it, Verilog files are read only for the modules VHDL instantiates,
+  and `vfl check`, `vfl fmt` and `vfl lint` say that they skip them. What only
+  verification uses (classes, covergroups, properties, sequences and constraints) is read
+  and not checked.
+- **`vfl --help` and the packages describe vfl as a VHDL, Verilog and SystemVerilog tool.**
 - **Notepad++: every command works in a Verilog file** but the three that write or read
   VHDL (Insert component instantiation, Insert component declaration, Generate fixture
   values): go to definition, implementation and type definition, find references, rename,
@@ -108,6 +123,17 @@
 
 ### Fixed
 
+- **`sema/undriven-signal` on a queue or an array filled by its methods**: a variable
+  that `q.push_back(x)`, `q.delete` or another method changes is no longer reported as
+  never assigned. The built-in methods that only read (`size`, `exists`, `find`, ...) still
+  leave it undriven.
+- **`sema/unused-constant` on a value given to a class**: a `localparam` used in
+  `pkg::driver #(.TA(TA))` is no longer reported.
+- **`verilog/nonblocking-in-combinational` on a delayed assignment**: `y <= #5 a;` in an
+  `always @(a)` block, which models a wire with a delay, is no longer reported.
+- **`doc/stale-reference` on a requirement a Verilog module defines**: a VHDL testbench
+  whose `@verifies` comment names a requirement written in a `// @req` comment is no
+  longer told that nothing defines it.
 - **`sema/width-mismatch` on an array of Verilog instances**: `sub u [3:0] (.d(bus))`
   with a `bus` that has the bits of the four `d` ports is no longer reported.
 - **`vfl check`, `vfl fmt` and `vfl config show` with a relative path find the `vfl.toml`

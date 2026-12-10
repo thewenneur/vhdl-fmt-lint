@@ -152,6 +152,42 @@ endmodule
 }
 
 #[test]
+fn methods_change_what_they_are_called_on() {
+    check(
+        "module m (output int n);
+    int filled [$];
+    int cleared [$];
+    int grid [2][$];
+    int empty [$]; // expect: sema/undriven-signal
+    string text; // expect: sema/undriven-signal
+    initial begin
+        filled.push_back(1);
+        cleared.delete;
+        grid[0].push_front(2);
+        n = filled.size() + cleared.size() + grid[1].size() + empty.size() + text.len();
+    end
+endmodule
+",
+        USAGE,
+    );
+}
+
+#[test]
+fn values_given_to_a_class_are_used() {
+    check(
+        "module m;
+    localparam time TA = 2ns;
+    localparam time TT = 8ns; // expect: sema/unused-constant
+    typedef pkg::driver #(.TA(TA)) driver_t;
+    driver_t driver;
+    initial driver = new();
+endmodule
+",
+        &["sema/unused-constant"],
+    );
+}
+
+#[test]
 fn unused_ports_and_parameters() {
     let text = "module m #(parameter int SPARE = 2) (input logic a, input logic b, output logic y, output logic z);
     assign y = a;

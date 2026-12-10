@@ -1,6 +1,6 @@
 [package]
 name = "vfl-lsp"
-description = "VHDL language server"
+description = "VHDL, Verilog and SystemVerilog language server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

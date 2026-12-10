@@ -105,9 +105,6 @@ pub struct LintOutput {
     pub findings: Vec<Finding>,
     /// Problems with the configuration (unknown rules, bad options).
     pub config_errors: Vec<String>,
-    /// What to tell the user once, such as that Verilog support is in
-    /// progress.
-    pub notices: Vec<String>,
 }
 
 fn format_failure(err: FormatError) -> FormatFailure {
@@ -276,7 +273,6 @@ impl Engine {
         let mut output = LintOutput {
             findings: Vec::new(),
             config_errors: world.config_errors.clone(),
-            notices: world.notices.clone(),
         };
         // VHDL and Verilog files alike.
         if let Some(id) = world.any_file_id(&file_path) {
@@ -326,7 +322,6 @@ impl Engine {
                 })
                 .collect(),
             config_errors,
-            notices: Vec::new(),
         }
     }
 
@@ -1152,7 +1147,6 @@ end architecture;
         );
         let text = "module top;\n  assign a = ;\nendmodule\n";
         let output = engine.lint(Some(&path), text);
-        assert_eq!(output.notices, [vfl_config::VerilogConfig::IN_PROGRESS]);
         let findings = output.findings;
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "syntax/error");
@@ -1180,7 +1174,6 @@ end architecture;
             Some("module top;\n    assign a = b;\nendmodule\n")
         );
         let output = engine.lint(Some(&path), "module top;\n  assign a = ;\nendmodule\n");
-        assert_eq!(output.notices, [vfl_config::VerilogConfig::IN_PROGRESS]);
         assert_eq!(output.findings.len(), 1, "{:?}", output.findings);
         std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
         let mut engine = Engine::default();

@@ -1019,10 +1019,7 @@ impl<'a> Server<'a> {
         }
         // Each error is shown once while it lasts: fixed, then broken
         // again, it is shown again.
-        let current: Vec<String> = (self.world.config_errors.iter())
-            .chain(&self.world.notices)
-            .cloned()
-            .collect();
+        let current = self.world.config_errors.clone();
         self.shown_errors.retain(|e| current.contains(e));
         for error in current {
             if self.shown_errors.contains(&error) {

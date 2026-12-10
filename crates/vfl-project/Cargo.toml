@@ -1,6 +1,6 @@
 [package]
 name = "vfl-project"
-description = "VHDL project root discovery, source collection and library inference"
+description = "VHDL and Verilog project root discovery, source collection and library inference"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "vfl-doc"
-description = "Documentation and diagram generation for VHDL designs"
+description = "Documentation and diagram generation for VHDL, Verilog and SystemVerilog designs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

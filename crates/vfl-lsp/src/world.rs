@@ -30,9 +30,6 @@ pub struct World {
     pub analysis: Analysis,
     pub lint: Vec<vfl_lint::Diagnostic>,
     pub config_errors: Vec<String>,
-    /// What to tell the user once, such as that Verilog support is in
-    /// progress.
-    pub notices: Vec<String>,
     /// Why the project could not be loaded as configured.
     load_error: Option<String>,
     /// The config files left out because they are invalid, with where
@@ -113,7 +110,6 @@ impl World {
             outside: FxHashSet::default(),
             lint: Vec::new(),
             config_errors: Vec::new(),
-            notices: Vec::new(),
             configs: FxHashMap::default(),
             outlines: FxHashMap::default(),
             lint_cache: vfl_lint::LintCache::default(),
@@ -159,7 +155,6 @@ impl World {
             outside: FxHashSet::default(),
             lint: Vec::new(),
             config_errors: Vec::new(),
-            notices: Vec::new(),
             configs: FxHashMap::default(),
             outlines: FxHashMap::default(),
             lint_cache: vfl_lint::LintCache::default(),
@@ -654,11 +649,6 @@ impl World {
             .filter(|(_, path)| outlines.contains_key(**path))
             .map(|(i, _)| too_large(i as FileId, self.project.files[i].text.len(), configs[i]))
             .collect();
-        self.notices.clear();
-        if files.iter().any(|f| f.verilog.is_some()) {
-            self.notices
-                .push(vfl_config::VerilogConfig::IN_PROGRESS.to_owned());
-        }
         let foreign = vfl_lint::foreign_inputs(&self.project);
         Some(Refresh {
             previous: std::mem::replace(&mut self.analysis, Analysis::empty()),

@@ -380,11 +380,6 @@ impl Default for VerilogConfig {
 }
 
 impl VerilogConfig {
-    /// What vfl says wherever it works on Verilog files in
-    /// [`VerilogMode::Full`].
-    pub const IN_PROGRESS: &'static str = "Verilog and SystemVerilog support is in progress: \
-        expect gaps and false findings in their files ([verilog] mode = \"full\")";
-
     /// Whether Verilog files are read at all, for the modules VHDL
     /// instantiates.
     pub fn loaded(&self) -> bool {

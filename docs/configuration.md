@@ -1064,7 +1064,7 @@ default, only the names VHDL needs:
 |--------|------------------------------------------------------|
 | `"off"` | Ignores them: they are not read, checked, formatted or linted. |
 | `"names"` (default) | Reads them only for the modules VHDL instantiates, so that `entity work.fifo` resolves and its port and generic maps are checked, hover and go to definition work from VHDL, and `vfl doc`, `vfl spec` and `vfl schema` document the modules, interfaces and packages. Nothing in the Verilog files themselves is reported, formatted or colored. |
-| `"full"` | Everything below: `vfl check`, `vfl fmt` and `vfl lint` work on them, and the editors format, lint, outline and color them, with hover, go to definition, find references and rename in them. This support is in progress, so vfl says so once: `vfl` on standard error, the language server and the Notepad++ plugin in a message. |
+| `"full"` | Everything below: `vfl check`, `vfl fmt` and `vfl lint` work on them, and the editors format, lint, outline and color them, with hover, completion, signature help, go to definition, find references and rename in them. |
 
 With `mode = "full"`, `vfl check` parses them. In `vfl lint`, `vfl doc`
 and the language server, their modules are entities VHDL can instantiate (`entity

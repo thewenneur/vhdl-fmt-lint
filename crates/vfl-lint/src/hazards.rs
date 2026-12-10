@@ -713,9 +713,12 @@ pub(crate) fn stale_references(
 /// The ids of the requirements the project's comments define.
 fn requirement_ids(analysis: &Analysis, tag: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for file in analysis.user_files() {
+    for file in analysis.files().iter().filter(|f| !f.builtin) {
+        // A Verilog file writes the tag in a `//` comment or on any line of
+        // a `/* */` one.
+        let marker = if file.foreign.is_some() { tag } else { "--" };
         for line in file.text.lines() {
-            let Some(comment) = line.find("--").map(|i| &line[i + 2..]) else {
+            let Some(comment) = line.find(marker).map(|i| &line[i..]) else {
                 continue;
             };
             let comment = comment.trim_start_matches(['-', '!']).trim_start();

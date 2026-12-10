@@ -61,10 +61,6 @@ fn requested(paths: &[PathBuf]) -> Result<Vec<Group>> {
             let (mut vhdl, verilog, tools) =
                 collect_lint_sources(&path, &config.project, &config.verilog)
                     .with_context(|| format!("scanning {}", path.display()))?;
-            if let Some(first) = verilog.first() {
-                // Says that Verilog support is in progress.
-                crate::language(&config, first);
-            }
             vhdl.extend(verilog);
             vendor = tools;
             vhdl
