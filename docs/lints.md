@@ -1896,7 +1896,8 @@ A `case` statement has no `when others` alternative. The choices must still cove
 value, but a `when others` keeps the statement complete when the selector's type grows, and
 makes the default explicit. Reported at `case`. The fix adds `when others => null;` before
 `end case`, which is legal even when the other choices cover every value (safe). `warn` in
-both presets.
+both presets. A `case` that [`sema/incomplete-case`](#semaincomplete-case) reports is not
+reported again, so a safe fix cannot hide that error.
 
 ### `style/process-label`
 

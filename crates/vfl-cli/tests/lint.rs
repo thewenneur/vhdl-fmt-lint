@@ -276,13 +276,13 @@ fn incomplete_cases_are_fixed() {
     let fixed = std::fs::read_to_string(dir.path().join("k.vhd")).unwrap();
     assert!(
         fixed.contains(
-            "      when idle => q <= '0';\n      when run => null;\n      when done => null;\n    end case;"
+            "      when idle => q <= '0';\n      when run => null;\n      when done => null;\n      when others => null;\n    end case;"
         ),
         "{fixed}"
     );
     assert!(
         fixed.contains(
-            "      when 5 => q <= '0';\n      when 3 to 4 => null;\n      when 6 to 7 => null;\n    end case;"
+            "      when 5 => q <= '0';\n      when 3 to 4 => null;\n      when 6 to 7 => null;\n      when others => null;\n    end case;"
         ),
         "{fixed}"
     );
