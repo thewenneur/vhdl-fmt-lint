@@ -656,7 +656,8 @@ Each entry is either a level, or a table with an optional `level` and rule optio
   has the rule off. This is how `naming/*` rules are turned on.
 - Rules with options: `style/line-length` (`max`), `sema/unassociated-port` (`undeclared`,
   for its quick fix), `sema/missing-branch-assignment` (`clocked`, to check clocked
-  processes too), `sema/multiple-drivers` (`resolved`: `"rtl"`, `"always"` or `"never"`,
+  processes too), `sema/unbounded-wait` (`timeout` and `message`, for its quick fix),
+  `sema/multiple-drivers` (`resolved`: `"rtl"`, `"always"` or `"never"`,
   for signals of resolved types such as `std_logic`), `sema/index-range`,
   `sema/width-mismatch` and `sema/comparison-width` (`generics`, to use generics' default
   values), `sema/constant-condition` (`constants`, to follow boolean

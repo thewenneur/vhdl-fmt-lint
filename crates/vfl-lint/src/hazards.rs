@@ -385,13 +385,55 @@ pub(crate) fn checks(
         conversion_overflow: enabled(codes::CONVERSION_OVERFLOW),
         unused_bits: enabled(codes::UNUSED_BITS),
         process_restarts: enabled(codes::PROCESS_RESTARTS),
-        unbounded_wait: enabled(codes::UNBOUNDED_WAIT),
+        unbounded_wait: enabled(codes::UNBOUNDED_WAIT).then(|| wait_timeout(config, errors)),
         redundant_conversion: enabled(codes::REDUNDANT_CONVERSION),
         swapped_association: enabled(codes::SWAPPED_ASSOCIATION),
         expensive_operator: enabled(codes::EXPENSIVE_OPERATOR),
         inference,
         logic_depth,
     }
+}
+
+/// The `timeout` and `message` options of `sema/unbounded-wait`, for its fix.
+fn wait_timeout(config: &LintConfig, errors: &mut Vec<String>) -> vfl_sema::WaitTimeout {
+    let mut out = vfl_sema::WaitTimeout::default();
+    let Some(options) = rules::options(config, codes::UNBOUNDED_WAIT) else {
+        return out;
+    };
+    if let Some(value) = options.get("timeout") {
+        match value.as_str().filter(|t| is_time(t)) {
+            Some(t) => out.timeout = t.trim().to_string(),
+            None => errors.push(format!(
+                "`timeout` of `{}` must be a time such as \"5 us\"",
+                codes::UNBOUNDED_WAIT
+            )),
+        }
+    }
+    if let Some(value) = options.get("message") {
+        match value.as_str() {
+            Some(m) if !m.contains(['\n', '\r']) => out.message = m.to_string(),
+            _ => errors.push(format!(
+                "`message` of `{}` must be a one-line string",
+                codes::UNBOUNDED_WAIT
+            )),
+        }
+    }
+    out
+}
+
+/// Whether `text` is a VHDL time: a number and a unit, `5 us`, `1.5 ms`.
+fn is_time(text: &str) -> bool {
+    let mut parts = text.split_whitespace();
+    let (Some(number), Some(unit), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    number
+        .replace('_', "")
+        .parse::<f64>()
+        .is_ok_and(|n| n >= 0.0)
+        && ["fs", "ps", "ns", "us", "ms", "sec", "min", "hr"]
+            .iter()
+            .any(|u| unit.eq_ignore_ascii_case(u))
 }
 
 // ---- project/layering ---------------------------------------------------------
@@ -763,5 +805,35 @@ mod tests {
         assert_eq!(period_ns("\"100 MHz\""), Some(10.0));
         assert_eq!(period_ns("8ns"), Some(8.0));
         assert_eq!(period_ns("fast"), None);
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+
+    fn errors(toml: &str) -> Vec<String> {
+        let config = vfl_config::Config::from_toml_str(toml).unwrap();
+        let mut errors = Vec::new();
+        wait_timeout(&config.lint, &mut errors);
+        errors
+    }
+
+    #[test]
+    fn wait_timeout_options_are_checked() {
+        assert!(is_time("5 us") && is_time("1.5 MS") && is_time("100 ns"));
+        assert!(!is_time("5") && !is_time("5us") && !is_time("five us") && !is_time("5 days"));
+        let rules = "[lint.rules]\n\"sema/unbounded-wait\"";
+        assert!(
+            errors(&format!(
+                "{rules} = {{ timeout = \"2 ms\", message = \"x\" }}"
+            ))
+            .is_empty()
+        );
+        assert_eq!(
+            errors(&format!("{rules} = {{ timeout = \"soon\" }}")).len(),
+            1
+        );
+        assert_eq!(errors(&format!("{rules} = {{ message = 3 }}")).len(), 1);
     }
 }
