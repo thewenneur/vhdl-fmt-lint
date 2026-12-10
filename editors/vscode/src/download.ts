@@ -10,7 +10,9 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 
 const RELEASES = "https://github.com/thewenneur/vhdl-fmt-lint/releases/download";
-const LATEST = "https://api.github.com/repos/thewenneur/vhdl-fmt-lint/releases/latest";
+// Not api.github.com: its unauthenticated limit (60 requests an hour per IP)
+// is soon spent behind a shared address. This page redirects to the tag.
+const LATEST = "https://github.com/thewenneur/vhdl-fmt-lint/releases/latest";
 
 /** Whether version `a` (`x.y.z`) comes after `b`. */
 export function isNewer(a: string, b: string): boolean {
@@ -25,9 +27,9 @@ export function isNewer(a: string, b: string): boolean {
 }
 
 /** The version of the latest GitHub release, without its `v`. */
-export async function latestVersion(get: (url: string) => Promise<Buffer> = fetch): Promise<string> {
-  const tag = JSON.parse((await get(LATEST)).toString("utf8")).tag_name;
-  if (typeof tag !== "string" || !/^v\d+\.\d+\.\d+$/.test(tag)) {
+export async function latestVersion(locate: (url: string) => Promise<string> = redirect): Promise<string> {
+  const tag = /\/releases\/tag\/([^/?#]+)$/.exec(await locate(LATEST))?.[1];
+  if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) {
     throw new Error(`the latest release has an unexpected tag ${tag}`);
   }
   return tag.slice(1);
@@ -188,6 +190,24 @@ export function fetch(url: string, redirects = 5): Promise<Buffer> {
     });
     request.on("error", reject);
     request.setTimeout(60_000, () => request.destroy(new Error(`${url}: timed out`)));
+  });
+}
+
+/** Where `url` redirects to, read from a HEAD request. */
+export function redirect(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = https.request(url, { method: "HEAD", headers: { "User-Agent": "vfl-vscode" } }, (res) => {
+      res.resume();
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        resolve(new URL(res.headers.location, url).toString());
+      } else {
+        reject(new Error(`${url}: HTTP ${status}, no redirect`));
+      }
+    });
+    request.on("error", reject);
+    request.setTimeout(60_000, () => request.destroy(new Error(`${url}: timed out`)));
+    request.end();
   });
 }
 

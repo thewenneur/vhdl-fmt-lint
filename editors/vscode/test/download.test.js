@@ -176,10 +176,14 @@ test("isNewer compares release versions", () => {
   assert.equal(dl.isNewer("0.14.1", "0.15.0"), false);
 });
 
-test("latestVersion reads the tag of the latest release", async () => {
-  const serve = (body) => async () => Buffer.from(JSON.stringify(body));
-  assert.equal(await dl.latestVersion(serve({ tag_name: "v0.16.0" })), "0.16.0");
-  await assert.rejects(dl.latestVersion(serve({ tag_name: "nightly" })), /unexpected tag/);
+test("latestVersion reads the tag the latest release redirects to", async () => {
+  const to = (tag) => async (url) => {
+    assert.equal(url, "https://github.com/thewenneur/vhdl-fmt-lint/releases/latest");
+    return `https://github.com/thewenneur/vhdl-fmt-lint/releases/tag/${tag}`;
+  };
+  assert.equal(await dl.latestVersion(to("v0.16.0")), "0.16.0");
+  await assert.rejects(dl.latestVersion(to("nightly")), /unexpected tag/);
+  await assert.rejects(dl.latestVersion(async () => "https://github.com/login"), /unexpected tag/);
 });
 
 test("anyDownload tells whether a release binary was downloaded", () => {
