@@ -6,6 +6,8 @@
 
 ### Added
 
+- Quick fix for `sema/unread-signal`: removes the signal and every assignment to it, and
+  leaves `open` where it was the actual of an output port.
 - **Verilog macros are expanded** (with `[verilog]` `mode = "full"`): `vfl check`, `vfl lint`
   and the language server check the code a macro makes, with arguments, default arguments,
   `` `` `` and `` `" ``, and report what they find at the macro use. Macros that stand for a

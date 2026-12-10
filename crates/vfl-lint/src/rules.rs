@@ -275,7 +275,7 @@ pub const RULES: &[Rule] = &[
         "A signal is assigned but never read.",
         Warn,
         Warn,
-        false,
+        true,
     ),
     rule(
         codes::UNDRIVEN_SIGNAL,

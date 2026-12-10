@@ -1,5 +1,6 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
+assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/code.vhd
 ---
@@ -12,8 +13,8 @@ pkg.vhd:2:5: sema/unused-use: nothing from `ieee.std_logic_1164.all` is used [fi
 ranges.vhd:19:10: sema/undriven-signal: signal `w` is read but never assigned
 ranges.vhd:20:10: sema/undriven-signal: signal `mem` is read but never assigned
 ranges.vhd:21:10: sema/undriven-signal: signal `up` is read but never assigned
-ranges.vhd:22:10: sema/unread-signal: signal `small` is assigned but never read
-ranges.vhd:23:10: sema/unread-signal: signal `nat` is assigned but never read
+ranges.vhd:22:10: sema/unread-signal: signal `small` is assigned but never read [fix: Remove `small` and its assignments]
+ranges.vhd:23:10: sema/unread-signal: signal `nat` is assigned but never read [fix: Remove `nat` and its assignments]
 ranges.vhd:24:10: sema/undriven-signal: signal `u` is read but never assigned
 ranges.vhd:26:12: sema/unused-constant: constant `BAD` is never used [fix: Remove the unused constant `BAD`]
 synth.vhd:8:5: sema/unused-port: port `level` is never used

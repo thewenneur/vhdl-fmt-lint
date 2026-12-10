@@ -843,3 +843,46 @@ fn expensive_operator() {
     );
     assert_eq!(lines(&text, "sema/expensive-operator"), [13, 15]);
 }
+
+// ---- sema/unread-signal fix --------------------------------------------------------------
+
+#[test]
+fn unread_signal_fix() {
+    let unit = |decls: &str, body: &str| {
+        format!(
+            "entity sub is\n  port (i : in bit; o : out bit);\nend entity;\n\
+             architecture rtl of sub is\nbegin\n  o <= i;\nend architecture;\n\
+             entity top is\n  port (clk, a : in bit);\nend entity;\n\
+             architecture rtl of top is\n{decls}  procedure p (signal s : out bit) is\n  begin\n    s <= '0';\n  end procedure;\n\
+             begin\n{body}\nend architecture;\n"
+        )
+    };
+    let rule = "sema/unread-signal";
+    let body = "  dead <= a;\n  lbl : dead <= a when a = '1' else '0';\n  \
+        with a select dead <= '1' when '1', '0' when others;\n  \
+        process (clk) begin\n    if clk'event and clk = '1' then\n      dead <= not a;  -- kept\n    end if;\n  end process;\n  \
+        u : entity work.sub port map (i => a, o => dead);";
+    assert_eq!(
+        fixed(&unit("  signal dead : bit;\n", body), rule),
+        unit(
+            "",
+            "  process (clk) begin\n    if clk'event and clk = '1' then\n      -- kept\n    end if;\n  end process;\n  \
+             u : entity work.sub port map (i => a, o => open);"
+        )
+    );
+    // Writes the fix cannot remove without breaking the code: no fix.
+    for body in [
+        "  (dead(0), x) <= bit_vector'(\"00\");\n  x <= x;",
+        "  u : entity work.sub port map (i => a, o => dead(1));",
+    ] {
+        let text = unit(
+            "  signal dead : bit_vector(1 downto 0);\n  signal x : bit;\n",
+            body,
+        );
+        let found = run_with(&[("/p/test.vhd", &text)], &only(rule, ""), None);
+        assert!(
+            matches!(found.as_slice(), [(_, None)]),
+            "{body}: {found:#?}"
+        );
+    }
+}
