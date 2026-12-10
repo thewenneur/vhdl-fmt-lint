@@ -7,6 +7,8 @@
 use vfl_sema::{DeclKind, FileId};
 use vfl_syntax::{SyntaxKind, TextRange, TextSize};
 
+use regex::Regex;
+
 use crate::world::World;
 
 /// Replacements, by file.
@@ -264,6 +266,11 @@ fn silence(
 ) -> Vec<(String, (FileId, TextRange, String))> {
     let text = world.doc(file).text;
     let marker = if world.is_vhdl(file) { "--" } else { "//" };
+    let path = &world.analysis.files()[file as usize].path;
+    // An invalid pattern is reported by the lint.
+    let zone = world.config_seen(path).lint.ignore_file_zone.as_deref();
+    let zone = zone.and_then(|z| Regex::new(z).ok());
+    let zone = zone.as_ref();
     let start = usize::from(range.start());
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
@@ -288,7 +295,7 @@ fn silence(
             on_line.1,
         ),
     ));
-    let (at, comment) = file_ignore(text, marker, rule);
+    let (at, comment) = file_ignore(text, marker, rule, zone);
     out.push((
         format!("Ignore `{rule}` in this file"),
         (file, TextRange::empty(TextSize::from(at as u32)), comment),
@@ -296,18 +303,25 @@ fn silence(
     out
 }
 
-/// Where a `vfl-ignore-file rule` comment goes, and its text: added to the
-/// `vfl-ignore-file` comment of the file header (the comments before the
-/// first line of code) if it has one that names rules, else on a line of
-/// its own after the header.
-fn file_ignore(text: &str, marker: &str, rule: &str) -> (usize, String) {
+/// Where a `vfl-ignore-file rule` comment goes, and its text. In the file
+/// header (the comments before the first line of code): on a line of its
+/// own below the first `--` comment that matches `zone` (`[lint]
+/// ignore_file_zone`) and the `vfl-ignore-file` comments right under it,
+/// else added to a `vfl-ignore-file` comment that names rules, else on a
+/// line of its own after the header.
+fn file_ignore(text: &str, marker: &str, rule: &str, zone: Option<&Regex>) -> (usize, String) {
     let mut offset = 0;
     let mut end = 0;
     let mut in_block = false;
+    let mut extend = None;
+    // The end of the zone so far, its comment prefix, and whether it can
+    // still grow.
+    let mut in_zone: Option<(usize, &str, bool)> = None;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
         let trimmed = line.trim();
+        let mut ignore_line = false;
         if in_block {
             in_block = !trimmed.contains("*/");
         } else if let Some(block) = trimmed.strip_prefix("/*") {
@@ -316,19 +330,41 @@ fn file_ignore(text: &str, marker: &str, rule: &str) -> (usize, String) {
             if let Some(rest) = body.trim_start().strip_prefix("vfl-ignore-file")
                 && rest.starts_with([' ', '\t', ':'])
             {
+                ignore_line = true;
                 let rules = rest.find(marker).map_or(rest, |i| &rest[..i]).trim_end();
-                if !rules.trim_start_matches(':').trim().is_empty() {
+                if extend.is_none() && !rules.trim_start_matches(':').trim().is_empty() {
                     // `rest` and `line` end together.
                     let rules_end = line.trim_end().len() - rest.trim_end().len() + rules.len();
-                    return (start + rules_end, format!(", {rule}"));
+                    extend = Some(start + rules_end);
                 }
+            } else if in_zone.is_none() && zone.is_some_and(|z| z.is_match(trimmed)) {
+                let prefix = line.len() - line.trim_start().len() + marker.len();
+                let prefix = &line[..prefix + body.len() - body.trim_start().len()];
+                in_zone = Some((offset, prefix, true));
             }
         } else if trimmed.is_empty() {
             continue;
         } else {
             break;
         }
+        if let Some((zone_end, _, open)) = &mut in_zone
+            && *open
+            && *zone_end != offset
+        {
+            if ignore_line {
+                *zone_end = offset;
+            } else {
+                *open = false;
+            }
+        }
         end = offset;
+    }
+    if let Some((at, prefix, _)) = in_zone {
+        let newline = if text[..at].ends_with('\n') { "" } else { "\n" };
+        return (at, format!("{newline}{prefix}vfl-ignore-file {rule}\n"));
+    }
+    if let Some(at) = extend {
+        return (at, format!(", {rule}"));
     }
     // A header without a line break after it ends the file.
     let newline = if text[..end].ends_with('\n') || end == 0 {
@@ -360,7 +396,7 @@ mod tests {
     #[test]
     fn file_ignores_go_after_the_header() {
         let fix = |text: &str, marker| {
-            let (at, comment) = file_ignore(text, marker, "a/b");
+            let (at, comment) = file_ignore(text, marker, "a/b", None);
             format!("{}{comment}{}", &text[..at], &text[at..])
         };
         assert_eq!(
@@ -394,6 +430,30 @@ mod tests {
         assert_eq!(
             fix("-- only a comment", "--"),
             "-- only a comment\n-- vfl-ignore-file a/b\n"
+        );
+    }
+
+    #[test]
+    fn file_ignores_go_in_the_configured_zone() {
+        let zone = Regex::new("(?i)waivers:").unwrap();
+        let fix = |text: &str| {
+            let (at, comment) = file_ignore(text, "--", "a/b", Some(&zone));
+            format!("{}{comment}{}", &text[..at], &text[at..])
+        };
+        assert_eq!(
+            fix(
+                "-- File: x.vhd\n--   Waivers:\n--   vfl-ignore-file c/d\n-- Author: me\nlibrary ieee;\n"
+            ),
+            "-- File: x.vhd\n--   Waivers:\n--   vfl-ignore-file c/d\n--   vfl-ignore-file a/b\n-- Author: me\nlibrary ieee;\n"
+        );
+        assert_eq!(
+            fix("-- WAIVERS:\n\nlibrary ieee;\n"),
+            "-- WAIVERS:\n-- vfl-ignore-file a/b\n\nlibrary ieee;\n"
+        );
+        // A header without the zone, and a match after the code.
+        assert_eq!(
+            fix("-- File: x.vhd\nlibrary ieee; -- waivers:\n"),
+            "-- File: x.vhd\n-- vfl-ignore-file a/b\nlibrary ieee; -- waivers:\n"
         );
     }
 

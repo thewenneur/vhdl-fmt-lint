@@ -642,11 +642,14 @@ impl World {
     /// Whether the Verilog file at `path` gets editor features: with
     /// `[verilog]` `mode = "full"` only.
     pub fn verilog_features(&self, path: &Path) -> bool {
+        self.config_seen(path).verilog.full()
+    }
+
+    /// The config of a file as of the last lint, or the project's.
+    pub(crate) fn config_seen(&self, path: &Path) -> &Config {
         self.configs
             .get(&config_dir(path))
             .map_or(&self.project.config, |c| &**c)
-            .verilog
-            .full()
     }
 
     /// Whether an analyzed file is a VHDL one.

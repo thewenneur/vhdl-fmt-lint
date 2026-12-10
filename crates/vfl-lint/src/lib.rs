@@ -701,6 +701,11 @@ impl StyleOptions {
     fn new(config: &Config, enabled: &impl Fn(&str) -> bool, errors: &mut Vec<String>) -> Self {
         let lint = &config.lint;
         let mut out = StyleOptions::default();
+        if let Some(Err(e)) = lint.ignore_file_zone.as_deref().map(regex::Regex::new) {
+            errors.push(format!(
+                "`ignore_file_zone` of `[lint]` is not a valid pattern: {e}"
+            ));
+        }
         let regex = |id: &str, key: &str, default: Option<&str>, errors: &mut Vec<String>| {
             let pattern = match rules::string_option(lint, id, key) {
                 Ok(p) => p.or(default),

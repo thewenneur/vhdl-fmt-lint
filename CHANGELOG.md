@@ -6,7 +6,8 @@
 
 - The **Ignore in this file** quick fix no longer writes above the file header: it adds the
   rule to the header's `vfl-ignore-file` comment if there is one, else goes just after the
-  header.
+  header. `[lint] ignore_file_zone`, a pattern, names a zone of the header for these
+  comments: they go on their own line below it.
 - Notepad++: **My lint preset** and **My format style** open the settings window (on
   their row) instead of a list at the caret, which could show nowhere.
 
