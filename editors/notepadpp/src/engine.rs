@@ -1153,6 +1153,87 @@ end architecture;
         assert_eq!(engine.format(Some(&path), text), Ok(None));
     }
 
+    /// What `parity::VHDL_ONLY` says of the commands that resolve a name:
+    /// nothing answers in a Verilog buffer, which is why the plugin does
+    /// not ask by itself there. When one of these fails, the server has
+    /// learned the request: drop the command from `VHDL_ONLY` and from the
+    /// README's list, and open its gate (`is_vhdl` to `is_hdl`) if it has one.
+    #[test]
+    fn the_vhdl_only_commands_find_nothing_in_a_verilog_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+        let path = dir.path().join("top.sv");
+        let text = "\
+module sub (input logic a, output logic y);
+  assign y = a;
+endmodule
+module top (input logic clk, input logic [3:0] d, output logic [3:0] q);
+  logic [3:0] r;
+  logic w;
+  function automatic logic f(input logic x);
+    return x;
+  endfunction
+  always_ff @(posedge clk) r <= d;
+  assign q = r;
+  sub u (.a(f(clk)), .y(w));
+endmodule
+";
+        let mut engine = Engine::default();
+        let p = Some(path.as_path());
+        // The file is analyzed: the commands that are not for VHDL only answer.
+        assert!(!engine.outline(p, text).is_empty());
+        assert!(!engine.name_colors(p, text).is_empty());
+        let mut answered: Vec<(&str, usize)> = Vec::new();
+        for o in 0..text.len() {
+            let found = [
+                ("Show type", engine.hover(p, text, o).is_some()),
+                (
+                    "Show parameters",
+                    engine.signature_help(p, text, o).is_some(),
+                ),
+                ("Complete word", engine.completion(p, text, o).is_some()),
+                (
+                    "Go to definition",
+                    !engine.definition(p, text, o).is_empty(),
+                ),
+                (
+                    "Go to implementation",
+                    !engine.implementation(p, text, o).is_empty(),
+                ),
+                (
+                    "Go to type definition",
+                    !engine.type_definition(p, text, o).is_empty(),
+                ),
+                (
+                    "Show call hierarchy",
+                    !engine.call_hierarchy(p, text, o).is_empty(),
+                ),
+                (
+                    "Expand selection",
+                    engine.expand_selection(p, text, o..o).is_some(),
+                ),
+                (
+                    "Generate fixture values",
+                    !engine.fixtures(p, text, o..o).is_empty(),
+                ),
+                ("Find references", !engine.references(p, text, o).is_empty()),
+                ("Highlight uses", !engine.highlights(p, text, o).is_empty()),
+                ("Rename symbol", engine.prepare_rename(p, text, o).is_ok()),
+            ];
+            for (command, _) in found {
+                assert!(
+                    crate::parity::VHDL_ONLY.iter().any(|(c, _)| *c == command),
+                    "{command}"
+                );
+            }
+            answered.extend(found.iter().filter(|f| f.1).map(|f| (f.0, o)));
+        }
+        assert_eq!(answered, [], "answered in a Verilog file, at these offsets");
+        for query in ["top", "sub", "clk"] {
+            assert_eq!(engine.project_symbols(p, text, query).len(), 0, "{query}");
+        }
+    }
+
     #[test]
     fn formats_a_selection() {
         let mut engine = Engine::default();

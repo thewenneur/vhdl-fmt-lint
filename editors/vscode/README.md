@@ -195,7 +195,12 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   a view beside the editor. Diagrams zoom with the buttons over them, Ctrl or Cmd + wheel,
   or `+` `-` `0`, and pan by dragging. Links to other entities open their pages in the view. The page
   is drawn again when a VHDL or Verilog file is saved, and follows the light or dark color theme. Its
-  HTML is written to the extension's storage, not to the project.
+  HTML is written to the extension's storage, not to the project. A file with no page (it
+  declares no entity, module or package, or it is a Verilog file of a project whose
+  `[verilog]` `mode` is `"off"`) gets the index, with a message that says so.
+  The diagrams, the documentation and the specification are written by the `vfl` command,
+  which reads the project's `vfl.toml`: `vfl.verilog.*` and the other settings of the editor
+  over `vfl.toml` do not apply to them.
 
 - `vfl: Select Hierarchy Top...` (the target button of the **VHDL Hierarchy** view) lists
   the entities of the project, the tops first, and keeps the one picked in the workspace's

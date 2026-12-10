@@ -66,7 +66,7 @@ the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`
 ```
 
 They win over a project's `vfl.toml` key by key, in Zed only; `"verilog": { "mode": "full" }`
-there has Verilog and SystemVerilog files checked, formatted and navigated without a
+there has Verilog and SystemVerilog files checked, formatted and outlined without a
 `vfl.toml` that says so. To write a `vfl.toml` from the settings in effect, run the code action **Generate project
 config (vfl.toml) from the settings in effect** (offered while the project has no
 `vfl.toml`).

@@ -908,7 +908,7 @@ pub(crate) fn my_settings(row: Row) {
             choices: verilog_modes(),
             help: "How much of vfl works on Verilog and SystemVerilog files: off (they are \
                    ignored), names (only read for the modules VHDL instantiates; vfl's default) \
-                   or full (checked, formatted and navigated as VHDL files are)."
+                   or full (checked, formatted and outlined as VHDL files are)."
                 .into(),
             value: verilog_mode(&mine),
         },
@@ -1101,7 +1101,9 @@ fn highlight_uses() {
     let settings = with(|s| s.settings.get());
     let path = buffer_path(id);
     let library = path.as_deref().is_some_and(crate::engine::is_library_copy);
-    if !settings.highlight || !is_hdl(id) || library {
+    // In VHDL only (`parity::VHDL_ONLY`): the engine finds no uses in a
+    // Verilog buffer, and every rest of the caret would ask it.
+    if !settings.highlight || !is_vhdl(id) || library {
         return;
     }
     // Only when the caret is on a name: nothing for a selection.

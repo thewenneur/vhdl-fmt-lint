@@ -483,7 +483,7 @@
             "Not set: the project's `vfl.toml` decides.",
             "Verilog and SystemVerilog files are ignored.",
             "They are read only for the modules that VHDL instantiates: nothing in them is reported or formatted.",
-            "Everything: syntax errors, lint findings, formatting, navigation and code generation in Verilog and SystemVerilog files too."
+            "Everything: syntax errors, lint findings, formatting, the outline and code generation in Verilog and SystemVerilog files too."
           ],
           "default": "",
           "scope": "window",

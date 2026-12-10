@@ -127,13 +127,35 @@ pub const FEATURES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The commands that have nothing to give in a Verilog or SystemVerilog
-/// buffer, with why. Every other command of [`FEATURES`] works there as in
-/// a VHDL one (with `[verilog]` `mode = "full"`), so the plugin takes a
-/// buffer for one of them with `is_hdl`, not `is_vhdl`. The README says
-/// which these are; drop a line here when the language server answers the
-/// request in Verilog files.
+/// The commands that know VHDL only, with why: in a Verilog or
+/// SystemVerilog buffer they find nothing. Every other command of
+/// [`FEATURES`] works there as in a VHDL one (with `[verilog]`
+/// `mode = "full"`). What the plugin asks the engine by itself (the type on
+/// hover, the uses of the name at the caret, parameter hints and completions
+/// while typing) it asks for a buffer that `is_vhdl`, not `is_hdl`: a
+/// request that always comes back empty is not worth one per move of the
+/// mouse or the caret. The README says which these are, and a test of the
+/// engine fails when one of the requests gets an answer in a Verilog file:
+/// drop its line here then, and open its gate.
 pub const VHDL_ONLY: &[(&str, &str)] = &[
+    ("Go to definition", "no name is resolved in Verilog files"),
+    ("Go to implementation", "as Go to definition"),
+    ("Go to type definition", "as Go to definition"),
+    ("Find references", "as Go to definition"),
+    ("Rename symbol", "as Go to definition"),
+    (
+        "Show call hierarchy",
+        "no call hierarchy or code lens in Verilog files",
+    ),
+    ("Expand selection", "no selection ranges in Verilog files"),
+    (
+        "Go to symbol in project",
+        "lists the VHDL declarations of the project only",
+    ),
+    (
+        "Show type",
+        "no hover in Verilog files, so the mouse does not ask for it either",
+    ),
     (
         "Show parameters",
         "no signature help in Verilog files, so typing does not ask for it either",
@@ -142,9 +164,10 @@ pub const VHDL_ONLY: &[(&str, &str)] = &[
         "Complete word",
         "no completion in Verilog files, so typing does not ask for it either",
     ),
+    ("Code assistance", "turns the three above on and off"),
     (
-        "Show call hierarchy",
-        "no call hierarchy or code lens in Verilog files",
+        "Highlight uses",
+        "no uses are found in Verilog files, so the caret does not ask for them",
     ),
     (
         "Insert component instantiation",
@@ -155,6 +178,32 @@ pub const VHDL_ONLY: &[(&str, &str)] = &[
         "writes VHDL, for an architecture",
     ),
     ("Generate fixture values", "reads VHDL declarations"),
+];
+
+/// What the plugin asks the engine without a command, with the line of its
+/// source that keeps the request to VHDL buffers.
+#[cfg(test)]
+const AUTOMATIC: &[(&str, &str, &str)] = &[
+    (
+        "Show type",
+        include_str!("plugin.rs"),
+        "if !(with(|s| s.settings.get().assist) && is_vhdl(id)) {",
+    ),
+    (
+        "Show parameters",
+        include_str!("plugin.rs"),
+        "fn show_parameters(trigger: Trigger) {\n    let id = current_buffer();\n    if trigger == Trigger::Auto && !is_vhdl(id) {",
+    ),
+    (
+        "Complete word",
+        include_str!("plugin.rs"),
+        "fn complete(trigger: Trigger) {\n    let id = current_buffer();\n    if trigger == Trigger::Auto && !is_vhdl(id) {",
+    ),
+    (
+        "Highlight uses",
+        include_str!("tools.rs"),
+        "if !settings.highlight || !is_vhdl(id) || library {",
+    ),
 ];
 
 #[cfg(test)]
@@ -273,6 +322,26 @@ mod tests {
             .expect("the list of VHDL-only commands");
         let named = only.matches("**").count() / 2;
         assert_eq!(named, VHDL_ONLY.len(), "{only}");
+    }
+
+    /// The mouse, the caret and typing ask the engine nothing in a Verilog
+    /// buffer while the command they stand for is for VHDL only.
+    #[test]
+    fn nothing_is_asked_by_itself_for_a_vhdl_only_command() {
+        for (command, source, gate) in AUTOMATIC {
+            if !VHDL_ONLY.iter().any(|(c, _)| c == command) {
+                continue;
+            }
+            // Without the comments, and whatever the line ends are.
+            let code: Vec<&str> = source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect();
+            assert!(
+                code.join("\n").contains(gate),
+                "{command} is for VHDL only, and is asked for in any buffer"
+            );
+        }
     }
 
     #[test]

@@ -64,3 +64,18 @@ export function pageTitle(page: string): string {
   const dot = stem.indexOf(".");
   return dot >= 0 ? stem.slice(dot + 1) : stem;
 }
+
+/**
+ * What to tell when `vfl doc --page-for source` gave `page`: nothing for the
+ * page of a unit, and why the index is shown instead of one. The command
+ * line draws the pages, so it reads `vfl.toml` and not the editor's settings.
+ */
+export function noPageNote(source: string, page: string): string | undefined {
+  if (pageTitle(page) !== "Documentation") {
+    return undefined;
+  }
+  const verilog = /\.(v|vh|sv|svh)$/i.test(source)
+    ? ' A Verilog file has one unless `[verilog]` `mode` is "off" in the project\'s vfl.toml (the diagrams do not follow the `vfl.verilog.*` settings).'
+    : "";
+  return `vfl: no page for ${source.replace(/^.*[\\/]/, "")}: it declares no entity, module or package of the project, so the index is shown.${verilog}`;
+}

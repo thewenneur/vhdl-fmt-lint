@@ -15,14 +15,16 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 - **`vfl.verilog.mode`, `vfl.verilog.include_dirs` and `vfl.verilog.defines`**: your own
   `[verilog]` keys, over the project's `vfl.toml` and not set by default. With
   `"vfl.verilog.mode": "full"`, a Verilog or SystemVerilog file gets its diagnostics,
-  formatting and navigation without a `vfl.toml` that says so.
+  formatting and outline without a `vfl.toml` that says so.
 
 ### Changed
 
 - **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification** are
   offered on Verilog and SystemVerilog files (the editor's title bar and context menu, the
   explorer), and show the page of the file's module; the diagrams are drawn again when a
-  Verilog file is saved.
+  Verilog file is saved. They are written by the `vfl` command from the project's
+  `vfl.toml`, not from the `vfl.verilog.*` settings: a file without a page (a Verilog file
+  with `[verilog]` `mode = "off"`) gets the index, and **Show Diagrams** says why.
 
 - **vfl: Insert Entity Instantiation...** writes the instantiation in the language of the
   file it is inserted in, and the generate commands list the Verilog modules of the project

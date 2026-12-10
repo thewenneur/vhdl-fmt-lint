@@ -23,7 +23,7 @@ import {
   ServerOptions,
   State,
 } from "vscode-languageclient/node";
-import { OPEN_PAGE_COMMAND, pageTitle, webviewHtml } from "./docview";
+import { OPEN_PAGE_COMMAND, noPageNote, pageTitle, webviewHtml } from "./docview";
 import { registerHierarchy } from "./hierarchy";
 import {
   anyDownload,
@@ -1053,6 +1053,11 @@ async function showDiagrams(uri?: vscode.Uri): Promise<string | undefined> {
     return undefined;
   }
   const state = { source: source.fsPath, dir: path.dirname(page), page: path.basename(page) };
+  // Said once, when asked: a save draws the same page again silently.
+  const note = noPageNote(state.source, state.page);
+  if (note) {
+    void vscode.window.showInformationMessage(note);
+  }
   if (diagrams) {
     Object.assign(diagrams, state);
     diagrams.panel.reveal(vscode.ViewColumn.Beside, true);

@@ -1932,7 +1932,8 @@ fn show_info_at(sci: Hwnd, position: usize, trigger: Trigger) {
     if show_tip(sci, position, &parts) && trigger == Trigger::Auto {
         watch_tip_mouse();
     }
-    if !(with(|s| s.settings.get().assist) && is_hdl(id)) {
+    // In VHDL only, as the parameter hints below: `parity::VHDL_ONLY`.
+    if !(with(|s| s.settings.get().assist) && is_vhdl(id)) {
         if parts.is_empty() && trigger == Trigger::Command {
             message_box(npp(), "Nothing to show here.", MB_ICONINFORMATION);
         }
