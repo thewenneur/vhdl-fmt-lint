@@ -1,6 +1,6 @@
 [package]
 name = "vfl-lint"
-description = "Configurable VHDL linter"
+description = "Configurable VHDL, Verilog and SystemVerilog linter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

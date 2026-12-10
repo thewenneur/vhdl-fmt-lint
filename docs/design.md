@@ -16,7 +16,9 @@ the language server work.
 - Measurably better than rust_hdl (`vhdl_ls`) on speed, memory, correctness and features.
 
 Non-goals for now: simulation, elaboration of generate loops with arbitrary generics.
-Verilog and SystemVerilog support is being added in phases (see below).
+Of Verilog and SystemVerilog, the synthesizable subset is supported (see below); what only
+verification uses (classes, covergroups, properties, sequences, constraints) is parsed
+and left alone.
 
 ## Architecture
 
@@ -48,7 +50,7 @@ Verilog and SystemVerilog support is being added in phases (see below).
 | `vfl-sema`   | Incremental semantic model: design units, scopes, name resolution, overloads, types. |
 | `vfl-fmt`    | Formatter: CST to layout IR to text, with an alignment pass. |
 | `vfl-lint`   | Rule framework and built-in rules (syntactic and semantic), fixes. |
-| `vfl-gen`    | Code generated from an entity: instantiations, component declarations, testbench skeletons. |
+| `vfl-gen`    | Code generated from an entity or a Verilog module: instantiations, component declarations, testbench skeletons. |
 | `vfl-lsp`    | Language server: diagnostics, formatting, go-to, hover, signature help, completion, rename. |
 | `vfl-cli`    | The `vfl` binary: `vfl fmt`, `vfl lint`, `vfl check`, `vfl lsp`, `vfl project`. |
 
@@ -269,8 +271,9 @@ Guarantees, enforced in tests, in the corpus job and at runtime:
   and is laid out again (format on type: only blocks up to 16 KB, else the line aligns with
   the lines near it); the lines of an edit that stay as they are are left out of it.
   Files with `-- vfl:` directives, `max_blank_lines = 0`, or `block_boundary = "never"` with
-  `scope = "contiguous"`, are laid out whole. The corpus job checks that both give the same
-  edits.
+  `scope = "contiguous"`, are laid out whole. With `[format.blank_lines]` rules the part
+  starts one group of lines earlier, since the blank lines before an item depend on the
+  item before it. The corpus job checks that both give the same edits.
 
 ### Linter
 
@@ -407,21 +410,38 @@ use them. Implemented, all read without running the tool:
   with string variables, `Path(__file__).parent` joins and f-strings. With VUnit's
   builtins added, files added to `osvvm` are ignored, so that a few local files do not
   pass for the whole library.
-- FuseSoC `.core`: `filesets` entries of a `vhdlSource*` type, in `logical_name` or `work`.
+- FuseSoC `.core`: `filesets` entries of a `vhdlSource*`, `verilogSource*` or
+  `systemVerilogSource*` type, in `logical_name` or `work`. Here and in the other files, an
+  entry without a type is a source by its extension: those of VHDL, and the `[verilog]`
+  `extensions` and `sv_extensions` unless `mode` is off.
 - Vivado `.xpr` (`Library` attribute, default `xil_defaultlib`) and Tcl `read_vhdl
-  -library` scripts.
-- Quartus `.qsf`/`.qip`: `set_global_assignment -name VHDL_FILE ... -library`.
-- Edalize EDAM (`*.eda.yml`, `*.eda.json`, `edam.json`): `files` entries of a `vhdlSource*`
-  type with a `logical_name`.
+  -library` and `read_verilog -library` scripts.
+- Quartus `.qsf`/`.qip`: `set_global_assignment -name VHDL_FILE ... -library`, and the same
+  for `VERILOG_FILE` and `SYSTEMVERILOG_FILE`.
+- Edalize EDAM (`*.eda.yml`, `*.eda.json`, `edam.json`): `files` entries of a `vhdlSource*`,
+  `verilogSource*` or `systemVerilogSource*` type with a `logical_name`.
 - `.f` file lists: files after `-makelib lib` (up to `-endlib`, as Vivado's
   `export_simulation` writes them) or `-work lib`. `-f` lists nest with paths relative to
   the top list's directory, `-F` ones relative to themselves; `$VAR`, `${VAR}` and
-  `$(VAR)` come from the environment; `//`, `/* */` and `#` comments, `+incdir+`,
-  `+define+`, `-v`, `-y` and other options are skipped.
-- hdlmake `Manifest.py`: `files` (a directory stands for its VHDL files) in `library`.
-  Each module's own manifest is found by the walk, so `modules` is not followed.
+  `$(VAR)` come from the environment; `//`, `/* */` and `#` comments, `-v`, `-y` and
+  other options are skipped. Options are read in either case (`-INCDIR`).
+- hdlmake `Manifest.py`: `files` (a directory stands for its VHDL files, and for the
+  Verilog files it has) in `library`. Each module's own manifest is found by the walk, so
+  `modules` is not followed.
 - Questa/ModelSim projects (`.mpf`): `Project_File_N` with the `compile_to` library of
   `Project_File_P_N`.
+
+The same files give the Verilog sources they list their include directories and macros,
+added to `[verilog]` `include_dirs` and `defines` (whose macros win) when one of those
+files is parsed; a file that no tool file lists has those of `vfl.toml` alone: `+incdir+a+b`, `-incdir`,
+`-I`, `+define+A=1+B`, `-define` and `-D` in a `.f` list; Verilog `is_include_file` files
+(their directory, or `include_path`; not C headers) in a `.core` or EDAM file, and the `vlogdefine` map and
+parameters with a default of an EDAM file (not those of a `.core`: they are for every core a
+target builds, which is only known when FuseSoC runs); `IncludeDirs` and `VerilogDefine` options in an
+`.xpr`, `set_property include_dirs` / `verilog_define` and the same options of
+`synth_design` in a Tcl script; `SEARCH_PATH` and `VERILOG_MACRO` in Quartus settings;
+`include_dirs=` and `defines=` of VUnit's `add_source_files`; `include_dirs` in a
+`Manifest.py`; `vlog_options {+incdir+.. +define+..}` in an `.mpf`.
 
   Bender's `Bender.yml` is not read: it has no VHDL libraries to import.
 
@@ -581,8 +601,8 @@ and far fewer false errors, with zero configuration.
     `vfl schema` draws one diagram as SVG, Mermaid or DOT. It reads the syntax trees only
     and is not part of the language server (done).
 11. Code generation: entity and component instantiations, component declarations and
-    testbench skeletons from an entity, in `vfl new` and as editor commands and code
-    actions (done).
+    testbench skeletons from an entity or a Verilog module, in VHDL, Verilog or
+    SystemVerilog, in `vfl new` and as editor commands and code actions (done).
 12. Semantic highlighting: names colored by what the analysis resolved them to, in the
     language server and the Notepad++ plugin (done).
 13. Design checks: missing, mixed and wrongly polarized resets, open inputs, `inout`
@@ -597,7 +617,7 @@ and far fewer false errors, with zero configuration.
     1. `vfl-verilog-syntax`: a lossless lexer and parser in the same style as
        `vfl-syntax`, with its own rowan language and kinds, so the VHDL crates do not
        change. Directives are trivia; `` `ifdef `` branches not compiled are one
-       `INACTIVE` trivia token; macros are not expanded but parsed where they stand
+       `INACTIVE` trivia token; in the lossless tree macros are not expanded but parsed where they stand
        (an expression, an item or a statement). Classes, covergroups, properties,
        sequences and constraints are opaque. `vfl check` reads `.v`/`.sv` files
        (done).
@@ -614,10 +634,27 @@ and far fewer false errors, with zero configuration.
        alignment, checks) is generic over a `Lang` trait that each language implements
        with its tables: which nodes are items and containers, which keywords start or
        end lines, how tokens are spaced, what lines up. It is monomorphized, so VHDL
-       formatting runs the same code as before. The language server answers syntax
+       formatting runs the same code as before; what only Verilog does (brace lists
+       whose values hang under the first, lines kept out of alignment when it would
+       take them past `max_width`, `begin` and `else` placed by `[format.verilog]`)
+       sits behind constants and hooks of the trait that VHDL leaves at their defaults.
+       Code in an `` `ifdef `` branch that is not compiled is one token of the tree: it
+       is laid out on its own, wrapped in the construct it stands in (a module for
+       items, a task for statements, a port list for ports, ...) so that it parses,
+       in one more pass over its text, and only its tokens are checked afterwards.
+       Text that does not parse that way (half a statement) is re-indented from the
+       code after it and the blocks and parentheses it leaves open. Range formatting
+       lays such a branch out only when a selected line is in it; a branch that is
+       merely between replaced lines is left out of the edits, so a keystroke next to
+       a long branch costs nothing more. The language server answers syntax
        errors, symbols, folding and semantic tokens of Verilog files from their trees,
-       without the VHDL analysis (done).
-    4. Lint rules and semantic checks for the synthesizable subset.
+       without the VHDL analysis; hover, definitions, references and rename resolve a
+       name with the scopes of the lint rules, one file at a time, and find its uses by
+       looking only in the files that spell it (done).
+    4. Lint rules and semantic checks for the synthesizable subset, with the
+       preprocessor (includes, macros with arguments, the include directories and
+       macros of the tool files) and completion, signature help, inlay hints and the
+       hierarchies in the language server (done).
 
     Files are dispatched by extension when the project is collected; a project without
     Verilog files never runs Verilog code.

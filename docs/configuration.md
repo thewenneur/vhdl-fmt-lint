@@ -21,6 +21,7 @@ topic, each with a `vfl.toml` and a file before and after `vfl fmt` or `vfl lint
 - [Config files](#config-files): where they are looked up and how they combine
 - [`[project]`](#project): sources, standard and libraries
 - [`[format]`](#format): the formatter
+- [`[format.verilog]`](#formatverilog): `begin` and `else` in Verilog and SystemVerilog
 - [`[format.align]`](#formatalign): column alignment
 - [`[lint]`](#lint): presets and per-rule settings
 - [`[doc]`](#doc): documentation generation (`vfl doc`)
@@ -56,8 +57,8 @@ outer file: an inner `exclude = ["a/**"]` replaces an outer `exclude`, it does n
 ### Editor settings
 
 An editor can set any `vfl.toml` key of its own: in VS Code, a setting per `[format]` key
-(`vfl.format.<key>`), `vfl.lint.preset`, and `vfl.config` for any other key; in Notepad++,
-the **My format settings** window and the **My settings file** (`vfl_npp.toml`); in Zed and
+(`vfl.format.<key>`), `vfl.lint.preset`, `vfl.verilog.mode`, and `vfl.config` for any other key; in Notepad++,
+the **My format settings** window, **My Verilog mode** and the **My settings file** (`vfl_npp.toml`); in Zed and
 other LSP clients, `config` in the initialization options (see
 [editors.md](editors.md#editor-settings)). They are empty by default. Each key the editor
 sets wins over the config files, which give every other key: an editor that sets only
@@ -89,7 +90,8 @@ they work, from their editor's settings, without touching the shared file:
    [`scripts/pre-commit`](../scripts/pre-commit): copy it to `.githooks/pre-commit` in the
    repository, make it executable, and have everyone turn it on once with
    `git config core.hooksPath .githooks` (or copy it to `.git/hooks/pre-commit` for one
-   clone). It formats the staged VHDL and Verilog files and stages the result, then runs
+   clone). It formats the staged VHDL and Verilog files (those with the usual extensions and
+   with the ones `vfl.toml` sets) and stages the result, then runs
    `vfl lint` on the whole repository and refuses the commit on syntax errors or on lint
    findings at the failing level: errors by default, `git config vfl.failOn warn` for
    warnings too, `info` for any finding. A partly staged file is not rewritten;
@@ -177,10 +179,12 @@ Normally not needed: vfl puts each file in a library by itself, from these sourc
 1. `[project.libraries]` in `vfl.toml`, which always wins.
 2. Library lists of other tools found in the tree, read without running them: VUnit
    `run.py`, FuseSoC `.core`, Edalize EDAM (`*.eda.yml`, `edam.json`), Vivado `.xpr` and Tcl
-   `read_vhdl -library` scripts, Quartus `.qsf` / `.qip`, `.f` file lists (`-makelib` and
-   `-work` libraries, nested `-f`/`-F`), hdlmake `Manifest.py` (`library` and `files`) and
-   Questa/ModelSim `.mpf` projects (`compile_to`). See
-   [design.md](design.md#project-autodiscovery) for what each one is read for.
+   `read_vhdl -library` and `read_verilog -library` scripts, Quartus `.qsf` / `.qip`, `.f`
+   file lists (`-makelib` and `-work` libraries, nested `-f`/`-F`), hdlmake `Manifest.py`
+   (`library` and `files`) and Questa/ModelSim `.mpf` projects (`compile_to`). They place
+   Verilog and SystemVerilog files too, and give them include directories and macros (see
+   [`[verilog]`](#verilog)). See [design.md](design.md#project-autodiscovery) for what each
+   one is read for.
 3. rust_hdl's `vhdl_ls.toml` (or `.vhdl_ls.toml`) in the project root, with `$VAR`
    expansion.
 4. Inference from the code: a unit referenced as `lib.unit` puts the file that declares it
@@ -331,15 +335,61 @@ The same settings format Verilog and SystemVerilog files, where they have a mean
   lists, `association_separator` that of connections, parameter values and calls.
 - `space_after_keyword` puts a space between `(` and `if`, `for`, `foreach`, `while`,
   `case`, `repeat` and `wait`.
+- `break_expressions` and `operator_position` break a line that is still too long at
+  its operators, as for VHDL: the `:` of `?:` first, then `||`, `&&`, `|`, `^`, `&`, the
+  comparisons, shifts, `+` and `-`, then `*`, `/`, `%`; then the `,` of a declaration of
+  several names and the `or` of an event list. The operators of an index or a range
+  (`mem[base + offset]`) break last, when nothing else on the line can. The continuation
+  lines of `?:` start under the first value with `[format.align] conditional_continuation`.
+- `end_label` adds or removes the name after the end of a named construct in
+  SystemVerilog files: `endmodule : counter`, `endfunction : parity`, `end : g_stage`.
+  Verilog has no such names, so files read as Verilog are left alone, and so is an `end`
+  whose name is declared in another `` `ifdef `` branch. `space_before_label_colon`
+  writes `end : name` or `end: name`, and `begin : name` likewise.
+- `case_alternative = "break"` starts the statement of every case item on its own line.
+- `[format.blank_lines]`: `before_begin` and `after_begin` are for the `begin` of a
+  block, `before_end` for `end`, `endcase`, `endmodule` and the like, `before_process`
+  for `always` and `initial` blocks and generate constructs, and
+  `between_declaration_groups` separates imports, parameters, port declarations, types,
+  nets and variables, genvars, and functions and tasks.
 - `keyword_case`, `identifier_case` and `[format.declaration_case]` do not apply: Verilog
-  is case-sensitive. Nor do `end_label`, `end_keyword`, `space_before_label_colon`,
-  `case_alternative`, `break_expressions`, `operator_position` and `[format.blank_lines]`.
+  is case-sensitive. Nor does `end_keyword`.
 
-`begin` and `else` stay where they are written: on the line of the `if` or `always`, or
-on a line of their own. A statement that is the body of an `if`, a loop or an `always`
-without `begin` is indented one level when it starts a line. Compiler directives keep the
-indentation they have, and code in an `` `ifdef `` branch that is not compiled is kept as
-written. `// vfl: off` and `// vfl: on` leave the lines between them alone.
+`begin` and `else` stay where they are written by default: on the line of the `if` or
+`always`, or on a line of their own; [`[format.verilog]`](#formatverilog) moves them. A
+statement that is the body of an `if`, a loop or an `always` without `begin` is indented
+one level when it starts a line.
+
+Connections by position (`sub u (a, b, c);`, gates), concatenations, assignment patterns
+and the sets of `inside` (`{a, b}`, `'{...}`, `x inside {A, B}`) keep their elements on
+the lines they are written on, and are broken one element per line only when a line is
+longer than `max_width`; the values of an enumeration type go one per line when they do
+not fit. When the first value in braces is written on the line of the `{`, the lines after
+it start under that value (with `[format.align] conditional_continuation`, else one level
+in):
+
+```systemverilog
+assign bus = {header,
+              payload,
+              crc};
+```
+
+A line that is still longer than `max_width` is left out of column alignment, so that it
+does not push the lines around it out, and so is a line that lining up with the others
+would make longer than `max_width`: the others line up without it.
+
+Compiler directives keep the indentation they have. Code in an `` `ifdef `` branch that is
+not compiled is formatted too when it reads as whole items, statements, case items,
+ports, parameters, connections, arguments, members or values in braces. Otherwise (half a
+statement, part of an expression, a branch more than eight `` `ifdef `` deep in code that
+is not compiled) it is moved, its lines keeping their indentation relative to one another:
+to where the branch compiled instead of it is, or where the code after `` `endif `` tells,
+counting the `begin`, `end` and parentheses it leaves open or closes. So are constructs
+the formatter keeps as written, such as `specify` blocks. `// vfl: off` and `// vfl: on`
+leave the lines between them alone, in branches that are not compiled too. Formatting
+some lines only (`vfl fmt --lines`, format selection, format on type) formats a branch
+that is not compiled when one of the lines is in it, and on typing only a branch up to
+16 KB.
 
 ### List layouts
 
@@ -533,6 +583,33 @@ begin
     ...
 ```
 
+## `[format.verilog]`
+
+Settings that only Verilog and SystemVerilog files have.
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `begin` | string | `"preserve"` | Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `"same-line"` (`if (x) begin`), `"own-line"` (on the next line, under the `if`) or `"preserve"` (where it is written). |
+| `else` | string | `"preserve"` | Where an `else` that follows `end` goes: `"same-line"` (`end else`), `"own-line"` or `"preserve"`. |
+
+```toml
+[format.verilog]
+begin = "same-line"
+else = "same-line"
+```
+
+```systemverilog
+always_ff @(posedge clk) begin
+    if (rst) begin
+        q <= '0;
+    end else begin
+        q <= d;
+    end
+end
+```
+
+A `begin` or `else` after a comment stays where it is.
+
 ## `[format.align]`
 
 Which columns the formatter lines up, and across which lines. Every token is aligned by
@@ -561,6 +638,8 @@ parameters; `declaration` those of net, variable, port and parameter declaration
 kind among themselves) and of struct members; `assignment` the `=`, `<=` and compound
 operators of consecutive assignments; `association` the `(` of named connections
 (`.clk  (clk)`); and `case_choice` the statements after the `:` of case items.
+`conditional_continuation` is for the values of `?:` and for the values in braces after
+the first (`{a,` then `b}`).
 
 `scope` takes:
 
@@ -725,7 +804,7 @@ from the configs that apply to the project root.
 | `out_dir` | string | `"doc"` | Where `vfl doc` writes, relative to the project root. Existing files there are overwritten, others are kept. |
 | `format` | string | `"html"` | `"html"`: self-contained pages with the diagrams inline, light and dark. `"markdown"`: `.md` pages, with the diagrams as `.svg` files next to them (or Mermaid blocks, see `[doc.diagrams]`). `"asciidoc"`: `.adoc` pages for Asciidoctor (or Antora), with the diagrams as `.svg` files next to them. |
 | `title` | string | unset | The title of the index page. Unset: the name of the project directory. |
-| `comments` | string | `"auto"` | Which comments document a declaration: `"marked"` (only comments starting with `--` and `comment_marker`, as in TerosHDL and Doxygen), `"all"` (every comment), `"auto"` (marked comments in files that have any, all comments in the others) or `"none"`. |
+| `comments` | string | `"auto"` | Which comments document a declaration: `"marked"` (only comments starting with `--` and `comment_marker`, as in TerosHDL and Doxygen), `"all"` (every comment), `"auto"` (marked comments in files that have any, all comments in the others) or `"none"`. A Verilog or SystemVerilog file has no marker: every comment above a declaration or ending its line documents it, unless this is `"none"`. |
 | `comment_marker` | string | `"!"` | What follows `--` in a marked comment: `"!"` for `--!`. |
 | `exclude` | array of strings | `[]` | Gitignore-style globs, relative to the project root, of files whose units are left out of the documentation (their entities still count when resolving instances). |
 | `testbenches` | boolean | `true` | Document entities without ports. |
@@ -934,8 +1013,8 @@ spec comments and the pages in detail.
 
 ## `[generate]`
 
-Code generated from an entity: `vfl new`, and the commands of the editor integrations. The
-text is laid out by the formatter, so `[format]` applies to it too.
+Code generated from an entity or a Verilog module: `vfl new`, and the commands of the editor
+integrations. The text is laid out by the formatter, so `[format]` applies to it too.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -967,6 +1046,17 @@ clock input, and a stimulus process that holds the resets, waits, and ends the s
 (`std.env.stop` from VHDL-2008, which stops the simulator without quitting it; with VHDL-93
 the clocks stop and the simulation runs out of events).
 
+The same settings apply to the code generated in Verilog and SystemVerilog (see
+[`vfl new`](cli.md#vfl-new)), where `{entity}` is the module name. A Verilog testbench is a
+module without ports under `` `timescale 1ns / 1ps ``, with a `localparam` for each
+parameter, a `reg` or a `wire` (`logic` in SystemVerilog) for each port, the design under
+test, an `always` block for each clock and `initial` blocks for the reset and the stimulus,
+which ends with `$stop` (the simulator stops without quitting, as with `std.env.stop`).
+`clock_period` is converted to nanoseconds; `testbench_architecture` and `testbench_dut` do
+not apply. The clocks of a module are the ports of its `posedge` and
+`negedge` events, and the level of a reset is the one its `always` blocks test (`if (!rst_n)`,
+`negedge rst_n`); the patterns decide for the modules that show neither.
+
 ## `[verilog]`
 
 Verilog and SystemVerilog sources. How much vfl does with them is set by `mode`; by
@@ -975,8 +1065,8 @@ default, only the names VHDL needs:
 | `mode` | What vfl does with Verilog and SystemVerilog files |
 |--------|------------------------------------------------------|
 | `"off"` | Ignores them: they are not read, checked, formatted or linted. |
-| `"names"` (default) | Reads them only for the modules VHDL instantiates, so that `entity work.fifo` resolves and its port and generic maps are checked, hover and go to definition work from VHDL, and `vfl doc` documents the modules. Nothing in the Verilog files themselves is reported, formatted or colored. |
-| `"full"` | Everything below: `vfl check`, `vfl fmt` and `vfl lint` work on them, and the editors format, lint, outline and color them. This support is in progress, so vfl says so once: `vfl` on standard error, the language server and the Notepad++ plugin in a message. |
+| `"names"` (default) | Reads them only for the modules VHDL instantiates, so that `entity work.fifo` resolves and its port and generic maps are checked, hover and go to definition work from VHDL, and `vfl doc`, `vfl spec` and `vfl schema` document the modules, interfaces and packages. Nothing in the Verilog files themselves is reported, formatted or colored. |
+| `"full"` | Everything below: `vfl check`, `vfl fmt` and `vfl lint` work on them, and the editors format, lint, outline and color them, with hover, completion, signature help, go to definition, find references and rename in them. |
 
 With `mode = "full"`, `vfl check` parses them. In `vfl lint`, `vfl doc`
 and the language server, their modules are entities VHDL can instantiate (`entity
@@ -991,11 +1081,49 @@ Verilog files and packages. The extension of a file decides how it is parsed: fi
 `` `begin_keywords `` directive in a file still changes the reserved words for the part
 of the file it covers.
 
+Statements, items and expressions may nest 128 levels deep; anything deeper is the syntax
+error `nesting too deep`. The branches of an `else if` chain and of a chain of `? :` do not
+count as nesting, up to 250 of them around one place.
+
 Compiler directives are not run as a separate pass: `` `ifdef `` / `` `ifndef `` /
 `` `elsif `` / `` `else `` pick the branch that is parsed, from the macros defined by
 `defines`, by `` `define `` in the file and in the files it includes. Included files are
-looked up in the including file's directory, then in `include_dirs`. Macro uses are not
-expanded.
+looked up in the including file's directory, then in `include_dirs`, then among the files
+of the project (the file whose path ends with the name written). `vfl check`,
+`vfl lint` and the language server expand macro uses (with arguments, defaults,
+`` `` `` and `` `" ``) and check the resulting code; what they report in it is reported at
+the macro use. `vfl fmt` formats the text as written and does not expand anything. With
+the default `mode = "names"`, `vfl lint` and the language server read the modules as they
+are written, so that a project of many Verilog files loads fast: a port whose size a macro
+gives has no known size there. `vfl order`, `vfl doc`, `vfl spec`, `vfl schema`, `vfl new`
+and `vfl project` expand the macros in both modes. A file
+that holds a piece of the code of the file that includes it and no module, interface or
+package (the statements of a block, the items of a `case`, the names of an `enum`, a list of
+ports or connections, the items of a class) is checked as that piece; `vfl fmt` leaves such
+a file as it is. An `` `include `` that is not found and a macro nothing defines are
+reported by [`verilog/missing-include`](lints.md#verilogmissing-include) and
+[`verilog/undefined-macro`](lints.md#verilogundefined-macro).
+
+The tool files found in the tree add their include directories and macros to
+`include_dirs` and `defines` for the files they list (a list for a test bench says nothing
+of the sources it does not name), so that a project that has them needs neither key:
+`+incdir+` and `+define+` (or `-incdir`, `-I`, `-define`, `-D`) in a `.f` list,
+`is_include_file` files in a FuseSoC `.core` or an EDAM file, and the `vlogdefine` map and
+parameters with a default of an EDAM file, `include_dirs` and `verilog_define` in a Vivado project or Tcl script,
+`SEARCH_PATH` and `VERILOG_MACRO` in Quartus settings, `include_dirs` and `defines` of
+VUnit's `add_source_files`, `include_dirs` in an hdlmake `Manifest.py`, and the
+`+incdir+` and `+define+` of `vlog_options` in a Questa project. The directories of
+`include_dirs` are searched first, and a macro of `defines` wins over a tool file's of the
+same name; of two tool files that list a file, the first by path gives a macro both
+define. `vfl project` lists what the tool files give. `vfl check` and `vfl fmt` look for
+the tool files, which takes a walk of the project, only when a file includes another or
+reads a macro.
+
+`` `define ``s do not carry from one file to the next, as each file is read on its own. A
+project that relies on the compilation order for its macros (a `defines.vh` compiled first)
+names those files in `define_files`; [`verilog/undefined-macro`](lints.md#verilogundefined-macro)
+names the file of the project that defines the macro, and a `define_files` entry that is not
+a file is reported.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
@@ -1004,8 +1132,10 @@ expanded.
 | `standard` | string | `"1364-2005"` | The Verilog standard of those files: `"1364-1995"`, `"1364-2001"`, `"1364-2005"` (or `"1995"`, `"2001"`, `"2005"`), or a SystemVerilog one to parse `.v` files as SystemVerilog. |
 | `sv_extensions` | array of strings | `["sv", "svh"]` | File extensions, without the dot, of SystemVerilog sources. |
 | `sv_standard` | string | `"1800-2017"` | The SystemVerilog standard of those files: `"1800-2005"`, `"1800-2009"`, `"1800-2012"`, `"1800-2017"`, `"1800-2023"` (or `"sv2005"` ... `"sv2023"`). |
-| `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files. |
-| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"` (only whether a macro is defined matters so far). |
+| `include_dirs` | array of strings | `[]` | Directories, relative to the project root, searched for `` `include `` files, before those of the tool files. |
+| `defines` | array of strings | `[]` | Macros defined before every file, as `"NAME"` or `"NAME=value"`, besides those of the tool files. |
+| `define_files` | array of strings | `[]` | Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first. |
+| `verilator_pragmas` | boolean | `false` | Whether `// verilator lint_off CODE` ... `// verilator lint_on CODE` silence, between them, the rules that report what the Verilator message does (see [In-source comments](#in-source-comments)). |
 
 ## `[lsp]`
 
@@ -1052,11 +1182,52 @@ Lint suppression:
 Without rule ids, every rule is silenced. A category (`naming`, `style`, `sema`, `verilog`)
 silences all its rules. Ids may be separated by commas or spaces, and the list may be followed
 by another `--` comment explaining why. Verilog and SystemVerilog files write the same
-comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`).
+comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`) or
+`/* */` (`/* vfl-ignore sema/unused-signal */`).
 The editor's **Ignore in this file** quick fix adds the rule to the `vfl-ignore-file` comment
 of the file header (the comments before the first line of code) when it has one, and
 otherwise writes its comment on a line of its own just after the header, never above it.
 A header with a zone for these comments names it with `[lint] ignore_file_zone`.
+
+With `verilator_pragmas = true` under [`[verilog]`](#verilog), the lines from a
+`// verilator lint_off CODE` (or `/* verilator lint_off CODE */`) to the matching
+`lint_on CODE`, or to the end of the file without one, are silenced for the rules that
+report what the Verilator message does. `// verilator lint_save` keeps what is switched off
+at that line and `// verilator lint_restore` brings it back, ending every `lint_off` since.
+It is off by default, so that comments written for
+another tool hide nothing unasked. A code not listed silences nothing.
+
+| Verilator code | Rules silenced |
+|----------------|----------------|
+| `WIDTH`, `WIDTHEXPAND`, `WIDTHTRUNC`, `WIDTHCONCAT` | `sema/width-mismatch`, `sema/comparison-width` |
+| `CASEINCOMPLETE` | `verilog/case-default` |
+| `CASEOVERLAP` | `sema/duplicate-choice` |
+| `CASEWITHX` | `sema/dont-care-compare` |
+| `CASEX` | `verilog/casex` |
+| `CMPCONST`, `UNSIGNED` | `sema/constant-condition` |
+| `SELRANGE` | `sema/index-range` |
+| `UNOPT`, `UNOPTFLAT` | `sema/combinational-loop` |
+| `DEFPARAM` | `verilog/defparam` |
+| `STMTDLY`, `ASSIGNDLY` | `sema/synthesis-delay` |
+| `INFINITELOOP` | `sema/infinite-loop` |
+| `GENUNNAMED` | `style/missing-label` |
+| `VARHIDDEN` | `sema/hidden-declaration` |
+| `ASCRANGE`, `LITENDIAN` | `style/range-direction` |
+| `BLKSEQ` | `verilog/blocking-in-clocked` |
+| `COMBDLY` | `verilog/nonblocking-in-combinational` |
+| `BLKANDNBLK` | `verilog/mixed-assignments` |
+| `MULTIDRIVEN` | `verilog/multiple-drivers` |
+| `IMPLICIT` | `verilog/implicit-net` |
+| `UNUSEDSIGNAL` | `sema/unused-signal`, `sema/unused-variable`, `sema/unused-port`, `sema/unread-signal` |
+| `UNUSEDPARAM` | `sema/unused-generic`, `sema/unused-constant` |
+| `UNUSEDGENVAR` | `sema/unused-variable` |
+| `UNUSED` | those of `UNUSEDSIGNAL` and `UNUSEDPARAM` |
+| `UNDRIVEN` | `sema/undriven-signal` |
+| `LATCH` | `sema/inferred-latch` |
+| `PINMISSING` | `verilog/unconnected-input` |
+| `DECLFILENAME` | `style/file-name` |
+| `MODDUP` | `sema/duplicate-unit` |
+| `SYNCASYNCNET` | `sema/mixed-reset` |
 
 ```vhdl
 signal spare : std_logic;  -- vfl-ignore sema/unused-signal -- kept for the next board rev
@@ -1127,6 +1298,10 @@ block_boundary = "blank-line"
 
 [format.blank_lines]
 
+[format.verilog]
+begin = "preserve"
+else = "preserve"
+
 [lint]
 preset = "recommended"
 
@@ -1195,6 +1370,8 @@ sv_extensions = ["sv", "svh"]
 sv_standard = "1800-2017"
 include_dirs = []
 defines = []
+define_files = []
+verilator_pragmas = false
 
 [lsp.inlay_hints]
 ports = true

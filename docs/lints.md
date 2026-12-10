@@ -128,13 +128,62 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/logic-depth`](#semalogic-depth) | off | off |  |
 | [`sema/swapped-association`](#semaswapped-association) | off | info |  |
 | [`sema/expensive-operator`](#semaexpensive-operator) | info | warn |  |
+| [`sema/ambiguous-call`](#semaambiguous-call) | error | error |  |
+| [`sema/assignment-kind`](#semaassignment-kind) | error | error | safe |
+| [`sema/association`](#semaassociation) | error | error |  |
+| [`sema/attribute-specification`](#semaattribute-specification) | error | error |  |
+| [`sema/circular-dependency`](#semacircular-dependency) | error | error |  |
+| [`sema/clock-as-data`](#semaclock-as-data) | warn | warn |  |
+| [`sema/component-mismatch`](#semacomponent-mismatch) | error | error |  |
+| [`sema/configuration`](#semaconfiguration) | error | error |  |
+| [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
+| [`sema/constraint`](#semaconstraint) | error | error |  |
+| [`sema/declared-before`](#semadeclared-before) | error | error |  |
+| [`sema/default-association`](#semadefault-association) | off | info |  |
+| [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
+| [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
+| [`sema/impure-function`](#semaimpure-function) | error | error |  |
+| [`sema/infinite-loop`](#semainfinite-loop) | warn | error |  |
+| [`sema/internal-tristate`](#semainternal-tristate) | warn | warn |  |
+| [`sema/metavalue-assignment`](#semametavalue-assignment) | off | info |  |
+| [`sema/misplaced-statement`](#semamisplaced-statement) | error | error |  |
+| [`sema/missing-body`](#semamissing-body) | error | error |  |
+| [`sema/missing-wait`](#semamissing-wait) | error | error |  |
+| [`sema/mixed-clock-edges`](#semamixed-clock-edges) | warn | warn |  |
+| [`sema/mode-view`](#semamode-view) | error | error |  |
+| [`sema/multi-bit-synchronizer`](#semamulti-bit-synchronizer) | warn | warn |  |
+| [`sema/others-position`](#semaothers-position) | error | error |  |
+| [`sema/port-bounds`](#semaport-bounds) | warn | warn |  |
+| [`sema/postponed-delta`](#semapostponed-delta) | error | error |  |
+| [`sema/read-only-target`](#semaread-only-target) | error | error |  |
+| [`sema/reset-source`](#semareset-source) | warn | error |  |
+| [`sema/return-value`](#semareturn-value) | error | error |  |
+| [`sema/sensitivity-list-form`](#semasensitivity-list-form) | warn | warn | safe |
+| [`sema/standard-feature`](#semastandard-feature) | error | error |  |
+| [`sema/state-type`](#semastate-type) | off | info |  |
+| [`sema/static-condition`](#semastatic-condition) | info | warn |  |
+| [`sema/superfluous-reset`](#semasuperfluous-reset) | info | warn |  |
+| [`sema/unconstrained-integer`](#semaunconstrained-integer) | info | warn |  |
+| [`sema/unneeded-others`](#semaunneeded-others) | off | off |  |
+| [`sema/unregistered-output`](#semaunregistered-output) | off | info |  |
+| [`sema/unsafe-fsm`](#semaunsafe-fsm) | off | info |  |
+| [`sema/wait-in-sensitized-process`](#semawait-in-sensitized-process) | error | error |  |
 | [`verilog/blocking-in-clocked`](#verilogblocking-in-clocked) | warn | warn | unsafe |
 | [`verilog/nonblocking-in-combinational`](#verilognonblocking-in-combinational) | warn | warn | unsafe |
+| [`verilog/mixed-assignments`](#verilogmixed-assignments) | warn | warn | |
 | [`verilog/multiple-drivers`](#verilogmultiple-drivers) | warn | error | |
 | [`verilog/implicit-net`](#verilogimplicit-net) | warn | error | |
+| [`verilog/unknown-module`](#verilogunknown-module) | info | warn | |
+| [`verilog/unused-type`](#verilogunused-type) | off | warn | |
 | [`verilog/unconnected-input`](#verilogunconnected-input) | off | warn | |
 | [`verilog/default-nettype`](#verilogdefault-nettype) | off | warn | |
+| [`verilog/missing-include`](#verilogmissing-include) | warn | error | |
+| [`verilog/undefined-macro`](#verilogundefined-macro) | warn | error | |
+| [`verilog/unchecked-names`](#verilogunchecked-names) | info | warn | |
 | [`verilog/case-default`](#verilogcase-default) | off | warn | |
+| [`verilog/casex`](#verilogcasex) | off | warn |  |
+| [`verilog/defparam`](#verilogdefparam) | off | warn |  |
+| [`verilog/empty-statement`](#verilogempty-statement) | off | warn | safe |
 | [`style/no-buffer-ports`](#styleno-buffer-ports) | warn | warn | unsafe |
 | [`style/no-std-logic-arith`](#styleno-std-logic-arith) | warn | warn | unsafe |
 | [`style/line-length`](#styleline-length) | off | warn | |
@@ -154,6 +203,20 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`style/port-order`](#styleport-order) | off | info | |
 | [`style/process-all`](#styleprocess-all) | off | info | unsafe |
 | [`style/shared-variable`](#styleshared-variable) | off | warn | |
+| [`style/association-order`](#styleassociation-order) | off | info |  |
+| [`style/deprecated-package`](#styledeprecated-package) | warn | warn |  |
+| [`style/literal-form`](#styleliteral-form) | warn | error |  |
+| [`style/missing-label`](#stylemissing-label) | off | info |  |
+| [`style/multiple-declarations`](#stylemultiple-declarations) | off | info |  |
+| [`style/nested-comment`](#stylenested-comment) | warn | warn |  |
+| [`style/nesting-depth`](#stylenesting-depth) | off | warn |  |
+| [`style/operator-precedence`](#styleoperator-precedence) | info | warn |  |
+| [`style/prohibited`](#styleprohibited) | off | off |  |
+| [`style/range-direction`](#stylerange-direction) | off | info |  |
+| [`style/reserved-word`](#stylereserved-word) | info | warn |  |
+| [`style/secondary-unit-file`](#stylesecondary-unit-file) | off | info |  |
+| [`style/unknown-pragma`](#styleunknown-pragma) | warn | warn |  |
+| [`style/unneeded-library`](#styleunneeded-library) | warn | warn | safe |
 | [`doc/stale-reference`](#docstale-reference) | info | warn |  |
 | [`vendor/syntax`](#vendorsyntax) | error | error | |
 | [`vendor/unknown-command`](#vendorunknown-command) | warn | warn | |
@@ -898,7 +961,9 @@ end label does not count.
 
 Subprograms declared directly in a package or an entity are visible to the whole project, and
 are only checked with the `public` option, which looks for calls in every unit of the
-project. Operators (`"+"`) and the methods of protected types are not checked.
+project. Operators (`"+"`) and the methods of protected types are not checked. The
+functions and tasks of a Verilog package are checked the same way, against the calls in
+every Verilog file of the project.
 
 | Option | Type | Default |
 |--------|------|---------|
@@ -1579,7 +1644,8 @@ u1 : entity work.filt port map (bypass => '0', ...);   -- `bypass` is '0' everyw
 ```
 
 Reported at the port's declaration. Positional associations and ports left to their default
-are not counted. The rule reads every instance of the project, once per lint run, and only
+are not counted. An instance in a Verilog or SystemVerilog module counts too: one that
+connects the port to something other than that constant clears the finding. The rule reads every instance of the project, once per lint run, and only
 when it is on: off in `recommended`, `info` in `strict`.
 
 ### `project/layering`
@@ -1628,17 +1694,35 @@ after assigning it.
 
 A combinational block assigns with `<=`. The block does not see its own assignments until it
 runs again, so a value read after being assigned is stale, and simulation can loop through
-extra delta cycles.
+extra delta cycles. An assignment with a delay or an event before its value
+(`y <= #5 a;`) is not reported: it models a wire that delays every change, which `=`
+would not.
 
 Fix (unsafe): replaces `<=` with `=`.
+
+### `verilog/mixed-assignments`
+
+A variable is assigned with `=` in one place and with `<=` in another. The two kinds take
+effect at different times of a time step, so which value a reader sees depends on the order
+the simulator runs the blocks. A variable declared in a block or a function, and the
+alternatives of an `if` or `case` generate, which never coexist, are not reported.
+
+```verilog
+always @(posedge clk) q <= d;
+always @(posedge clk) if (clear) q = 1'b0;   // `q` is assigned with both `=` and `<=`
+```
 
 ### `verilog/multiple-drivers`
 
 A variable is assigned by two `always` blocks, or by a block and a continuous assignment.
-Synthesis cannot build it, and simulation keeps whichever assignment ran last. Only
-assignments to the whole variable count: blocks assigning different bits (`q[0]` in one,
-`q[1]` in another) are not reported. `initial` blocks are not drivers, nor are the
-alternatives of an `if` or `case` generate, which never coexist.
+Synthesis cannot build it, and simulation keeps whichever assignment ran last. A `wire`, a
+`uwire` or an output port driven by two continuous assignments (or by one and the value of
+its declaration) is reported too, as the drivers fight; a `tri`, `wand` or `wor` net, an
+`inout` port and a net with a driver that can be `z` are meant to have several. Assignments
+to different bits (`q[0]` in one, `q[1]` in another) are not reported; assignments to
+constant bit ranges that overlap (`q[3:0]` and `q[2]`) are. `initial` blocks are not
+drivers, nor are the alternatives of an `if` or `case` generate, which never coexist. What
+an instance drives through its output ports is not counted.
 
 ### `verilog/implicit-net`
 
@@ -1647,6 +1731,32 @@ a continuous assignment. Verilog declares it as an implicit 1-bit wire, so a typ
 missing declaration of a vector goes unnoticed. Not reported under
 `` `default_nettype none ``, where such a name is an error that
 [`sema/unresolved-name`](#semaunresolved-name) reports.
+
+### `verilog/unknown-module`
+
+An instance names a module that no file of the project declares: no Verilog module,
+interface, program or primitive, and no VHDL entity. Its connections cannot be checked, and
+what it drives or reads is unknown. The cells of the bundled vendor libraries (`IBUF`,
+`FDRE`) are known, and so are the usual Xilinx, Intel and Lattice primitives by name
+(`MMCME4_BASE`, `altsyncram`, `SB_PLL40_CORE`). Nothing is reported for a name that an
+included file that is not found, a macro or code an `` `ifdef `` leaves out may declare.
+`info` in `recommended`, as a project often leaves the cells of its technology library out
+of the files vfl reads.
+
+A VHDL entity of the name does not count when the instance names ports or parameters and
+none of them is one of the entity's: the instance is taken to be of another module of that
+name, and the message says so. A typo in the only port an instance names reads the same.
+
+```verilog
+fifo_sync u_fifo (.clk(clk));   // no file of the project declares the module `fifo_sync`
+```
+
+### `verilog/unused-type`
+
+A `typedef` of a module is named nowhere in it. An enumeration one of whose names is used
+is not reported, nor is a type with `unused` in its name, a type of a package or an
+interface (other files may use it), or a type of a module that includes a file in its body
+or has a macro that is not expanded where a declaration goes: either may name the type.
 
 ### `verilog/unconnected-input`
 
@@ -1665,6 +1775,39 @@ A file declares a module without `` `default_nettype none `` in effect, so a nam
 declares becomes an implicit wire instead of an error. Each such module is reported, at its
 keyword. The directive is in effect from where it appears to the next `` `default_nettype ``.
 
+### `verilog/missing-include`
+
+An `` `include `` names a file that is not in the directory of the including file, not in
+the `include_dirs` of [`[verilog]`](configuration.md#verilog), and not a file of the project
+whose path ends with the name written. The macros and declarations
+of that file are unknown, so macro uses may be reported as undefined
+([`verilog/undefined-macro`](#verilogundefined-macro)) and the names of the modules of the
+file are not checked ([`verilog/unchecked-names`](#verilogunchecked-names)). A missing file
+included by an included file is reported at the `` `include `` of the linted file.
+
+### `verilog/undefined-macro`
+
+A macro is used that nothing defines: no `` `define `` before the use, in the file or in a
+file it includes, and no entry of `defines` or `define_files` under
+[`[verilog]`](configuration.md#verilog). The use is parsed where it stands, as an expression,
+an item or a statement, and what it stands for is not checked. A project whose macros come
+from the command line of its tools, or from a file every file is compiled after, lists them
+in `defines` or `define_files`; when another file of the project defines the macro, the
+message names that file. A macro used in the body of another macro is reported at the use
+of the latter. Nothing is reported in a file that another file of the project includes, as
+its macros may come from that file.
+
+### `verilog/unchecked-names`
+
+The names of a module are not checked, because a name might come from something vfl cannot
+see: a package the module imports that no file of the project declares, a file it includes
+that is not found, or a macro nothing defines used where a declaration goes. In such a module
+[`sema/unresolved-name`](#semaunresolved-name) and
+[`verilog/implicit-net`](#verilogimplicit-net) stay silent; this finding says so once per
+module, at the cause, and `vfl lint` ends with the number of such modules. The unused, unread
+and undriven checks still run there, as what the module declares itself is known: see
+[the table of the shared rules](#verilog-and-systemverilog) for where they do not.
+
 ### `verilog/case-default`
 
 A `case` in a combinational block has no `default` item and does not list every value of
@@ -1673,6 +1816,27 @@ its selector. The block keeps the previous value for the missing values, a latch
 before the `case`. A `case` is taken as complete when it is `unique` or `priority`, has a
 `full_case` synthesis directive (`(* full_case *)` or `// synopsys full_case`), lists every
 member of an enumeration, or lists every value of a selector of up to 12 bits.
+
+### `verilog/casex`
+
+A `casex` statement. It takes an `x` or a `z` as matching anything, in its items and in its
+selector alike: a selector that is unknown in simulation takes the first item, and the
+simulation shows a value the hardware may not have. `casez` with `?` in the items says the
+same and only `z` is a wildcard; SystemVerilog has `case (...) inside`.
+
+### `verilog/defparam`
+
+A `defparam` statement. It sets a parameter of an instance from somewhere else, so the
+instance does not show its own configuration, and the standard lists it for removal. Give
+the value in the instance: `fifo #(.DEPTH(16)) u_fifo (...)`.
+
+### `verilog/empty-statement`
+
+A `;` on its own among the statements of a `begin` ... `end` block, as in `y = a;;`. It is
+an empty statement and changes nothing, but it is often what is left of an edit. The `;`
+after a macro use is not reported, as the macro may be the whole statement, and neither is
+the one that stands for the body of an `if` or a loop. The fix removes it, with its line
+when it is alone on it.
 
 ## `style`
 
@@ -1871,7 +2035,8 @@ Comments that no longer match the code: a header line before the first unit that
 file (`-- File: uart_rx.vhd`) other than this one, or a unit (`-- Entity: uart_rx`) the file
 does not declare, usually a copy left unchanged or a rename; and a
 [`@verifies`](spec.md) comment naming a requirement no `@req` comment of the project
-defines. The tags are those of `[doc.spec]`.
+defines, in a VHDL file or in a comment of a Verilog one. The tags are those of
+`[doc.spec]`.
 
 ```vhdl
 -- File: uart_rx.vhd       (in uart_tx.vhd)
@@ -2151,6 +2316,11 @@ options turns a rule on at `warn`.
 | `naming/module` | Verilog modules, interfaces and programs |
 | `naming/parameter` | Verilog parameters |
 | `naming/task` | Verilog tasks |
+| `naming/interface` | Verilog interfaces (`naming/module` when not set) |
+| `naming/enum-member` | Verilog names of an `enum` |
+| `naming/genvar` | Verilog genvars |
+| `naming/modport` | Verilog modports |
+| `naming/macro` | Verilog macros (`` `define ``) |
 
 Options, all optional:
 
@@ -2193,76 +2363,71 @@ With `[verilog]` `mode = "full"` (see [configuration.md](configuration.md#verilo
 Verilog and SystemVerilog files are linted with the [`verilog/*`](#verilog) rules and these
 shared ones:
 
+Macros are expanded before the rules run, so the code a macro makes is checked like code
+written out. A finding in that code is reported at the macro use, once however many times
+the macro body has it, and has no fix. A file that holds a piece of the code of the file
+that includes it (a list of ports, the items of a `case`, the statements of a block, the
+names of an `enum`, the items of a class) is parsed as that piece: an error in it is
+reported, and the rules that need a module do not run on it.
+
 | Rule | In Verilog |
 |------|-----------|
-| [`syntax/error`](#syntaxerror) | Parse errors, in the standard `[verilog]` sets for the file's extension. |
-| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). Also a port or parameter an instance names that the module does not have. Nothing is reported in a module that imports a package or includes a file the project does not have. |
+| [`syntax/error`](#syntaxerror) | Parse errors, in the standard `[verilog]` sets for the file's extension. The rules that need the meaning of the code wait for the file to parse; an end label that names another construct (`end : other`) is reported and does not stop them. |
+| [`sema/unresolved-name`](#semaunresolved-name) | A name no declaration of the module, its file, an imported package or an included file declares, under `` `default_nettype none `` (otherwise see [`verilog/implicit-net`](#verilogimplicit-net)). A name after `::` that the package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field after `.` that the `struct` or `union` does not have, a name an interface or the modport of a port does not have, and a name a labelled generate block does not declare. A port or parameter an instance names that the module or VHDL entity does not have, and more ports or parameter values connected by position than it has. Nothing is reported in a module that imports a package or includes a file the project does not have: [`verilog/unchecked-names`](#verilogunchecked-names) says so. Names reached through an instance (`u_core.state`) and the members of a class are not checked: a name that starts with an instance of any module of the project is taken to be found through the modules above the one that uses it. A module whose port or parameter list holds a macro that is not expanded may have more ports than those written, so the ports an instance names are not checked against it. |
+| [`sema/no-matching-overload`](#semano-matching-overload) | A call of a function or task of the module, its file or a package with fewer or more arguments than it takes, arguments with a default value being optional. |
+| [`sema/duplicate-unit`](#semaduplicate-unit) | Two modules, interfaces, programs or primitives of one library with the same name, in one file or in two, or two packages: which one an instance or an import gets depends on the order the files are compiled in. Each is reported, with where the others are. |
+| [`sema/read-only-target`](#semaread-only-target) | An assignment to an input port, a parameter or `localparam`, a genvar in a procedure, or a net (`wire`) in a procedure. |
 | [`sema/duplicate-declaration`](#semaduplicate-declaration) | A name declared twice in one scope. `output q; reg q;` declares one port. |
-| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. Not reported in a module that uses a macro as an item or includes a file. |
+| [`sema/unused-signal`](#semaunused-signal), [`sema/unread-signal`](#semaunread-signal), [`sema/undriven-signal`](#semaundriven-signal), [`sema/unused-port`](#semaunused-port), [`sema/unused-generic`](#semaunused-generic) | Nets, variables, ports and parameters of a module. A name containing `unused` (any case) is left alone, as Verilator does: `wire unused_ok = &{a, b};`. A method called on a queue, an array or an object may change it (`q.push_back(x)`, `q.delete`), unless it is one of the built-in ones that only read (`size`, `exists`, `find`, `xor`, `unique`, the `next` of an enumeration, ...). Not reported in a module that includes a file in its body, which may use anything. A macro that is not expanded where a declaration goes silences the checks of constants, genvars, functions, tasks, types and imports only: nets, variables, ports and parameters are still reported. |
+| [`sema/unused-variable`](#semaunused-variable), [`sema/unused-constant`](#semaunused-constant), [`sema/unused-subprogram`](#semaunused-subprogram), [`sema/unused-use`](#semaunused-use) | A genvar, a `localparam`, a function or task, and an `import` of a module that nothing in it uses; for a `typedef` see [`verilog/unused-type`](#verilogunused-type). Those of a package or an interface are not reported, as other files use them; with its `public` option `sema/unused-subprogram` looks for calls of a package's functions and tasks in every Verilog file. An `import` is not reported when the package is not in the project or exports what it imports. |
 | [`sema/sensitivity-list`](#semasensitivity-list), [`sema/unneeded-sensitivity`](#semaunneeded-sensitivity) | The event list of a combinational `always @(...)`. |
-| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A temporary nothing outside the block reads is not reported. |
-| [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
+| [`sema/inferred-latch`](#semainferred-latch) | A variable a combinational block assigns on some paths only. A `for` loop is taken to run. An `if` on parameters is decided at elaboration, so either branch counts. A `default` that assigns less than the items do is not a path of a `case` that lists every value or has a `full_case` directive. A temporary nothing outside the block reads is not reported. |
+| [`sema/width-mismatch`](#semawidth-mismatch) | An assignment, or a port connection, whose sides differ in width, widths being computed from parameters. The width of a port sized by a parameter of its module (`input [W-1:0] d`) is computed with the values the instance gives, and with the defaults for the others; not for an instance a `defparam` of the module names. A connection of an array of instances (`sub u [3:0] (...)`) may have the width of the port or that of the ports of all the instances. Not reported when the value uses arithmetic, a shift, a macro or `$signed`/`$unsigned`, when a 1-bit value is extended, when a constant fits, when the target is an `integer` loop index, or for a shift register (`q <= {q, d}`). |
 | [`sema/missing-reset`](#semamissing-reset), [`sema/mixed-reset`](#semamixed-reset), [`sema/reset-polarity`](#semareset-polarity) | Clocked blocks with a reset: asynchronous in the event list, synchronous as the first `if` assigning constants. |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state), [`sema/fsm-stuck-state`](#semafsm-stuck-state) | A `case` on a variable of an enumeration, or on one whose labels are parameters (`localparam IDLE = 0`). |
-| [`sema/ambiguous-call`](#semaambiguous-call) | error | error |  |
-| [`sema/assignment-kind`](#semaassignment-kind) | error | error | safe |
-| [`sema/association`](#semaassociation) | error | error |  |
-| [`sema/attribute-specification`](#semaattribute-specification) | error | error |  |
-| [`sema/circular-dependency`](#semacircular-dependency) | error | error |  |
-| [`sema/clock-as-data`](#semaclock-as-data) | warn | warn |  |
-| [`sema/component-mismatch`](#semacomponent-mismatch) | error | error |  |
-| [`sema/configuration`](#semaconfiguration) | error | error |  |
-| [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
-| [`sema/constraint`](#semaconstraint) | error | error |  |
-| [`sema/declared-before`](#semadeclared-before) | error | error |  |
-| [`sema/default-association`](#semadefault-association) | off | info |  |
-| [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
-| [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
-| [`sema/impure-function`](#semaimpure-function) | error | error |  |
-| [`sema/infinite-loop`](#semainfinite-loop) | warn | error |  |
-| [`sema/internal-tristate`](#semainternal-tristate) | warn | warn |  |
-| [`sema/metavalue-assignment`](#semametavalue-assignment) | off | info |  |
-| [`sema/misplaced-statement`](#semamisplaced-statement) | error | error |  |
-| [`sema/missing-body`](#semamissing-body) | error | error |  |
-| [`sema/missing-wait`](#semamissing-wait) | error | error |  |
-| [`sema/mixed-clock-edges`](#semamixed-clock-edges) | warn | warn |  |
-| [`sema/mode-view`](#semamode-view) | error | error |  |
-| [`sema/multi-bit-synchronizer`](#semamulti-bit-synchronizer) | warn | warn |  |
-| [`sema/others-position`](#semaothers-position) | error | error |  |
-| [`sema/port-bounds`](#semaport-bounds) | warn | warn |  |
-| [`sema/postponed-delta`](#semapostponed-delta) | error | error |  |
-| [`sema/read-only-target`](#semaread-only-target) | error | error |  |
-| [`sema/reset-source`](#semareset-source) | warn | error |  |
-| [`sema/return-value`](#semareturn-value) | error | error |  |
-| [`sema/sensitivity-list-form`](#semasensitivity-list-form) | warn | warn | safe |
-| [`sema/standard-feature`](#semastandard-feature) | error | error |  |
-| [`sema/state-type`](#semastate-type) | off | info |  |
-| [`sema/static-condition`](#semastatic-condition) | info | warn |  |
-| [`sema/superfluous-reset`](#semasuperfluous-reset) | info | warn |  |
-| [`sema/unconstrained-integer`](#semaunconstrained-integer) | info | warn |  |
-| [`sema/unneeded-others`](#semaunneeded-others) | off | off |  |
-| [`sema/unregistered-output`](#semaunregistered-output) | off | info |  |
-| [`sema/unsafe-fsm`](#semaunsafe-fsm) | off | info |  |
-| [`sema/wait-in-sensitized-process`](#semawait-in-sensitized-process) | error | error |  |
+| [`sema/comparison-width`](#semacomparison-width) | `==`, `!=`, `<`, `<=`, `>` or `>=` between two values of different widths, the narrower one being extended, and a comparison with a sized constant that does not fit the other side. Not reported when a side uses arithmetic, a shift or a macro, for a constant that fits, or for `===` and `!==`. |
+| [`sema/index-range`](#semaindex-range) | A bit select, a part select (`[7:4]`, `[4 +: 4]`) or an index of a memory outside the declared range, or a part select that goes the other way than the declaration, bounds being computed from parameters. Not reported under an `if` or `case` generate, which may leave the select out. |
+| [`sema/value-range`](#semavalue-range) | A sized literal whose digits need more bits than its size: `4'hFF`. |
+| [`sema/constant-condition`](#semaconstant-condition) | An `if` or `?:` whose condition is a literal (`if (1'b0)`), and a comparison of an unsigned value with zero that is always true or false (`u >= 0`, `u < 0`). A condition that is a macro, a parameter or a generate `if` is a switch and not reported; with the `constants` option a `localparam` is. |
+| [`sema/duplicate-choice`](#semaduplicate-choice) | A `case` item whose value an earlier item of the same `case` has, values being computed from parameters and `localparam`s. In a `casez`, a `casex` and a `case ... inside`, also a pattern that is never taken, because the patterns before it match every value it does (`4'b10??` after `4'b1???`); patterns that only share some values are a priority encoder and are not reported, except in a `unique` or `unique0` case, whose items may not match the same value. Patterns are sized literals of at most 64 bits and one size; names and the ranges of a set (`[1:3]`) are not compared. |
+| [`sema/dont-care-compare`](#semadont-care-compare) | `==` or `!=` with a literal that has `x` or `z` bits, which is never true, and a `case` item with `x` or `z` bits (`x` bits in a `casez`), which never matches. In SystemVerilog the unsafe fix writes `==?` or `!=?`. |
+| [`sema/combinational-loop`](#semacombinational-loop) | A net or variable that depends on itself through continuous assignments and combinational blocks, also directly (`assign a = a & b;`). A bit selected with a constant (`c[1]`) is followed on its own, so a chain through the bits of a vector is not a loop; part selects (`c[3:1]`) and selects with a variable are not followed. A value a block assigns and then reads is not a loop (`x = a; x = x ^ b;`). Loops through the ports of an instance are not seen. |
+| [`sema/clock-domain-crossing`](#semaclock-domain-crossing) | A register of one clock read in a block clocked by another, unless it is copied into a register first (a synchronizer). Within one module: a crossing through the ports of an instance is not seen. |
+| [`sema/multi-bit-synchronizer`](#semamulti-bit-synchronizer) | A vector registered on one clock and copied whole into a register of another. |
+| [`sema/gated-clock`](#semagated-clock) | A clock of an `always` block that an `assign` or a block of the module makes with logic (`clk & en`, a multiplexer). A plain copy or an inversion is not reported. |
+| [`sema/clock-as-data`](#semaclock-as-data) | A clock of the module read in logic. An event list, a port connection, a copy to another clock and testbench code (`initial`, blocks with delays) are not reported. |
+| [`sema/mixed-clock-edges`](#semamixed-clock-edges) | A clock used with `posedge` in some blocks of a module and `negedge` in others. Blocks between `translate_off` and `translate_on` do not count. |
+| [`sema/reset-source`](#semareset-source) | An asynchronous reset that an `assign` makes with logic, or that is a register of another clock. |
+| [`sema/internal-tristate`](#semainternal-tristate) | A net or variable that is not a port and is assigned a value with `z` bits. |
+| [`sema/init-reset-mismatch`](#semainit-reset-mismatch) | A variable declared with an initial value that its reset branch sets to another constant. A negative value is not compared, as its bits depend on a width. |
+| [`sema/synthesis-delay`](#semasynthesis-delay) | A `#` delay in a module with ports. Code between `translate_off` and `translate_on`, and a module without ports (a testbench), are not reported. |
+| [`sema/synthesis-initial-value`](#semasynthesis-initial-value) | A variable of a module with ports with an initial value in its declaration, or assigned in an `initial` block. |
+| [`sema/synthesis-loop`](#semasynthesis-loop) | A `for`, `while`, `do` or `repeat` loop of a module with ports whose bound or condition reads a net or variable. |
+| [`sema/infinite-loop`](#semainfinite-loop) | A `forever`, a `while (1)`, a `do ... while (1)`, a `for (;;)` or an `always` without an event list whose body has no delay, event control, `wait`, `fork`, `disable`, `break`, `return` or call of a task: it never lets simulation time advance. |
+| [`sema/hidden-declaration`](#semahidden-declaration) | A declaration of a function, task or block with the name of one of the module or of a scope around it. |
+| [`style/one-unit-per-file`](#styleone-unit-per-file) | A module, interface, program or package after the first one of a file. Nested modules are part of their module. |
+| [`style/file-header`](#stylefile-header) | The comments before the first code of the file, matched against `pattern`. |
+| [`style/magic-number`](#stylemagic-number) | A number in a statement, a continuous assignment or a port connection. Literals in declarations, in parameter values and in delays are not reported, nor are the numbers of `allow`. |
+| [`style/case-others`](#stylecase-others) | A `case` without a `default` item. One that [`verilog/case-default`](#verilogcase-default) reports is not reported twice. The fix adds `default: ;`, except to a `unique` or `priority` case. |
+| [`style/process-all`](#styleprocess-all) | A combinational `always @(a or b)`; in SystemVerilog also `always @*`. The unsafe fix writes `always_comb` in SystemVerilog files and `always @*` in Verilog files. A block with a delay, an event control or a `wait` in it is not reported, as `always_comb` may not wait, and in SystemVerilog neither is one [`sema/inferred-latch`](#semainferred-latch) reports, which is an `always_latch`. |
+| [`style/nesting-depth`](#stylenesting-depth) | `if`, `case` and loop statements nested deeper than `max`. An `else if` is at the depth of its `if`. |
+| [`style/multiple-declarations`](#stylemultiple-declarations) | A declaration of several nets, variables, ports, parameters or genvars: `wire a, b;`. |
+| [`style/nested-comment`](#stylenested-comment) | As in VHDL-2008: a `/*` inside a block comment. |
+| [`style/range-direction`](#stylerange-direction) | A packed range that counts the other way than `direction`: `[0:7]` with the default. The unpacked dimensions of a memory (`mem [0:255]`) are not reported. |
+| [`style/prohibited`](#styleprohibited) | The keywords (`casex`, `defparam`, ...), operators (`===`, ...), attributes (`(* keep *)`) and pragmas (`// synopsys full_case`) the options list. |
+| [`style/missing-label`](#stylemissing-label) | A generate block without a label, for the kinds `statements` lists: `loop` for a `for` generate, `if` and `case` for the others. |
 | [`style/line-length`](#styleline-length), [`style/trailing-whitespace`](#styletrailing-whitespace), [`style/tabs`](#styletabs) | As in VHDL. |
 | [`style/process-label`](#styleprocess-label) | An `always`, `always_comb`, `always_ff` or `always_latch` block whose `begin` has no label. |
 | [`style/positional-association`](#stylepositional-association) | Ports or parameter values connected by position. Gates and primitives are positional by definition and not reported. |
 | [`style/file-name`](#stylefile-name) | Compared with the modules, interfaces, programs and packages of the file. |
-| [`style/association-order`](#styleassociation-order) | off | info |  |
-| [`style/deprecated-package`](#styledeprecated-package) | warn | warn |  |
-| [`style/literal-form`](#styleliteral-form) | warn | error |  |
-| [`style/missing-label`](#stylemissing-label) | off | info |  |
-| [`style/multiple-declarations`](#stylemultiple-declarations) | off | info |  |
-| [`style/nested-comment`](#stylenested-comment) | warn | warn |  |
-| [`style/nesting-depth`](#stylenesting-depth) | off | warn |  |
-| [`style/operator-precedence`](#styleoperator-precedence) | info | warn |  |
-| [`style/prohibited`](#styleprohibited) | off | off |  |
-| [`style/range-direction`](#stylerange-direction) | off | info |  |
-| [`style/reserved-word`](#stylereserved-word) | info | warn |  |
-| [`style/secondary-unit-file`](#stylesecondary-unit-file) | off | info |  |
-| [`style/unknown-pragma`](#styleunknown-pragma) | warn | warn |  |
-| [`style/unneeded-library`](#styleunneeded-library) | warn | warn | safe |
-| [`naming/*`](#naming) | Modules (`naming/module`), packages, parameters (`naming/parameter`), `localparam`s (`naming/constant`), ports, nets and variables of a module (`naming/signal`) or of a block or function (`naming/variable`), types, functions, tasks (`naming/task`), instances, labels of blocks (`naming/process`) and of generate blocks (`naming/generate`). |
+| [`naming/*`](#naming) | Modules (`naming/module`), interfaces (`naming/interface`, or `naming/module` when that is not set), packages, parameters (`naming/parameter`), `localparam`s (`naming/constant`), ports, nets and variables of a module (`naming/signal`) or of a block or function (`naming/variable`, also the arguments of a function or task), types, names of an `enum` (`naming/enum-member`), genvars (`naming/genvar`), modports (`naming/modport`), macros (`naming/macro`), functions, tasks (`naming/task`), instances, labels of blocks (`naming/process`) and of generate blocks (`naming/generate`). |
 
-The other `sema/*` and `style/*` rules are VHDL only.
+The other `sema/*` and `style/*` rules are VHDL only. `vfl rules` marks the rules that
+apply to Verilog files, and `vfl rules --explain <rule>` prints the row above.
+
+A Verilog module may instantiate a VHDL entity of the project: the instance is checked
+against the entity's ports and generics like one of a module (names without case, widths
+for `std_logic` and `std_ulogic` ports), and renaming the entity, a port or a generic in an
+editor renames it in the Verilog instances too, as renaming a module, a port or a parameter
+renames it in the VHDL instances.
 

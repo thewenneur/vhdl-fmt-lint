@@ -3,7 +3,8 @@
 use super::types::{DIRECTIONS, NET_TYPES};
 use super::{ANY_END, NAME_TOKENS, UNIT_END};
 use crate::SyntaxKind::{self, *};
-use crate::parser::{Parser, TokenSet};
+use crate::lexer::Shape;
+use crate::parser::{MAX_ELSE_IF, Parser, TokenSet};
 
 /// Gate and switch primitives.
 const GATES: TokenSet = TokenSet::new(&[
@@ -65,7 +66,7 @@ const ITEM_START: TokenSet = TokenSet::new(&[
 ])
 .union(ANY_END);
 
-impl Parser<'_> {
+impl<'t> Parser<'t> {
     /// Any item: a design element, a declaration, a module item.
     pub(crate) fn item(&mut self) {
         self.nested(Self::item_inner);
@@ -80,20 +81,18 @@ impl Parser<'_> {
             INTERFACE_KW => self.module_like(INTERFACE_DECL, ENDINTERFACE_KW),
             PROGRAM_KW => self.module_like(PROGRAM_DECL, ENDPROGRAM_KW),
             PACKAGE_KW => self.package_decl(),
-            PRIMITIVE_KW => self.opaque_block(PRIMITIVE_DECL, PRIMITIVE_KW, ENDPRIMITIVE_KW, false),
+            PRIMITIVE_KW => self.primitive_decl(),
             CONFIG_KW => self.opaque_block(CONFIG_DECL, CONFIG_KW, ENDCONFIG_KW, false),
             CLASS_KW => self.opaque_block(CLASS_DECL, CLASS_KW, ENDCLASS_KW, true),
             VIRTUAL_KW if self.nth_at(1, CLASS_KW) => {
                 self.opaque_block(CLASS_DECL, VIRTUAL_KW, ENDCLASS_KW, false)
             }
             CHECKER_KW => self.opaque_block(CHECKER_DECL, CHECKER_KW, ENDCHECKER_KW, false),
-            EXTERN_KW => self.opaque_to_semi(EXTERN_DECL),
-            IMPORT_KW | EXPORT_KW if self.nth_at(1, STRING_LITERAL) => {
-                self.opaque_to_semi(DPI_DECL)
-            }
+            EXTERN_KW => self.extern_decl(),
+            IMPORT_KW | EXPORT_KW if self.nth_at(1, STRING_LITERAL) => self.dpi_decl(),
             IMPORT_KW => self.package_import(),
             EXPORT_KW => self.package_export(),
-            TIMEUNIT_KW | TIMEPRECISION_KW => self.opaque_to_semi(TIMEUNIT_DECL),
+            TIMEUNIT_KW | TIMEPRECISION_KW => self.timeunit_decl(),
             CONST_KW if self.nth_at(1, REF_KW) => self.port_decl(),
             INPUT_KW | OUTPUT_KW | INOUT_KW | REF_KW => self.port_decl(),
             PARAMETER_KW | LOCALPARAM_KW | SPECPARAM_KW => self.param_decl_stmt(),
@@ -120,7 +119,10 @@ impl Parser<'_> {
             SEQUENCE_KW => self.opaque_block(OPAQUE_DECL, SEQUENCE_KW, ENDSEQUENCE_KW, false),
             COVERGROUP_KW => self.opaque_block(OPAQUE_DECL, COVERGROUP_KW, ENDGROUP_KW, false),
             CONSTRAINT_KW => self.constraint(),
-            LET_KW | NETTYPE_KW | ALIAS_KW | BIND_KW => self.opaque_to_semi(OPAQUE_DECL),
+            LET_KW => self.let_decl(),
+            ALIAS_KW => self.alias_decl(),
+            BIND_KW => self.bind_decl(),
+            NETTYPE_KW => self.opaque_to_semi(OPAQUE_DECL),
             ASSERT_KW | ASSUME_KW | COVER_KW | RESTRICT_KW | EXPECT_KW => self.assertion(),
             k if GATES.contains(k) => self.gate_instantiation(),
             k if NET_TYPES.contains(k) => self.net_decl(),
@@ -152,6 +154,7 @@ impl Parser<'_> {
         // The label belongs to the item that follows; wrap both.
         let checkpoint = self.checkpoint();
         self.opt_label();
+        let label = self.label.take();
         let kind = match self.current() {
             ASSERT_KW | ASSUME_KW | COVER_KW | RESTRICT_KW | EXPECT_KW => {
                 self.assertion_body();
@@ -170,7 +173,7 @@ impl Parser<'_> {
                 GENERATE_CASE
             }
             BEGIN_KW => {
-                self.generate_block_body();
+                self.generate_block_body(label);
                 GENERATE_BLOCK
             }
             _ => {
@@ -227,20 +230,212 @@ impl Parser<'_> {
         if self.at(STATIC_KW) || self.at(AUTOMATIC_KW) {
             self.bump();
         }
+        let name = self.plain_name();
+        self.module_header();
+        self.items_until_end(end);
+        self.expect(end);
+        self.closing_label(name);
+        self.finish_node();
+    }
+
+    /// After `module`: `name import p::*; #(parameters) (ports);`.
+    fn module_header(&mut self) {
         self.name();
         while self.at(IMPORT_KW) {
             self.package_import();
         }
         if self.at(HASH) {
             self.param_port_list();
+        } else if self.nth_shape(0) == Some(Shape::Params) {
+            // `` `define PARAMS #(parameter W = 8) ``.
+            self.start(PARAM_PORT_LIST);
+            self.bump_name_token();
+            self.finish_node();
         }
         if self.at(LPAREN) {
             self.port_list();
         }
         self.expect(SEMI);
-        self.items_until_end(end);
-        self.expect(end);
-        self.end_label();
+    }
+
+    /// `primitive name (ports); ... endprimitive`: the table is kept as
+    /// tokens.
+    fn primitive_decl(&mut self) {
+        self.start(PRIMITIVE_DECL);
+        self.bump();
+        let name = self.plain_name();
+        self.name();
+        if self.at(LPAREN) {
+            self.port_list();
+        }
+        self.expect(SEMI);
+        while !self.at_eof() && !self.at_set(UNIT_END) {
+            self.bump();
+        }
+        self.expect(ENDPRIMITIVE_KW);
+        self.closing_label(name);
+        self.finish_node();
+    }
+
+    /// `extern module m #(...) (...);`, `extern function int f(int a);`.
+    /// What else can be `extern` (a constraint, a primitive) is kept as
+    /// tokens.
+    fn extern_decl(&mut self) {
+        let mut n = 1;
+        while matches!(
+            self.nth(n),
+            STATIC_KW | VIRTUAL_KW | PROTECTED_KW | LOCAL_KW | PURE_KW | FORKJOIN_KW
+        ) {
+            n += 1;
+        }
+        let module = matches!(
+            self.nth(n),
+            MODULE_KW | MACROMODULE_KW | INTERFACE_KW | PROGRAM_KW
+        );
+        if !module && !matches!(self.nth(n), FUNCTION_KW | TASK_KW) {
+            if !matches!(self.nth(n), PRIMITIVE_KW | CONSTRAINT_KW) {
+                self.error_here(
+                    "expected `module`, `interface`, `program`, `primitive`, `function` or \
+                     `task` after `extern`",
+                );
+            }
+            self.opaque_to_semi(EXTERN_DECL);
+            return;
+        }
+        self.start(EXTERN_DECL);
+        for _ in 0..n {
+            self.bump();
+        }
+        if module {
+            self.bump();
+            if self.at(STATIC_KW) || self.at(AUTOMATIC_KW) {
+                self.bump();
+            }
+            self.module_header();
+        } else {
+            self.subroutine_prototype();
+            self.expect(SEMI);
+        }
+        self.finish_node();
+    }
+
+    /// `import "DPI-C" context c_name = function int f(input int a);`,
+    /// `export "DPI-C" task t;`.
+    fn dpi_decl(&mut self) {
+        self.start(DPI_DECL);
+        self.bump();
+        self.bump();
+        if self.at(CONTEXT_KW) || self.at(PURE_KW) {
+            self.bump();
+        }
+        if self.nth_at(1, EQ) && self.nth_is_name(0) {
+            self.bump();
+            self.bump();
+        }
+        if self.at(FUNCTION_KW) || self.at(TASK_KW) {
+            self.subroutine_prototype();
+        } else {
+            self.error_expected("`function` or `task`");
+        }
+        self.expect(SEMI);
+        self.finish_node();
+    }
+
+    /// At `function` or `task`: `function int f(input int a)`, without a
+    /// body.
+    fn subroutine_prototype(&mut self) {
+        let function = self.at(FUNCTION_KW);
+        self.bump();
+        if self.at(STATIC_KW) || self.at(AUTOMATIC_KW) {
+            self.bump();
+        }
+        if function && self.function_has_return_type() {
+            self.data_type();
+        }
+        self.subroutine_name();
+        if self.at(LPAREN) {
+            // The arguments of a prototype need no names.
+            self.prototype = true;
+            self.port_list();
+            self.prototype = false;
+        }
+    }
+
+    /// `timeunit 1ns / 1ps;`, `timeprecision 1ps;`.
+    fn timeunit_decl(&mut self) {
+        self.start(TIMEUNIT_DECL);
+        self.bump();
+        if self.time_value() && (!self.eat(SLASH) || self.time_value()) {
+            self.expect(SEMI);
+        } else {
+            self.recover("time literal", ITEM_START);
+        }
+        self.finish_node();
+    }
+
+    fn time_value(&mut self) -> bool {
+        match self.current() {
+            TIME_LITERAL | MACRO_REF => self.bump(),
+            MACRO_CALL => self.bump_name_token(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `let name(ports) = expression;`.
+    pub(crate) fn let_decl(&mut self) {
+        self.start(OPAQUE_DECL);
+        self.bump();
+        self.name();
+        if self.at(LPAREN) {
+            self.balanced();
+        }
+        if self.expect(EQ) {
+            self.expr();
+        }
+        self.expect(SEMI);
+        self.finish_node();
+    }
+
+    /// `alias a = b = c;`.
+    fn alias_decl(&mut self) {
+        self.start(OPAQUE_DECL);
+        self.bump();
+        self.expr();
+        if !self.at(EQ) {
+            self.error_expected("`=`");
+        }
+        while self.eat(EQ) {
+            self.expr();
+        }
+        self.expect(SEMI);
+        self.finish_node();
+    }
+
+    /// `bind target checker_mod #(...) u_chk (...);`,
+    /// `bind target: inst1, inst2 checker_mod u_chk (...);`. The names in
+    /// the connections are those of the target.
+    fn bind_decl(&mut self) {
+        self.start(OPAQUE_DECL);
+        self.bump();
+        if self.at_set(NAME_TOKENS) {
+            self.primary_expr();
+        } else {
+            self.error_expected("the module or instance to bind to");
+        }
+        if self.eat(COLON) {
+            loop {
+                self.primary_expr();
+                if !self.eat(COMMA) {
+                    break;
+                }
+            }
+        }
+        if self.at_set(NAME_TOKENS) {
+            self.instantiation();
+        } else {
+            self.recover("the module to instantiate", ITEM_START);
+        }
         self.finish_node();
     }
 
@@ -250,11 +445,12 @@ impl Parser<'_> {
         if self.at(STATIC_KW) || self.at(AUTOMATIC_KW) {
             self.bump();
         }
+        let name = self.plain_name();
         self.name();
         self.expect(SEMI);
         self.items_until_end(ENDPACKAGE_KW);
         self.expect(ENDPACKAGE_KW);
-        self.end_label();
+        self.closing_label(name);
         self.finish_node();
     }
 
@@ -345,7 +541,7 @@ impl Parser<'_> {
         self.finish_node();
     }
 
-    fn port(&mut self) {
+    pub(crate) fn port(&mut self) {
         self.start(PORT);
         if self.at(DOT) {
             // `.name(expr)`.
@@ -382,9 +578,13 @@ impl Parser<'_> {
             self.finish_node();
         } else if self.at_set(NET_TYPES) || self.at(VAR_KW) || self.at_data_type() {
             self.data_type();
+            if self.prototype && matches!(self.current(), COMMA | RPAREN) {
+                self.finish_node();
+                return;
+            }
         }
         self.name();
-        while self.at(LBRACKET) {
+        while self.at_dimension() {
             self.dimension();
         }
         if self.eat(EQ) {
@@ -796,16 +996,33 @@ impl Parser<'_> {
     }
 
     fn generate_if_body(&mut self) {
-        self.bump();
-        if self.expect(LPAREN) {
-            self.expr();
-            self.expect(RPAREN);
-        }
-        self.generate_item_or_null();
-        if self.at(ELSE_KW) {
+        // As `if_rest`: an `else if` chain is not nesting.
+        let mut chained = 0;
+        loop {
+            self.bump();
+            if self.expect(LPAREN) {
+                self.expr();
+                self.expect(RPAREN);
+            }
+            self.generate_item_or_null();
+            if !self.at(ELSE_KW) {
+                break;
+            }
             self.start(ELSE_CLAUSE);
             self.bump();
+            if self.at(IF_KW) && self.links < MAX_ELSE_IF {
+                self.start(GENERATE_IF);
+                chained += 1;
+                self.links += 1;
+                continue;
+            }
             self.generate_item_or_null();
+            self.finish_node();
+            break;
+        }
+        self.links -= chained;
+        for _ in 0..chained {
+            self.finish_node();
             self.finish_node();
         }
     }
@@ -836,6 +1053,10 @@ impl Parser<'_> {
         }
         while !self.at_eof() && !self.at_set(ANY_END) {
             let progress = self.progress();
+            if self.at_case_item_macro() {
+                self.macro_item();
+                continue;
+            }
             self.start(CASE_ITEM);
             self.case_labels();
             self.generate_item_or_null();
@@ -845,6 +1066,24 @@ impl Parser<'_> {
             }
         }
         self.expect(ENDCASE_KW);
+    }
+
+    /// Whether a macro that is a whole case item is here, not one that is
+    /// the value of an item: `` `DEFAULT_ARM endcase ``,
+    /// `` `ARM(1) `ARM(2) ``, but not `` `IDLE: ``.
+    pub(crate) fn at_case_item_macro(&self) -> bool {
+        let n = match self.current() {
+            MACRO_REF => 1,
+            MACRO_CALL if self.nth_at(1, LPAREN) => self.skip_group_ahead(1),
+            MACRO_CALL => 1,
+            _ => return false,
+        };
+        match self.nth(n) {
+            MACRO_REF | MACRO_CALL | ENDCASE_KW | DEFAULT_KW | SEMI | IDENT | ESC_IDENT
+            | INT_NUMBER | EOF => true,
+            BASED_NUMBER => !self.nth_text(n).starts_with('\''),
+            _ => false,
+        }
     }
 
     /// `expr, expr :` or `default [:]` before a case item.
@@ -868,16 +1107,17 @@ impl Parser<'_> {
 
     fn generate_block(&mut self) {
         self.start(GENERATE_BLOCK);
-        self.generate_block_body();
+        self.generate_block_body(None);
         self.finish_node();
     }
 
-    fn generate_block_body(&mut self) {
+    /// At `begin`, after the `label` of `label: begin` if there is one.
+    fn generate_block_body(&mut self, label: Option<&'t str>) {
         self.bump();
-        self.end_label();
+        let name = self.end_label().or(label);
         self.generate_items();
         self.expect(END_KW);
-        self.end_label();
+        self.closing_label(name);
     }
 
     // ---- Functions and tasks -------------------------------------------------
@@ -892,8 +1132,8 @@ impl Parser<'_> {
         if self.function_has_return_type() {
             self.data_type();
         }
-        self.subroutine_name();
-        self.subroutine_rest(ENDFUNCTION_KW);
+        let name = self.subroutine_name();
+        self.subroutine_rest(ENDFUNCTION_KW, name);
         self.finish_node();
     }
 
@@ -911,27 +1151,31 @@ impl Parser<'_> {
         if self.at(STATIC_KW) || self.at(AUTOMATIC_KW) {
             self.bump();
         }
-        self.subroutine_name();
-        self.subroutine_rest(ENDTASK_KW);
+        let name = self.subroutine_name();
+        self.subroutine_rest(ENDTASK_KW, name);
         self.finish_node();
     }
 
-    /// `f`, or `c::f` outside its class.
-    fn subroutine_name(&mut self) {
+    /// `f`, or `c::f` outside its class. Returns the name when it is a
+    /// plain identifier.
+    fn subroutine_name(&mut self) -> Option<&'t str> {
         self.start(NAME);
+        let mut name = self.plain_name();
         if self.at_set(NAME_TOKENS) || self.at(NEW_KW) {
             self.bump_name_token();
             while self.at(COLON2) && matches!(self.nth(1), IDENT | ESC_IDENT | NEW_KW) {
                 self.bump();
+                name = self.plain_name();
                 self.bump();
             }
         } else {
             self.error_expected("identifier");
         }
         self.finish_node();
+        name
     }
 
-    fn subroutine_rest(&mut self, end: SyntaxKind) {
+    fn subroutine_rest(&mut self, end: SyntaxKind, name: Option<&'t str>) {
         if self.at(LPAREN) {
             self.port_list();
         }
@@ -948,6 +1192,6 @@ impl Parser<'_> {
             }
         }
         self.expect(end);
-        self.end_label();
+        self.closing_label(name);
     }
 }

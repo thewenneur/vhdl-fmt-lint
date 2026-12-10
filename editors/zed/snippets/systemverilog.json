@@ -1,0 +1,160 @@
+{
+  "Module": {
+    "prefix": "module",
+    "description": "A module with a parameter list, a clock and a reset.",
+    "body": [
+      "module ${1:name} #(",
+      "\tparameter int ${2:WIDTH} = ${3:8}",
+      ") (",
+      "\tinput logic clk,",
+      "\tinput logic rst_n$4",
+      ");",
+      "\t$0",
+      "endmodule"
+    ]
+  },
+  "Clocked block, asynchronous reset": {
+    "prefix": [
+      "always-ff-async",
+      "ff-async"
+    ],
+    "description": "An always_ff block clocked on the rising edge, with an asynchronous reset, active low.",
+    "body": [
+      "always_ff @(posedge ${1:clk} or negedge ${2:rst_n}) begin",
+      "\tif (!$2) begin",
+      "\t\t${3:q} <= ${4:'0};",
+      "\tend else begin",
+      "\t\t$3 <= ${5:d};$0",
+      "\tend",
+      "end"
+    ]
+  },
+  "Clocked block, synchronous reset": {
+    "prefix": [
+      "always-ff-sync",
+      "ff-sync"
+    ],
+    "description": "An always_ff block clocked on the rising edge, with a synchronous reset.",
+    "body": [
+      "always_ff @(posedge ${1:clk}) begin",
+      "\tif (${2:rst}) begin",
+      "\t\t${3:q} <= ${4:'0};",
+      "\tend else begin",
+      "\t\t$3 <= ${5:d};$0",
+      "\tend",
+      "end"
+    ]
+  },
+  "Combinational block": {
+    "prefix": [
+      "always-comb",
+      "comb"
+    ],
+    "description": "An always_comb block.",
+    "body": [
+      "always_comb begin",
+      "\t$0",
+      "end"
+    ]
+  },
+  "Case statement": {
+    "prefix": "case",
+    "description": "A case statement with a default item.",
+    "body": [
+      "${1:unique case} (${2:sel})",
+      "\t${3:0}: begin",
+      "\t\t$0",
+      "\tend",
+      "\tdefault: begin",
+      "\tend",
+      "endcase"
+    ]
+  },
+  "State machine": {
+    "prefix": [
+      "fsm",
+      "state-machine"
+    ],
+    "description": "A state type, a state register with an asynchronous reset, and a case on the state for the next one.",
+    "body": [
+      "typedef enum logic [1:0] {",
+      "\t${1:IDLE},",
+      "\t${2:RUN},",
+      "\t${3:DONE}",
+      "} ${4:state_t};",
+      "",
+      "$4 ${5:state_q}, ${6:state_d};",
+      "",
+      "always_ff @(posedge ${7:clk} or negedge ${8:rst_n}) begin",
+      "\tif (!$8) begin",
+      "\t\t$5 <= $1;",
+      "\tend else begin",
+      "\t\t$5 <= $6;",
+      "\tend",
+      "end",
+      "",
+      "always_comb begin",
+      "\t$6 = $5;",
+      "\tunique case ($5)",
+      "\t\t$1: begin",
+      "\t\t\t$6 = $2;$0",
+      "\t\tend",
+      "\t\t$2: begin",
+      "\t\t\t$6 = $3;",
+      "\t\tend",
+      "\t\t$3: begin",
+      "\t\t\t$6 = $1;",
+      "\t\tend",
+      "\t\tdefault: begin",
+      "\t\t\t$6 = $1;",
+      "\t\tend",
+      "\tendcase",
+      "end"
+    ]
+  },
+  "For generate": {
+    "prefix": [
+      "for-generate",
+      "generate"
+    ],
+    "description": "A generate loop, with its block named.",
+    "body": [
+      "for (genvar ${1:i} = 0; $1 < ${2:WIDTH}; $1++) begin : ${3:g_name}",
+      "\t$0",
+      "end"
+    ]
+  },
+  "Package": {
+    "prefix": "package",
+    "description": "A package.",
+    "body": [
+      "package ${1:name};",
+      "\t$0",
+      "endpackage"
+    ]
+  },
+  "Interface": {
+    "prefix": "interface",
+    "description": "An interface with a clock, its signals and two modports.",
+    "body": [
+      "interface ${1:name} (",
+      "\tinput logic clk",
+      ");",
+      "\tlogic ${2:valid};",
+      "\tlogic ${3:ready};$0",
+      "",
+      "\tmodport ${4:master} (output $2, input $3);",
+      "\tmodport ${5:slave} (input $2, output $3);",
+      "endinterface"
+    ]
+  },
+  "Function": {
+    "prefix": "function",
+    "description": "An automatic function.",
+    "body": [
+      "function automatic ${1:logic} ${2:name}(input ${3:logic} ${4:a});",
+      "\treturn $4;$0",
+      "endfunction"
+    ]
+  }
+}

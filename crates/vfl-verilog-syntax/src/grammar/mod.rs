@@ -52,7 +52,100 @@ const ANY_END: TokenSet = UNIT_END.union(TokenSet::new(&[
 /// Tokens that can be a name.
 const NAME_TOKENS: TokenSet = TokenSet::new(&[IDENT, ESC_IDENT, MACRO_REF, MACRO_CALL]);
 
-impl Parser<'_> {
+/// What the text of a file is. A file that another includes can be a
+/// piece of code that is no file of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    /// Design units and the items of the compilation unit.
+    File,
+    /// The items of a class, which are not read.
+    ClassItems,
+    /// The declarations and statements of a block.
+    Statements,
+    /// The items of a `case`.
+    CaseItems,
+    /// The items of a list: the names of an `enum`, arguments.
+    List,
+    /// The ports of a module or the connections of an instance.
+    Ports,
+}
+
+/// Keywords that only the items of a class start with.
+pub(crate) const CLASS_ITEM_WORDS: [&str; 5] =
+    ["rand", "randc", "constraint", "local", "protected"];
+
+/// How the error of an end label that names another construct starts.
+pub(crate) const LABEL_MISMATCH: &str = "end label `";
+
+impl<'t> Parser<'t> {
+    /// The whole text, as `entry`, in a `SOURCE_FILE` node.
+    pub(crate) fn file(&mut self, entry: Entry) {
+        match entry {
+            Entry::File => self.source_file(),
+            Entry::ClassItems => {
+                self.start_root(SOURCE_FILE);
+                self.start(OPAQUE_DECL);
+                while !self.at_eof() {
+                    self.bump();
+                }
+                self.finish_node();
+            }
+            Entry::Statements => {
+                self.start_root(SOURCE_FILE);
+                while !self.at_eof() {
+                    let progress = self.progress();
+                    if self.at_set(ANY_END) {
+                        self.error_here(format!("unexpected `{}`", self.nth_text(0)));
+                        self.bump_error();
+                    } else {
+                        self.block_item();
+                    }
+                    if self.progress() == progress {
+                        self.bump_error();
+                    }
+                }
+            }
+            Entry::CaseItems => {
+                self.start_root(SOURCE_FILE);
+                self.case_items(false);
+                while !self.at_eof() {
+                    self.error_here(format!("unexpected `{}`", self.nth_text(0)));
+                    self.bump_error();
+                }
+            }
+            Entry::List | Entry::Ports => {
+                self.start_root(SOURCE_FILE);
+                if entry == Entry::Ports {
+                    self.start(PORT_LIST);
+                }
+                while !self.at_eof() {
+                    let progress = self.progress();
+                    // A list of plain names is taken for the names of
+                    // an `enum`, which the file that includes it declares.
+                    let plain = matches!(self.current(), IDENT | ESC_IDENT)
+                        && matches!(self.nth(1), COMMA | EQ | LBRACKET | EOF);
+                    if entry == Entry::Ports {
+                        self.port();
+                    } else if plain {
+                        self.enum_member();
+                    } else {
+                        self.expr();
+                    }
+                    // The file that includes the list may end it.
+                    if !self.at_eof() {
+                        self.expect(COMMA);
+                    }
+                    if self.progress() == progress {
+                        self.bump_error();
+                    }
+                }
+                if entry == Entry::Ports {
+                    self.finish_node();
+                }
+            }
+        }
+    }
+
     pub(crate) fn source_file(&mut self) {
         self.start_root(SOURCE_FILE);
         while !self.at_eof() {
@@ -95,23 +188,45 @@ impl Parser<'_> {
         }
     }
 
-    /// `: name` after an `end` keyword.
-    pub(crate) fn end_label(&mut self) {
-        if self.at(COLON) {
-            self.start(END_LABEL);
-            self.bump();
-            if self.at_set(NAME_TOKENS) || self.at(NEW_KW) {
-                self.bump_name_token();
-            } else {
-                self.error_expected("identifier");
-            }
-            self.finish_node();
+    /// The name at the cursor when it is a plain identifier, to compare
+    /// with the name after the `end` keyword.
+    pub(crate) fn plain_name(&self) -> Option<&'t str> {
+        matches!(self.current(), IDENT | ESC_IDENT).then(|| self.nth_text(0))
+    }
+
+    /// `: name` after `begin` or `fork`, or after an `end` keyword. Returns
+    /// the name when it is a plain identifier.
+    pub(crate) fn end_label(&mut self) -> Option<&'t str> {
+        self.closing_label(None)
+    }
+
+    /// `: name` after an `end` keyword, which must be the name `open` the
+    /// construct has, when both are plain identifiers.
+    pub(crate) fn closing_label(&mut self, open: Option<&'t str>) -> Option<&'t str> {
+        if !self.at(COLON) {
+            return None;
         }
+        self.start(END_LABEL);
+        self.bump();
+        let name = self.plain_name();
+        if self.at_set(NAME_TOKENS) || self.at(NEW_KW) {
+            if let (Some(open), Some(name)) = (open, name)
+                && open.trim_start_matches('\\') != name.trim_start_matches('\\')
+            {
+                self.error_here(format!("{LABEL_MISMATCH}{name}` does not match `{open}`"));
+            }
+            self.bump_name_token();
+        } else {
+            self.error_expected("identifier");
+        }
+        self.finish_node();
+        name
     }
 
     /// `name :` before a statement or an item, if there is one.
     pub(crate) fn opt_label(&mut self) -> bool {
         if matches!(self.current(), IDENT | ESC_IDENT) && self.nth_at(1, COLON) {
+            self.label = self.plain_name();
             self.start(LABEL);
             self.bump();
             self.bump();

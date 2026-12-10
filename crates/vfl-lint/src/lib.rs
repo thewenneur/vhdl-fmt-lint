@@ -34,8 +34,11 @@ use vfl_syntax::green_walk::ChildTokens;
 use vfl_syntax::{GreenNode, SyntaxError, TextRange};
 
 pub use hazards::Target;
-pub use rules::{NAMING_KINDS, RULES, Rule};
+pub use rules::{NAMING_KINDS, RULES, Rule, VERILOG_NAMING_KINDS};
 pub use suppress::{Suppressions, matches as rule_matches};
+/// What a Verilog design unit declares and how its names are used: the
+/// editor features resolve names as the rules do.
+pub use verilog::scope as verilog_scope;
 pub use vfl_sema::{Edit, Fix};
 
 /// A problem found by a rule, before its level is applied.
@@ -188,7 +191,7 @@ pub fn lint_cached(
                     Some((green, exports)) if std::ptr::eq(&**green, &**parse.green()) => {
                         exports.clone()
                     }
-                    _ => Arc::new(verilog::Exports::new(&parse.syntax(), parse.includes())),
+                    _ => Arc::new(verilog::Exports::new(parse)),
                 };
                 Some((path.clone(), exports))
             })
@@ -211,7 +214,17 @@ pub fn lint_cached(
             .iter()
             .filter(|s| s.verilog.is_some())
             .zip(&exports)
-            .map(|(s, (_, e))| (s.file, project.dependencies(e)))
+            .map(|(s, (path, e))| {
+                let lint = &s.config.lint;
+                let public = rules::level(lint, vfl_sema::codes::UNUSED_SUBPROGRAM) != Level::Off
+                    && rules::bool_option(
+                        lint,
+                        vfl_sema::codes::UNUSED_SUBPROGRAM,
+                        "public",
+                        false,
+                    ) == Ok(true);
+                (s.file, project.dependencies(path, e, public))
+            })
             .collect(),
         None => FxHashMap::default(),
     };
@@ -443,23 +456,47 @@ fn lint_file(
         waiver::Waivers::new(&lint_config.waivers, &file.path, settings.root, &mut errors);
     let suppressions = match (settings.verilog, project) {
         (Some(parse), Some(project)) => {
+            // A file that is not there defines nothing: say so.
+            for file in &settings.config.verilog.define_files {
+                if settings.root.is_some_and(|root| !root.join(file).is_file()) {
+                    errors.push(format!(
+                        "`define_files` of `[verilog]`: there is no file `{file}`"
+                    ));
+                }
+            }
             let root = parse.syntax();
+            // The options of the style rules Verilog shares with VHDL.
+            let shared = |id: &str| {
+                !matches!(id, "style/port-order" | "style/shared-variable") && enabled(id)
+            };
+            let options = StyleOptions::new(settings.config, &shared, &mut errors);
+            let structure_options = structure_options(lint_config, &enabled, &mut errors);
+            let systemverilog = vfl_project::verilog_standard(settings.config, &file.path)
+                .is_none_or(|standard| standard.as_str().starts_with("1800"));
             verilog::check(
                 &verilog::Context {
                     text: &file.text,
                     root: &root,
+                    parse,
                     path: &file.path,
                     includes: parse.includes(),
                     project,
                     max_line_length,
                     indent: settings.config.format.indent as usize,
                     conventions: &conventions,
-                    parses: settings.syntax_errors.is_empty(),
+                    lint: lint_config,
+                    parses: (settings.syntax_errors.iter())
+                        .all(vfl_verilog_syntax::is_label_mismatch),
+                    systemverilog,
+                    magic_allow: &options.magic_allow,
+                    header: options.header.as_ref(),
+                    structure: &structure_options,
                 },
                 enabled,
                 &mut findings,
             );
-            Suppressions::verilog(&root, &file.text, &file.line_index)
+            let pragmas = settings.config.verilog.verilator_pragmas;
+            Suppressions::verilog(&root, &file.text, &file.line_index, pragmas)
         }
         _ => {
             let root = file.syntax();
@@ -958,6 +995,14 @@ pub fn analysis_inputs(project: &vfl_project::Project) -> Vec<vfl_sema::FileInpu
         .collect()
 }
 
+/// Whether two edits cannot both be made: their ranges overlap, or one
+/// inserts at the edge of or inside what the other replaces.
+pub fn edits_overlap(a: TextRange, b: TextRange) -> bool {
+    a.start() < b.end() && b.start() < a.end()
+        || (b.is_empty() && a.contains_inclusive(b.start()))
+        || (a.is_empty() && b.contains_inclusive(a.start()))
+}
+
 /// Applies the fixes' edits to `text`, skipping any that overlap an edit
 /// already applied. Returns the new text and how many fixes were applied.
 pub fn apply_fixes<'a>(text: &str, fixes: impl IntoIterator<Item = &'a Fix>) -> (String, usize) {
@@ -967,13 +1012,7 @@ pub fn apply_fixes<'a>(text: &str, fixes: impl IntoIterator<Item = &'a Fix>) -> 
     let mut edits: Vec<&Edit> = Vec::new();
     let mut applied = 0;
     for fix in fixes {
-        let overlaps = fix.edits.iter().any(|e| {
-            taken.iter().any(|t| {
-                t.start() < e.range.end() && e.range.start() < t.end()
-                    || (e.range.is_empty() && t.contains_inclusive(e.range.start()))
-                    || (t.is_empty() && e.range.contains_inclusive(t.start()))
-            })
-        });
+        let overlaps = (fix.edits.iter()).any(|e| taken.iter().any(|t| edits_overlap(*t, e.range)));
         if overlaps {
             continue;
         }

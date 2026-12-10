@@ -1,0 +1,9 @@
+before.sv:1:8: warning[naming/module] module `Shifter` should be snake case
+before.sv:2:19: warning[naming/parameter] parameter `width` should be upper case
+before.sv:12:23: warning[sema/unused-signal] signal `spare` is never used
+before.sv:13:23: warning[sema/unread-signal] signal `debug_copy` is assigned but never read
+before.sv:16:9: warning[verilog/case-default] `case` without a `default` in a combinational block
+before.sv:17:19: warning[sema/inferred-latch] `next` is not assigned on every path through this combinational block, which infers a latch
+before.sv:25:14: warning[verilog/mixed-assignments] `dout` is assigned with `=` here and with `<=` at line 24; use one kind for a variable
+before.sv:25:19: error[verilog/blocking-in-clocked] blocking assignment to `dout` in a clocked `always_ff` block; use `<=`
+before.sv:29:12: warning[verilog/implicit-net] `ready` is not declared, so it is an implicit 1-bit wire

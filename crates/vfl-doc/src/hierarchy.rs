@@ -78,8 +78,9 @@ pub fn build(design: &Design) -> Vec<Node> {
             }
         }
     }
+    // An interface nothing instantiates is the type of ports: not a top.
     (0..design.entities.len())
-        .filter(|&i| !instantiated[i])
+        .filter(|&i| !instantiated[i] && !design.entities[i].interface)
         .map(|i| subtree(design, i, None, None, &mut Expand::once()))
         .collect()
 }

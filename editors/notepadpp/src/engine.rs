@@ -105,9 +105,6 @@ pub struct LintOutput {
     pub findings: Vec<Finding>,
     /// Problems with the configuration (unknown rules, bad options).
     pub config_errors: Vec<String>,
-    /// What to tell the user once, such as that Verilog support is in
-    /// progress.
-    pub notices: Vec<String>,
 }
 
 fn format_failure(err: FormatError) -> FormatFailure {
@@ -227,7 +224,7 @@ impl Engine {
         text: &str,
     ) -> Result<Option<String>, FormatFailure> {
         let config = self.config(path);
-        let out = vfl_lsp::format::document(path, text, config, || root_of(path))
+        let out = vfl_lsp::format::document(path, text, config, || root_of(path), &|_| None)
             .map_err(format_failure)?;
         Ok((out != text).then_some(out))
     }
@@ -242,7 +239,7 @@ impl Engine {
         range: Range<usize>,
     ) -> Result<Option<String>, FormatFailure> {
         let config = self.config(path);
-        let edits = vfl_lsp::format::range(path, text, range, config, || root_of(path))
+        let edits = vfl_lsp::format::range(path, text, range, config, || root_of(path), &|_| None)
             .map_err(format_failure)?;
         Ok((!edits.is_empty()).then(|| vfl_fmt::apply_edits(text, &edits)))
     }
@@ -260,7 +257,8 @@ impl Engine {
     ) -> Option<String> {
         let config = self.config(path);
         let edits =
-            vfl_lsp::format::typed(path, text, cursor, ch, config, || root_of(path)).ok()?;
+            vfl_lsp::format::typed(path, text, cursor, ch, config, || root_of(path), &|_| None)
+                .ok()?;
         (!edits.is_empty()).then(|| vfl_fmt::apply_edits(text, &edits))
     }
 
@@ -275,7 +273,6 @@ impl Engine {
         let mut output = LintOutput {
             findings: Vec::new(),
             config_errors: world.config_errors.clone(),
-            notices: world.notices.clone(),
         };
         // VHDL and Verilog files alike.
         if let Some(id) = world.any_file_id(&file_path) {
@@ -325,7 +322,6 @@ impl Engine {
                 })
                 .collect(),
             config_errors,
-            notices: Vec::new(),
         }
     }
 
@@ -532,8 +528,9 @@ impl Engine {
         generate::entities(world)
     }
 
-    /// Code generated from `entity` (`name` or `library.name`) of the
-    /// buffer's project.
+    /// Code generated from `entity` (an entity or a Verilog module, `name`
+    /// or `library.name`) of the buffer's project. An instantiation is in
+    /// the language of the buffer, where it is inserted.
     pub fn generate(
         &mut self,
         path: Option<&Path>,
@@ -541,8 +538,9 @@ impl Engine {
         kind: Kind,
         entity: &str,
     ) -> Result<Generated, String> {
-        let (world, _) = self.sync(path, text);
-        generate::generate(world, kind, entity)
+        let (world, file_path) = self.sync(path, text);
+        let language = (kind == Kind::Instance).then(|| generate::language_of(world, &file_path));
+        generate::generate(world, kind, entity, language)
     }
 
     /// The settings in effect at the root of the buffer's project, as the
@@ -674,6 +672,16 @@ impl Engine {
         self.untitled = None;
         self.configs.clear();
         self.stamps.clear();
+    }
+
+    /// Whether the file at `path` is Verilog or SystemVerilog by the
+    /// `[verilog]` extensions of its project (the usual ones for a file
+    /// that is not saved anywhere).
+    pub fn is_verilog(&mut self, path: &Path) -> bool {
+        if !path.is_absolute() {
+            return is_verilog_path(path);
+        }
+        vfl_project::verilog_standard(self.config(Some(path)), path).is_some()
     }
 
     /// `lint_delay_ms` under `[lsp]` for this file, if set.
@@ -833,6 +841,40 @@ pub fn completes_after_dot(text: &str, offset: usize) -> bool {
     let word = &before[word_start..];
     let after_name = word.chars().next().is_some_and(|c| !c.is_ascii_digit());
     (after_name || before.ends_with(')')) && in_code(text, offset - 1)
+}
+
+/// Whether the character typed just before byte `offset` of a Verilog
+/// buffer should offer completions: a `.` after a name, an index or a
+/// call, or where a port is named (`(.`, `, .`); the second `:` of
+/// `pkg::`; the backtick of a macro; the `$` of a system task. In code
+/// only, and not in a number.
+pub fn completes_in_verilog(text: &str, offset: usize) -> bool {
+    let Some(before) = text.get(..offset) else {
+        return false;
+    };
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    let (mut in_string, mut previous) = (false, ' ');
+    for c in line.chars() {
+        match c {
+            '"' if previous != '\\' => in_string = !in_string,
+            '/' if !in_string && previous == '/' => return false,
+            _ => {}
+        }
+        previous = c;
+    }
+    if in_string {
+        return false;
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    if let Some(head) = before.strip_suffix('.') {
+        let name = &head[head.trim_end_matches(word).len()..];
+        let after_name = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+        return after_name || head.ends_with([')', ']']) || head.trim_end().ends_with(['(', ',']);
+    }
+    if let Some(head) = before.strip_suffix("::") {
+        return head.ends_with(word);
+    }
+    before.ends_with('`') || before.strip_suffix('$').is_some_and(|h| !h.ends_with(word))
 }
 
 /// Whether byte `offset` is in code rather than in a comment, a string or
@@ -1105,7 +1147,6 @@ end architecture;
         );
         let text = "module top;\n  assign a = ;\nendmodule\n";
         let output = engine.lint(Some(&path), text);
-        assert_eq!(output.notices, [vfl_config::VerilogConfig::IN_PROGRESS]);
         let findings = output.findings;
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].rule, "syntax/error");
@@ -1113,6 +1154,169 @@ end architecture;
         let outline = engine.outline(Some(&path), "module top(input a);\nendmodule\n");
         let names: Vec<&str> = outline.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["top", "a"]);
+    }
+
+    /// **My Verilog mode** turns Verilog on without a `vfl.toml`, and wins
+    /// over the one there is.
+    #[test]
+    fn my_verilog_mode_is_over_the_project() {
+        use crate::overrides::with_verilog_mode;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("top.sv");
+        let text = "module top;assign a=b;endmodule\n";
+        let mine = |mode| with_verilog_mode(toml::Table::new(), Some(mode)).unwrap();
+        let mut engine = Engine::default();
+        assert_eq!(engine.format(Some(&path), text), Ok(None));
+        engine.set_defaults(editor_config(None, None, &mine("full")));
+        let formatted = engine.format(Some(&path), text).expect("formats");
+        assert_eq!(
+            formatted.as_deref(),
+            Some("module top;\n    assign a = b;\nendmodule\n")
+        );
+        let output = engine.lint(Some(&path), "module top;\n  assign a = ;\nendmodule\n");
+        assert_eq!(output.findings.len(), 1, "{:?}", output.findings);
+        std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+        let mut engine = Engine::default();
+        engine.set_defaults(editor_config(None, None, &mine("names")));
+        assert_eq!(engine.format(Some(&path), text), Ok(None));
+    }
+
+    /// The commands that resolve a name answer in a Verilog buffer as in a
+    /// VHDL one, which is why the plugin asks by itself there too: only
+    /// those of `parity::VHDL_ONLY` find nothing.
+    #[test]
+    fn the_commands_answer_in_a_verilog_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("vfl.toml"), "[verilog]\nmode = \"full\"\n").unwrap();
+        let path = dir.path().join("top.sv");
+        let text = "\
+module sub (input logic a, output logic y);
+  assign y = a;
+endmodule
+module top (input logic clk, input logic [3:0] d, output logic [3:0] q);
+  logic [3:0] r;
+  logic w;
+  function automatic logic f(input logic x);
+    return x;
+  endfunction
+  always_ff @(posedge clk) r <= d;
+  assign q = r;
+  sub u (.a(f(clk)), .y(w));
+endmodule
+";
+        let mut engine = Engine::default();
+        let p = Some(path.as_path());
+        let at = |needle: &str| text.find(needle).unwrap();
+        assert!(!engine.outline(p, text).is_empty());
+        assert!(!engine.name_colors(p, text).is_empty());
+
+        // Show type, the go-to commands, the references and the rename.
+        let hover = engine.hover(p, text, at("r <= d")).unwrap();
+        assert!(hover.markdown.starts_with("variable `r`"), "{hover:?}");
+        let line = |locations: Vec<Location>| locations.iter().map(|l| l.line).collect::<Vec<_>>();
+        assert_eq!(line(engine.definition(p, text, at("r <= d"))), [5]);
+        assert_eq!(line(engine.implementation(p, text, at("sub u"))), [1]);
+        assert_eq!(line(engine.type_definition(p, text, at("u (.a"))), [1]);
+        assert_eq!(line(engine.references(p, text, at("r <= d"))), [5, 10, 11]);
+        assert_eq!(engine.highlights(p, text, at("r <= d")).len(), 3);
+        assert_eq!(
+            engine.prepare_rename(p, text, at("r <= d")),
+            Ok(at("r <= d")..at("r <= d") + 1)
+        );
+        assert_eq!(
+            engine.expand_selection(p, text, at("r <= d")..at("r <= d")),
+            Some(at("r <= d")..at("r <= d") + 1)
+        );
+        let found = engine.project_symbols(p, text, "sub");
+        assert_eq!(found.len(), 1, "{found:?}");
+
+        // Complete word: the names of the module, and the ports an
+        // instance has left.
+        let completions = engine.completion(p, text, at("r <= d") + 1).unwrap();
+        assert_eq!(completions.start, at("r <= d"));
+        let labels: Vec<&str> = completions.items.iter().map(|c| c.label.as_str()).collect();
+        for label in ["r", "clk", "f", "sub", "always_ff"] {
+            assert!(labels.contains(&label), "{label} missing");
+        }
+        let typed = text.replace(".y(w)", ".");
+        let completions = engine.completion(p, &typed, typed.find(".)").unwrap() + 1);
+        let ports = completions.unwrap().items;
+        assert_eq!(ports.len(), 1, "{ports:?}");
+        assert_eq!(
+            (
+                ports[0].label.as_str(),
+                ports[0].kind,
+                ports[0].detail.as_str()
+            ),
+            (
+                "y",
+                vfl_lsp::editor::CompletionKind::Field,
+                "output logic y"
+            )
+        );
+
+        // Show parameters: of a call, and of the instance around it.
+        let help = engine.signature_help(p, text, at("clk)), .y")).unwrap();
+        let (tip, highlight) = signature_tip(&help);
+        assert_eq!(tip, "function logic f(input logic x)");
+        assert_eq!(highlight.map(|h| &tip[h]), Some("input logic x"));
+        let help = engine.signature_help(p, text, at("w));")).unwrap();
+        let (tip, highlight) = signature_tip(&help);
+        assert_eq!(tip, "module sub (input logic a, output logic y)");
+        assert_eq!(highlight.map(|h| &tip[h]), Some("output logic y"));
+
+        // Show call hierarchy: of a function, and of a module.
+        let calls = engine.call_hierarchy(p, text, at("f(clk)"));
+        let shown = |calls: &[Call]| -> Vec<(bool, String, String, usize)> {
+            let call = |c: &Call| (c.incoming, c.name.clone(), c.detail.clone(), c.count);
+            calls.iter().map(call).collect()
+        };
+        assert_eq!(shown(&calls), [(true, "top".into(), "module".into(), 1)]);
+        assert_eq!(calls[0].location.line, 12);
+        let calls = engine.call_hierarchy(p, text, at("sub u"));
+        assert_eq!(shown(&calls), [(true, "top".into(), "module".into(), 1)]);
+        let calls = engine.call_hierarchy(p, text, at("top (input"));
+        assert_eq!(shown(&calls), [(false, "sub".into(), "module".into(), 1)]);
+
+        // Show design hierarchy: modules are tops and nodes.
+        let tree = engine.hierarchy(p, text);
+        let lines: Vec<String> = (hierarchy_lines(&tree).into_iter())
+            .map(|(line, _)| line)
+            .collect();
+        assert_eq!(lines, ["top", "    u : sub"]);
+
+        // The commands for VHDL only find nothing.
+        for o in 0..text.len() {
+            assert!(engine.fixtures(p, text, o..o).is_empty(), "{o}");
+        }
+        // Nor does any without `mode = "full"`.
+        std::fs::write(dir.path().join("vfl.toml"), "").unwrap();
+        let mut engine = Engine::default();
+        assert!(engine.completion(p, text, at("r <= d") + 1).is_none());
+        assert!(engine.signature_help(p, text, at("w));")).is_none());
+        assert!(engine.call_hierarchy(p, text, at("sub u")).is_empty());
+    }
+
+    #[test]
+    fn completes_where_verilog_names_follow() {
+        let ok = |text: &str| completes_in_verilog(text, text.len());
+        // After a name, an index or a call, and where a port is named.
+        assert!(ok("assign x = bus."));
+        assert!(ok("assign x = mem[0]."));
+        assert!(ok("sub u (."));
+        assert!(ok("sub u (.a(a), ."));
+        assert!(ok("sub u (.a(a),\n  ."));
+        // After the two colons of a package, a backtick and a `$`.
+        assert!(ok("assign x = pkg::"));
+        assert!(!ok("assign x = c ? a :"));
+        assert!(!ok("begin : blk ::"));
+        assert!(ok("assign x = `"));
+        assert!(ok("initial $"));
+        // Not in a number, a comment or a string.
+        assert!(!ok("x = 1."));
+        assert!(!ok("// see bus."));
+        assert!(!ok("$display(\"bus."));
+        assert!(!ok("x = + ."));
     }
 
     #[test]
@@ -1560,6 +1764,22 @@ end architecture;
                 .generate(Some(&top), TOP, Kind::Component, "nope")
                 .is_err()
         );
+        // In a Verilog buffer, the instantiation is a Verilog one.
+        let user = top.with_file_name("user.sv");
+        let text = "module user;\nendmodule\n";
+        std::fs::write(&user, text).unwrap();
+        let instance = engine
+            .generate(Some(&user), text, Kind::Instance, "top")
+            .unwrap();
+        assert_eq!(instance.text, "top u_top ();\n");
+        let found = engine.entities(Some(&user), text);
+        let names: Vec<&str> = found.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["top", "user"]);
+        // And an instantiation of a module in a VHDL buffer a VHDL one.
+        let instance = engine
+            .generate(Some(&top), TOP, Kind::Instance, "user")
+            .unwrap();
+        assert_eq!(instance.text, "u_user : entity work.user;\n");
     }
 
     #[test]
@@ -1744,5 +1964,31 @@ end architecture;
         assert!(!is_verilog_path(Path::new("top.vhd")));
         assert!(is_project_file(Path::new("x/vfl.toml")));
         assert!(is_project_file(Path::new("x/sim/run.py")));
+    }
+
+    #[test]
+    fn verilog_files_are_those_of_the_configured_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let mut engine = Engine::default();
+        assert!(engine.is_verilog(&file("top.sv")));
+        assert!(!engine.is_verilog(&file("top.vp")));
+        std::fs::write(
+            file("vfl.toml"),
+            "[verilog]\nextensions = [\"v\", \"vp\"]\n",
+        )
+        .unwrap();
+        engine.reload();
+        assert!(engine.is_verilog(&file("top.vp")));
+        assert!(engine.is_verilog(&file("top.sv")));
+        assert!(!engine.is_verilog(&file("defs.vh")));
+        // The plugin's settings are over the config file's.
+        let settings: toml::Table =
+            toml::from_str("[verilog]\nsv_extensions = [\"svp\"]\n").unwrap();
+        engine.set_defaults(settings);
+        assert!(engine.is_verilog(&file("top.svp")));
+        assert!(!engine.is_verilog(&file("top.sv")));
+        // A buffer that is not saved anywhere: the usual extensions.
+        assert!(engine.is_verilog(Path::new("new.sv")));
     }
 }

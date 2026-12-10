@@ -156,33 +156,38 @@ fn schema_draws_one_diagram() {
     assert!(stderr.contains("SVG only"), "{stderr}");
 }
 
-/// The generated documentation committed in `examples/uart/doc` matches what
-/// `vfl doc` writes now. To update it: `cd examples/uart && vfl doc .`.
+/// The generated documentation committed in `examples/uart/doc` and
+/// `examples/mixed/doc` matches what `vfl doc` writes now. To update it:
+/// `cd examples/uart && vfl doc .`.
 #[test]
-fn uart_example_doc_is_up_to_date() {
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/uart");
-    let out = tempfile::tempdir().unwrap();
-    let (ok, _, err) = vfl(&example, &["doc", ".", "-o", out.path().to_str().unwrap()]);
-    assert!(ok, "{err}");
-    let committed = example.join("doc");
-    let mut names: Vec<_> = std::fs::read_dir(out.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    names.sort();
-    let mut stale = Vec::new();
-    for name in &names {
-        let fresh = std::fs::read_to_string(out.path().join(name)).unwrap();
-        let old = std::fs::read_to_string(committed.join(name)).unwrap_or_default();
-        // Git may check the files out with CRLF line ends.
-        if fresh != old.replace("\r\n", "\n") {
-            stale.push(name.to_string_lossy().into_owned());
+fn example_doc_is_up_to_date() {
+    for name in ["uart", "mixed"] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name);
+        let out = tempfile::tempdir().unwrap();
+        let (ok, _, err) = vfl(&example, &["doc", ".", "-o", out.path().to_str().unwrap()]);
+        assert!(ok, "{err}");
+        let committed = example.join("doc");
+        let mut names: Vec<_> = std::fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        let mut stale = Vec::new();
+        for name in &names {
+            let fresh = std::fs::read_to_string(out.path().join(name)).unwrap();
+            let old = std::fs::read_to_string(committed.join(name)).unwrap_or_default();
+            // Git may check the files out with CRLF line ends.
+            if fresh != old.replace("\r\n", "\n") {
+                stale.push(name.to_string_lossy().into_owned());
+            }
         }
+        assert!(
+            stale.is_empty(),
+            "examples/{name}/doc is out of date ({stale:?}): run `vfl doc .` in examples/{name}"
+        );
     }
-    assert!(
-        stale.is_empty(),
-        "examples/uart/doc is out of date ({stale:?}): run `vfl doc .` in examples/uart"
-    );
 }
 
 #[test]
@@ -225,4 +230,78 @@ fn doc_and_schema_use_the_configured_theme() {
     let (ok, _, err) = vfl(dir.path(), &["doc", "."]);
     assert!(!ok);
     assert!(err.contains("not allowed in a CSS value"), "{err}");
+}
+
+const COUNTER_V: &str = "\
+// A counter.
+// @req CNT-1: Counts up by one in each cycle `en` is high.
+module counter #(parameter WIDTH = 8) (
+  input  wire             clk,   // clock
+  input  wire             rst_n, // @req CNT-2: `q` is zero after a reset.
+  input  wire             en,
+  output reg  [WIDTH-1:0] q
+);
+  localparam IDLE = 2'd0, RUN = 2'd1;
+  reg [1:0] state;
+  wire [WIDTH-1:0] nxt;
+  assign nxt = q + 1'b1;
+  // @spec Asynchronous reset, active low.
+  always @(posedge clk or negedge rst_n) begin : tick
+    if (!rst_n) begin q <= 0; state <= IDLE; end
+    else begin
+      case (state)
+        IDLE: if (en) state <= RUN;
+        RUN: begin q <= nxt; state <= IDLE; end
+        default: state <= IDLE;
+      endcase
+    end
+  end
+endmodule
+
+module top;
+  wire [7:0] q;
+  counter u_counter (.clk(1'b0), .rst_n(1'b1), .en(1'b1), .q(q));
+endmodule
+";
+
+#[test]
+fn doc_and_schema_read_verilog_modules() {
+    let dir = project(&[
+        ("vfl.toml", "[doc]\nformat = \"markdown\"\n"),
+        ("src/counter.v", COUNTER_V),
+    ]);
+    let (ok, stdout, stderr) = vfl(dir.path(), &["doc"]);
+    assert!(ok, "{stdout}{stderr}");
+    assert!(stderr.contains("2 modules, 0 packages"), "{stderr}");
+    let page = std::fs::read_to_string(dir.path().join("doc/work.counter.md")).unwrap();
+    assert!(page.contains("# Module `counter`"), "{page}");
+    assert!(
+        page.contains("| `tick` | `posedge clk`, `negedge rst_n` | `clk` | `q`, `state` |"),
+        "{page}"
+    );
+    assert!(page.contains("| `nxt` | `wire [WIDTH-1:0]` |"), "{page}");
+    // The spec comments stay out of the documentation.
+    assert!(
+        page.contains("A counter.") && !page.contains("CNT-1"),
+        "{page}"
+    );
+
+    let (ok, stdout, stderr) = vfl(dir.path(), &["schema", "fsm", "counter", "-f", "mermaid"]);
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        "stateDiagram-v2\n  [*] --> IDLE\n  IDLE --> RUN : en\n  RUN --> IDLE\n"
+    );
+    for (kind, text) in [
+        ("dataflow", ">tick</text>"),
+        ("resets", ">rst_n</text>"),
+        ("combinational", ">nxt</text>"),
+    ] {
+        let (ok, stdout, stderr) = vfl(dir.path(), &["schema", kind, "counter"]);
+        assert!(ok, "{kind}: {stderr}");
+        assert!(
+            stdout.starts_with("<svg") && stdout.contains(text),
+            "{kind}: {stdout}"
+        );
+    }
 }

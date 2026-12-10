@@ -2,6 +2,7 @@
 
 use vfl_config::{DocComments, DocConfig, DocFormat, MarkdownDiagrams};
 use vfl_doc::model::{self, Direction, FileInput, InstanceKind};
+use vfl_doc::spec::AnchorKind;
 use vfl_doc::{Design, OutputFile, hierarchy, svg, text};
 use vfl_syntax::{Standard, SyntaxNode};
 
@@ -20,7 +21,7 @@ fn design_with(files: &[(&str, &str)], config: &DocConfig) -> Design {
             library: "work".into(),
         })
         .collect();
-    model::build(&inputs, Vec::new(), config, "Test".into())
+    model::build(&inputs, Default::default(), config, "Test".into())
 }
 
 fn design(files: &[(&str, &str)]) -> Design {
@@ -568,6 +569,13 @@ fn verilog_modules_are_documented_and_in_the_hierarchy() {
          module leaf(input clk);\nendmodule\n",
     )
     .unwrap();
+    // A checker bound to a module of another file is in the hierarchy.
+    std::fs::write(
+        dir.path().join("checks.sv"),
+        "module leaf_checks(input clk);\nendmodule\n\
+         bind leaf leaf_checks u_checks (.clk(clk));\n",
+    )
+    .unwrap();
     let root = vfl_project::find_root(dir.path());
     let project = vfl_project::Project::load(root).unwrap();
     let d = vfl_doc::load(&project, &project.config.doc).unwrap();
@@ -576,7 +584,19 @@ fn verilog_modules_are_documented_and_in_the_hierarchy() {
         .iter()
         .map(|e| (e.name.as_str(), e.verilog))
         .collect();
-    assert_eq!(names, [("core", true), ("leaf", true), ("top", false)]);
+    assert_eq!(
+        names,
+        [
+            ("core", true),
+            ("leaf", true),
+            ("leaf_checks", true),
+            ("top", false)
+        ]
+    );
+    assert_eq!(
+        d.entities[1].architectures[0].instances[0].label,
+        "u_checks"
+    );
     let core = &d.entities[0];
     assert_eq!(core.description, "The core.");
     assert_eq!(core.generics[0].ty, "int");
@@ -804,6 +824,44 @@ fn index_draws_the_top_level_under_its_testbench() {
     assert!(top.contains("### Port maps"), "{top}");
     assert!(top.contains("](work.top.str.map-u_cnt.svg)"), "{top}");
     assert!(top.contains("](work.top.str.map-gen_u_c.svg)"), "{top}");
+}
+
+#[test]
+fn port_maps_of_instances_of_one_label_keep_their_files() {
+    let config = DocConfig {
+        format: DocFormat::Markdown,
+        ..DocConfig::default()
+    };
+    let wrap = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity wrap is
+  generic (WIDE : boolean := true);
+  port (clk, rst, en : in std_logic);
+end entity wrap;
+architecture str of wrap is
+begin
+  gen : if WIDE generate
+    u_c : entity work.counter generic map (WIDTH => 16) port map (clk => clk, rst => rst, en => en);
+  else generate
+    u_c : entity work.counter generic map (WIDTH => 4) port map (clk => clk, rst => rst, en => en);
+  end generate gen;
+end architecture str;
+";
+    let d = design(&[("rtl/counter.vhd", COUNTER), ("wrap.vhd", wrap)]);
+    let files = vfl_doc::generate(&d, &config);
+    let page = file(&files, "work.wrap.md");
+    assert!(page.contains("](work.wrap.str.map-gen_u_c.svg)"), "{page}");
+    assert!(
+        page.contains("](work.wrap.str.map-gen_u_c-2.svg)"),
+        "{page}"
+    );
+    assert!(file(&files, "work.wrap.str.map-gen_u_c.svg").contains(">WIDTH =&gt; 16<"));
+    assert!(file(&files, "work.wrap.str.map-gen_u_c-2.svg").contains(">WIDTH =&gt; 4<"));
+    // No file is written twice.
+    let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    paths.sort_unstable();
+    assert!(paths.windows(2).all(|w| w[0] != w[1]), "{paths:?}");
 }
 
 #[test]
@@ -1171,4 +1229,642 @@ fn long_identifiers_make_short_file_names() {
     for f in &files {
         assert!(f.path.len() < 200, "{}", f.path);
     }
+}
+
+/// A project of `files` in a temporary directory, loaded; with its spec
+/// comments.
+fn loaded(files: &[(&str, &str)]) -> (Design, Vec<vfl_doc::spec::SpecItem>) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "").unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let root = vfl_project::find_root(dir.path());
+    let project = vfl_project::Project::load(root).unwrap();
+    vfl_doc::load_spec(&project, &project.config.doc).unwrap()
+}
+
+fn markdown(d: &Design) -> Vec<OutputFile> {
+    let config = DocConfig {
+        format: DocFormat::Markdown,
+        ..DocConfig::default()
+    };
+    vfl_doc::generate(d, &config)
+}
+
+const COUNTER_V: &str = "\
+// A counter.
+// @req CNT-1: counts up
+module counter #(parameter WIDTH = 8) (
+  input  wire             clk,   // clock
+  input  wire             rst_n, // @req CNT-2: asynchronous reset
+  input  wire             en,
+  output reg  [WIDTH-1:0] q
+);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2;
+  // The state.
+  reg [1:0] state;
+  wire [WIDTH-1:0] nxt;
+  assign nxt = q + 1'b1;
+  // @spec The one block.
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin q <= 0; state <= IDLE; end
+    else begin
+      case (state)
+        IDLE: if (en) state <= RUN;
+        RUN: begin q <= nxt; if (q == 8'hff) state <= DONE; end
+        DONE: state <= IDLE;
+        default: state <= IDLE;
+      endcase
+    end
+  end
+endmodule
+";
+
+const BUS_SV: &str = "\
+// Shared types.
+package bus_pkg;
+  // The data width.
+  parameter int W = 8;
+  typedef logic [W-1:0] word_t;
+  typedef enum logic [1:0] {Idle, Busy, Done} state_e;
+  typedef struct packed {
+    logic       valid;
+    logic [3:0] tag;
+  } entry_t;
+  // The next word.
+  function automatic word_t next(input word_t w);
+    return w + 1'b1;
+  endfunction
+endpackage
+
+// A simple bus.
+interface bus_if #(parameter int AW = 4) (input logic clk);
+  logic [AW-1:0] addr;
+  logic valid;
+  // The side that drives.
+  modport master (output addr, valid);
+  modport slave (input addr, valid);
+endinterface
+
+module fsm
+  import bus_pkg::*;
+(
+  input  logic   clk,
+  input  logic   rst,
+  input  logic   start,
+  input  word_t  d,
+  bus_if.slave   bus,
+  output entry_t e,
+  output word_t  q
+);
+  state_e state_q, state_d;
+  wire busy = state_q == Busy;
+
+  always_ff @(posedge clk) begin : reg_state
+    if (rst) begin
+      state_q <= Idle;
+      q       <= '0;
+    end else begin
+      state_q <= state_d;
+      if (busy) q <= next(d);
+    end
+  end
+
+  always_comb begin : next_state
+    state_d = state_q;
+    unique case (state_q)
+      Idle: if (start) state_d = Busy;
+      Busy: state_d = bus.valid ? Done : Busy;
+      default: state_d = Idle;
+    endcase
+  end
+
+  assign e = '{valid: busy, tag: d[3:0]};
+endmodule
+
+module top (input logic clk, input logic clk2, input logic rst, output bus_pkg::word_t q);
+  bus_if #(.AW(4)) u_bus (.clk(clk));
+  logic [7:0] sync;
+  for (genvar i = 0; i < 2; i++) begin : g_fsm
+    fsm u_fsm (.clk(clk), .rst(rst), .start(1'b1), .d(sync), .bus(u_bus), .e(), .q());
+  end
+  always @(posedge clk2) sync <= q;
+  always @(negedge clk) q <= sync;
+endmodule
+";
+
+#[test]
+fn verilog_bodies_have_declarations_blocks_and_assignments() {
+    let (d, _) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
+    let unit = |name: &str| d.entities.iter().find(|e| e.name == name).unwrap();
+    let counter = unit("counter");
+    assert_eq!((counter.kind(), counter.line), ("module", 3));
+    // Spec comments stay out of the descriptions.
+    assert_eq!(counter.description, "A counter.");
+    assert_eq!(counter.ports[1].description, "");
+    let body = &counter.architectures[0];
+    let names = |objects: &[model::Object]| -> Vec<String> {
+        objects
+            .iter()
+            .map(|o| format!("{} : {}", o.name, o.ty))
+            .collect()
+    };
+    // The ports and parameters are not declared again.
+    assert_eq!(
+        names(&body.signals),
+        ["state : reg [1:0]", "nxt : wire [WIDTH-1:0]"]
+    );
+    assert_eq!(body.signals[0].description, "The state.");
+    assert_eq!(names(&body.constants), ["IDLE : ", "RUN : ", "DONE : "]);
+    assert_eq!(body.constants[1].value.as_deref(), Some("2'd1"));
+    assert_eq!(body.assignments.len(), 1);
+    assert_eq!(body.assignments[0].target, "nxt");
+    assert_eq!(body.assignments[0].reads, ["q"]);
+    // An asynchronous reset is the other edge the block tests first.
+    let block = &body.processes[0];
+    assert_eq!(block.line, 15);
+    assert_eq!(block.sensitivity, ["posedge clk", "negedge rst_n"]);
+    assert_eq!(block.clock.as_deref(), Some("clk"));
+    assert!(!block.falling);
+    let reset = block.reset.as_ref().unwrap();
+    assert_eq!(reset.signal, "rst_n");
+    assert!(reset.asynchronous);
+    assert_eq!(reset.active_high, Some(false));
+    assert_eq!(block.drives, ["q", "state"]);
+    // Every name read, constants too: the diagrams keep the signals.
+    assert_eq!(
+        block.reads,
+        [
+            "clk", "rst_n", "IDLE", "state", "en", "RUN", "nxt", "q", "DONE"
+        ]
+    );
+    assert_eq!(body.cones.len(), 3, "{:?}", body.cones);
+
+    let fsm = unit("fsm");
+    let body = &fsm.architectures[0];
+    let (state, next) = (&body.processes[0], &body.processes[1]);
+    assert_eq!(state.label.as_deref(), Some("reg_state"));
+    assert_eq!(state.clock.as_deref(), Some("clk"));
+    // A synchronous reset is named like one.
+    let reset = state.reset.as_ref().unwrap();
+    assert_eq!(
+        (reset.signal.as_str(), reset.asynchronous, reset.active_high),
+        ("rst", false, Some(true))
+    );
+    assert_eq!(state.drives, ["state_q", "q"]);
+    assert_eq!(next.label.as_deref(), Some("next_state"));
+    assert_eq!(next.sensitivity, ["*"]);
+    assert!(next.clock.is_none());
+    assert_eq!(next.drives, ["state_d"]);
+    assert_eq!(
+        next.reads,
+        ["state_q", "Idle", "start", "Busy", "bus", "Done"]
+    );
+    // A net declared with a value is assigned it.
+    let assigned: Vec<&str> = (body.assignments.iter())
+        .map(|a| a.target.as_str())
+        .collect();
+    assert_eq!(assigned, ["busy", "e"]);
+    assert_eq!(body.assignments[1].reads, ["busy", "d"]);
+    assert_eq!(fsm.ports[4].mode, "interface");
+    assert_eq!(fsm.ports[4].direction(), Direction::InOut);
+    assert_eq!(fsm.uses.len(), 1);
+    assert_eq!(fsm.uses[0].unit, "bus_pkg");
+
+    // An instance in a generate block has the label of the block.
+    let top = unit("top");
+    let paths: Vec<String> = (top.architectures[0].instances.iter())
+        .map(|i| i.path())
+        .collect();
+    assert_eq!(paths, ["u_bus", "g_fsm.u_fsm"]);
+    assert!(top.architectures[0].processes[1].falling);
+    // `bus_pkg::word_t` uses the package.
+    assert_eq!(top.uses[0].unit, "bus_pkg");
+}
+
+#[test]
+fn verilog_state_machines_are_detected() {
+    let (d, _) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
+    let machine = |name: &str| {
+        let e = d.entities.iter().find(|e| e.name == name).unwrap();
+        assert_eq!(e.architectures[0].fsms.len(), 1, "{name}");
+        &e.architectures[0].fsms[0]
+    };
+    // Constants as the labels of the `case`, in one block.
+    let one = machine("counter");
+    assert_eq!(one.signal, "state");
+    assert_eq!(one.type_name, "reg [1:0]");
+    assert_eq!(one.states, ["IDLE", "RUN", "DONE"]);
+    assert_eq!(one.initial.as_deref(), Some("IDLE"));
+    assert_eq!(one.next, None);
+    assert_eq!(one.description, "The state.");
+    assert_eq!(
+        transitions(one),
+        [
+            "IDLE -> RUN : en",
+            "RUN -> DONE : q == 8'hff",
+            "DONE -> IDLE"
+        ]
+    );
+    // An enumeration of a package, with the next state in its own block.
+    let two = machine("fsm");
+    assert_eq!(two.signal, "state_q");
+    assert_eq!(two.next.as_deref(), Some("state_d"));
+    assert_eq!(two.type_name, "state_e");
+    assert_eq!(two.states, ["Idle", "Busy", "Done"]);
+    assert_eq!(two.initial.as_deref(), Some("Idle"));
+    assert_eq!(two.process.as_deref(), Some("next_state"));
+    assert_eq!(
+        transitions(two),
+        [
+            "Idle -> Busy : start",
+            "Busy -> Done : bus.valid",
+            "Busy -> Busy : else",
+            "Done -> Idle"
+        ]
+    );
+}
+
+#[test]
+fn verilog_diagrams_are_drawn_from_the_body() {
+    let (d, _) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
+    let index = |name: &str| d.entities.iter().position(|e| e.name == name).unwrap();
+    let flow = vfl_doc::block::dataflow(&d, index("counter"), 0, None).unwrap();
+    // The body of a module has no name of its own.
+    assert!(flow.contains("Data flow of counter<"), "{flow}");
+    assert!(flow.contains(">always @15</text>"), "{flow}");
+    assert!(flow.contains(">clk ↑, rst_n async</text>"), "{flow}");
+    assert!(flow.contains(">nxt =</text>"), "{flow}");
+    let logic = vfl_doc::schematic::combinational(&d, index("fsm"), 0).unwrap();
+    assert!(
+        logic.contains(">clk ↑</text>") && logic.contains(">next</text>"),
+        "{logic}"
+    );
+    let (clocks, domains) = vfl_doc::clocks::diagram(&d, index("top"), 0).unwrap();
+    assert!(clocks.contains(">clk2 domain</text>"), "{clocks}");
+    let crossings: Vec<(&str, &str, &str, &str)> = (domains.crossings.iter())
+        .map(|c| {
+            (
+                c.signal.as_str(),
+                c.from.as_str(),
+                c.to.as_str(),
+                c.reader.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        crossings,
+        [
+            ("q", "clk", "clk2", "always @68"),
+            ("sync", "clk2", "clk", "always @69"),
+            ("sync", "clk2", "clk", "g_fsm.u_fsm")
+        ]
+    );
+    // The reset goes through the instance in the generate block.
+    let resets = vfl_doc::relations::resets(&d, index("top"), 0, None).unwrap();
+    assert!(resets.contains(">g_fsm.u_fsm</text>"), "{resets}");
+    assert!(resets.contains(">sync, active high</text>"), "{resets}");
+    let uses = vfl_doc::relations::dependencies(&d, None).unwrap();
+    assert!(
+        uses.contains(">bus_pkg</text>") && uses.contains(">module</text>"),
+        "{uses}"
+    );
+    // An interface nothing instantiates would be no top; this one is
+    // instantiated by `top`.
+    let roots: Vec<String> = (hierarchy::build(&d).iter())
+        .map(|r| r.unit.clone())
+        .collect();
+    assert_eq!(roots, ["counter", "top"]);
+}
+
+#[test]
+fn systemverilog_packages_and_interfaces_have_pages() {
+    let (d, _) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
+    assert_eq!(d.counts(), ["3 modules", "1 interfaces", "1 packages"]);
+    let package = &d.packages[0];
+    assert!(package.verilog);
+    assert_eq!((package.name.as_str(), package.line), ("bus_pkg", 2));
+    assert_eq!(package.description, "Shared types.");
+    assert_eq!(package.constants[0].name, "W");
+    assert_eq!(package.constants[0].description, "The data width.");
+    let types: Vec<(&str, &str)> = (package.types.iter())
+        .map(|t| (t.name.as_str(), t.kind))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("word_t", "typedef"),
+            ("state_e", "enum"),
+            ("entry_t", "struct")
+        ]
+    );
+    assert_eq!(
+        package.subprograms[0].signature,
+        "function automatic word_t next(input word_t w)"
+    );
+    let bus = d.entities.iter().find(|e| e.name == "bus_if").unwrap();
+    assert!(bus.interface && !bus.is_testbench());
+    assert_eq!(bus.modports[0].name, "master");
+    assert_eq!(bus.modports[0].ports, "output addr, valid");
+    assert_eq!(bus.modports[0].description, "The side that drives.");
+    assert_eq!(bus.architectures[0].signals.len(), 2);
+
+    let files = markdown(&d);
+    let index = file(&files, "index.md");
+    assert!(
+        index.contains("3 modules, 1 interfaces and 1 packages in 1 library."),
+        "{index}"
+    );
+    assert!(
+        index.contains("| Unit | Kind | Library | Description |"),
+        "{index}"
+    );
+    assert!(
+        index.contains("| [`bus_if`](work.bus_if.md) | interface | `work` | A simple bus. |"),
+        "{index}"
+    );
+    let page = file(&files, "work.bus_pkg.md");
+    assert!(page.starts_with("# Package `bus_pkg`"), "{page}");
+    assert!(
+        page.contains("| `word_t` | typedef | `logic [W-1:0]` |"),
+        "{page}"
+    );
+    let page = file(&files, "work.bus_if.md");
+    assert!(page.starts_with("# Interface `bus_if`"), "{page}");
+    assert!(
+        page.contains("## Parameters") && page.contains("## Modports"),
+        "{page}"
+    );
+    assert!(page.contains("| `slave` | `input addr, valid` |"), "{page}");
+    assert!(page.contains("- [`top`](work.top.md) as `u_bus`"), "{page}");
+
+    // The ports of a type say which, with the bits a `typedef` gives.
+    let page = file(&files, "work.fsm.md");
+    assert!(
+        page.contains("Uses [`bus_pkg`](work.bus_pkg.md)."),
+        "{page}"
+    );
+    assert!(
+        page.contains("| Name | Direction | Type | Size |"),
+        "{page}"
+    );
+    assert!(page.contains("| `clk` | in |  | 1 |"), "{page}");
+    assert!(page.contains("| `d` | in | `word_t` | 8 |"), "{page}");
+    assert!(
+        page.contains("| `bus` | interface | `bus_if.slave` |  |"),
+        "{page}"
+    );
+    assert!(page.contains("| `e` | out | `entry_t` | 5 |"), "{page}");
+    assert!(page.contains("### Always blocks"), "{page}");
+    assert!(
+        page.contains("![Data flow of fsm](work.fsm.fsm.dataflow.svg)"),
+        "{page}"
+    );
+    assert!(page.contains("### State machine `state_q`"), "{page}");
+    file(&files, "work.fsm.fsm.fsm-state_q.svg");
+    let page = file(&files, "work.top.md");
+    assert!(
+        page.contains("| `q` | out | `bus_pkg::word_t` | 8 |"),
+        "{page}"
+    );
+    // What a module instantiates says what it is.
+    assert!(
+        page.contains("| `u_bus` | [`bus_if`](work.bus_if.md) | interface |"),
+        "{page}"
+    );
+    assert!(
+        page.contains("| `g_fsm.u_fsm` | [`fsm`](work.fsm.md) | module |"),
+        "{page}"
+    );
+    // A module without a type among its ports keeps the three columns.
+    let page = file(&files, "work.counter.md");
+    assert!(
+        page.contains("## Parameters") && !page.contains("## Generics"),
+        "{page}"
+    );
+    assert!(page.contains("| `q` | out | `WIDTH` |"), "{page}");
+}
+
+#[test]
+fn spec_comments_are_read_from_block_comments() {
+    let sv = "\
+module m (input logic clk);
+  /* @req R-1: one line */
+  logic a;
+  /* Describes b.
+   * @req R-2: starred,
+   *   continued
+   * @spec Second tag.
+   */
+  logic b;
+  /*
+    @req R-3: plain
+    * a bullet
+  */
+  logic c;
+  /** @req R-4: doc style
+   */
+  logic d;
+endmodule
+";
+    let vhdl = "\
+/*
+ * @req R-5: of the entity
+ */
+entity e is
+end entity;
+";
+    let (_, items) = loaded(&[("m.sv", sv), ("e.vhd", vhdl)]);
+    let found: Vec<(&str, &str, u32, &[String])> = items
+        .iter()
+        .map(|i| {
+            (
+                i.ids.first().map_or("", String::as_str),
+                i.text.as_str(),
+                i.line,
+                i.anchor.names.as_slice(),
+            )
+        })
+        .collect();
+    let name = |n: &str| vec![n.to_owned()];
+    assert_eq!(
+        found,
+        [
+            ("R-5", "of the entity", 2, &[][..]),
+            ("R-1", "one line", 2, &name("a")[..]),
+            ("R-2", "starred,\n  continued", 5, &name("b")[..]),
+            ("", "Second tag.", 7, &name("b")[..]),
+            // Without a `*` on each line, a `*` is text.
+            ("R-3", "plain\n    * a bullet", 11, &name("c")[..]),
+            ("R-4", "doc style", 15, &name("d")[..]),
+        ]
+    );
+}
+
+#[test]
+fn a_packed_union_is_a_union_of_the_size_of_its_members() {
+    let sv = "\
+package p;
+  typedef union packed { logic [7:0] a; logic [7:0] b; } u_t;
+endpackage
+module leaf (input p::u_t u, input logic x);
+endmodule
+";
+    let (d, _) = loaded(&[("m.sv", sv)]);
+    assert_eq!(d.packages[0].types[0].kind, "union");
+    let files = markdown(&d);
+    let page = file(&files, "work.p.md");
+    assert!(page.contains("| `u_t` | union | `union packed {"), "{page}");
+    let page = file(&files, "work.leaf.md");
+    assert!(page.contains("| `u` | in | `p::u_t` | 8 |"), "{page}");
+}
+
+#[test]
+fn spec_comments_are_read_from_verilog() {
+    let (d, items) = loaded(&[("counter.v", COUNTER_V), ("bus.sv", BUS_SV)]);
+    let found: Vec<(&str, u32, AnchorKind, Option<&str>)> = items
+        .iter()
+        .map(|i| {
+            (
+                i.ids.first().map_or("", String::as_str),
+                i.line,
+                i.anchor.kind,
+                i.architecture.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("CNT-1", 2, AnchorKind::Unit, None),
+            ("CNT-2", 5, AnchorKind::Port, None),
+            // In the body: of the module's one architecture.
+            ("", 14, AnchorKind::Process, Some("counter")),
+        ]
+    );
+    assert_eq!(items[1].anchor.names, ["rst_n"]);
+    assert_eq!(items[2].text, "The one block.");
+    assert!(
+        items
+            .iter()
+            .all(|i| i.unit.name == "counter" && !i.unit.package)
+    );
+
+    let config = DocConfig {
+        format: DocFormat::Markdown,
+        ..DocConfig::default()
+    };
+    let files = vfl_doc::spec::generate(&d, &items, &config);
+    let index = file(&files, "index.md");
+    assert!(
+        index.contains("| [`counter`](work.counter.md) | module | 2 | A counter. |"),
+        "{index}"
+    );
+    assert!(
+        index.contains("| [`bus_if`](work.bus_if.md) | interface | 0 |"),
+        "{index}"
+    );
+    let page = file(&files, "work.counter.md");
+    assert!(page.starts_with("# Module `counter`"), "{page}");
+    assert!(page.contains("- `CNT-1` counts up"), "{page}");
+    assert!(page.contains("### 2.1 Parameters"), "{page}");
+    assert!(page.contains("| `rst_n` | in | 1 |  | `CNT-2` |"), "{page}");
+    assert!(page.contains("| `clk` | rising | `(line 15)` |"), "{page}");
+    assert!(
+        page.contains("| `rst_n` | asynchronous, active low | `clk` | `(line 15)` |"),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            "| (line 15) | clocked on `clk`, asynchronous reset `rst_n` | `q`, `state` |"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("Always block (line 15)"), "{page}");
+    assert!(page.contains("State machine `state`"), "{page}");
+    assert!(page.contains("| `CNT-1` | counts up | module |"), "{page}");
+    assert!(!page.contains("No clock."), "{page}");
+}
+
+#[test]
+fn verilog_transition_conditions_keep_their_grouping() {
+    let (d, _) = loaded(&[(
+        "m.v",
+        "module m (input clk, input a, input b, input c);\n\
+           localparam S0 = 1'b0, S1 = 1'b1;\n\
+           reg state;\n\
+           always @(posedge clk)\n\
+             case (state)\n\
+               S0: if (a || b) begin if (c) state <= S1; end\n\
+               S1: if ((a || b) & c) state <= S0;\n\
+             endcase\n\
+         endmodule\n",
+    )]);
+    assert_eq!(
+        transitions(&d.entities[0].architectures[0].fsms[0]),
+        ["S0 -> S1 : (a || b) && c", "S1 -> S0 : (a || b) & c"]
+    );
+}
+
+#[test]
+fn a_vhdl_entity_instantiated_from_verilog_is_an_entity() {
+    let (d, _) = loaded(&[
+        (
+            "leaf.vhd",
+            "entity leaf is port (clk : in bit); end;\narchitecture rtl of leaf is begin end;\n",
+        ),
+        (
+            "vtop.sv",
+            "module vtop (input logic clk);\n  leaf u_leaf (.clk(clk));\n  gone u_gone (.clk(clk));\nendmodule\n",
+        ),
+    ]);
+    let files = markdown(&d);
+    let page = file(&files, "work.vtop.md");
+    assert!(
+        page.contains("| `u_leaf` | [`leaf`](work.leaf.md) | entity |"),
+        "{page}"
+    );
+    // What the project does not declare is taken for a module.
+    assert!(page.contains("| `u_gone` | `gone` | module |"), "{page}");
+    // The module is named without an architecture where it is used.
+    let page = file(&files, "work.leaf.md");
+    assert!(
+        page.contains("- [`vtop`](work.vtop.md) as `u_leaf`"),
+        "{page}"
+    );
+}
+
+#[test]
+fn an_architecture_is_not_of_the_verilog_module_of_its_name() {
+    let (d, _) = loaded(&[
+        (
+            "sub.vhd",
+            "entity sub is end;\narchitecture rtl of sub is begin end;\n",
+        ),
+        (
+            "top.vhd",
+            "entity top is end;\narchitecture rtl of top is\nbegin\n  u_sub : entity work.sub;\n  \
+             p_out : process begin wait; end process;\nend;\n",
+        ),
+        (
+            "top.v",
+            "module top (input a, output y);\n  assign y = a;\nendmodule\n",
+        ),
+    ]);
+    let files = markdown(&d);
+    let pages: Vec<&str> = (files.iter())
+        .filter(|f| f.path.starts_with("work.top") && f.path.ends_with(".md"))
+        .map(|f| f.contents.as_str())
+        .collect();
+    assert_eq!(pages.len(), 2);
+    for page in pages {
+        // The process is on the page of the entity, under its own title.
+        let vhdl = page.contains("p_out");
+        assert_eq!(vhdl, page.contains("### Processes"), "{page}");
+        assert_eq!(vhdl, !page.contains("# Module `top`"), "{page}");
+        assert!(!page.contains("### Always blocks"), "{page}");
+    }
+    let page = file(&files, "work.sub.md");
+    assert!(page.contains("[`top(rtl)`]"), "{page}");
 }

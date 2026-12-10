@@ -927,7 +927,7 @@ const KNOWN_PRAGMAS: &[&str] = &[
     "attribute",
 ];
 
-fn pragma(
+pub(crate) fn pragma(
     text: &str,
     token_range: TextRange,
     unknown: bool,

@@ -7,7 +7,7 @@
 //! module body (`module m(a); input [7:0] a;`).
 
 use crate::{SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
-use vfl_syntax::green_walk::ChildTokens;
+use vfl_syntax::green_walk::{ChildTokens, descendants_where, descendants_where_green};
 
 use rustc_hash::FxHashMap;
 
@@ -59,6 +59,9 @@ pub struct Module {
     pub parameters: Vec<Parameter>,
     pub ports: Vec<Port>,
     pub instances: Vec<Instance>,
+    /// Whether a macro that is not expanded stands where a port or a
+    /// parameter of the header goes: it may declare more of them.
+    pub open: bool,
 }
 
 /// A parameter.
@@ -92,6 +95,9 @@ pub struct Port {
     /// dimensions after the name: `logic [7:0]`, `wire signed [3:0]`,
     /// `axi_if.master`. Empty when none is written.
     pub ty: String,
+    /// The unpacked dimensions after the name, as `ty` ends with them:
+    /// `[0:3]`. Empty when there are none.
+    pub unpacked: String,
     /// The number of bits of a vector whose dimensions are literal
     /// integer expressions: 8 for `[7:0]`. `None` for a single bit, for a
     /// width that depends on parameters and for other types.
@@ -116,7 +122,7 @@ impl Port {
             out.push_str(&self.ty);
             out.push(' ');
         }
-        out.push_str(&self.name);
+        out.push_str(written(&self.name).trim_end());
         if let Some(default) = &self.default {
             out.push_str(" = ");
             out.push_str(default);
@@ -134,7 +140,7 @@ impl Parameter {
             out.push_str(&self.ty);
             out.push(' ');
         }
-        out.push_str(&self.name);
+        out.push_str(written(&self.name).trim_end());
         if let Some(default) = &self.default {
             out.push_str(" = ");
             out.push_str(default);
@@ -152,6 +158,10 @@ pub struct Instance {
     pub module_range: TextRange,
     pub name: String,
     pub name_range: TextRange,
+    /// The labels of the generate blocks around it, outermost first.
+    pub scope: Vec<String>,
+    /// Where each label of `scope` is written.
+    pub scope_ranges: Vec<TextRange>,
     /// `(parameter, value)`; the parameter is empty for an ordered one.
     pub parameters: Vec<(String, String)>,
     /// `(port, expression)`; the port is empty for an ordered connection,
@@ -160,12 +170,206 @@ pub struct Instance {
     pub connections: Vec<(String, String)>,
 }
 
+/// An instance that a `bind` outside the modules of a file adds to a
+/// module of another file: `bind target checker u (...);`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bind {
+    /// The module the instance is bound to.
+    pub target: String,
+    pub instance: Instance,
+}
+
 /// The modules declared at the top level of a file, in order.
 pub fn modules(root: &SyntaxNode) -> Vec<Module> {
-    root.children()
+    modules_and_binds(root).0
+}
+
+/// The modules declared at the top level of a file, in order, and the
+/// instances it binds to modules of other files.
+pub fn modules_and_binds(root: &SyntaxNode) -> (Vec<Module>, Vec<Bind>) {
+    let mut modules: Vec<Module> = root
+        .children()
         .filter(|n| n.kind() == SyntaxKind::MODULE_DECL)
         .filter_map(|n| module(&n))
-        .collect()
+        .collect();
+    let binds = binds(root, &mut modules);
+    (modules, binds)
+}
+
+/// The modules of a file parsed with its macros expanded
+/// ([`crate::parse_expanded`]), with their ranges in the file as it is
+/// written.
+pub fn modules_of(parse: &crate::Parse) -> Vec<Module> {
+    summary_of(parse).0
+}
+
+/// Like [`modules_and_binds`], of a file parsed with its macros expanded
+/// ([`crate::parse_expanded`]), with ranges in the file as it is written.
+pub fn summary_of(parse: &crate::Parse) -> (Vec<Module>, Vec<Bind>) {
+    let (mut modules, mut binds) = modules_and_binds(&parse.expanded_syntax());
+    if let Some(expanded) = parse.expanded() {
+        let map = |range: &mut TextRange| *range = expanded.range(*range);
+        for bind in &mut binds {
+            map(&mut bind.instance.module_range);
+            map(&mut bind.instance.name_range);
+            bind.instance.scope_ranges.iter_mut().for_each(map);
+        }
+        for module in &mut modules {
+            map(&mut module.name_range);
+            map(&mut module.range);
+            map(&mut module.header);
+            for parameter in &mut module.parameters {
+                map(&mut parameter.name_range);
+                map(&mut parameter.range);
+            }
+            for port in &mut module.ports {
+                map(&mut port.name_range);
+                map(&mut port.range);
+            }
+            for instance in &mut module.instances {
+                map(&mut instance.module_range);
+                map(&mut instance.name_range);
+                instance.scope_ranges.iter_mut().for_each(map);
+            }
+        }
+    }
+    (modules, binds)
+}
+
+/// Whether a port is an argument of a function or task, which has no
+/// interface for its type.
+fn is_argument(port: &SyntaxNode) -> bool {
+    let of = port.parent().and_then(|list| list.parent());
+    of.is_some_and(|n| matches!(n.kind(), SyntaxKind::FUNCTION_DECL | SyntaxKind::TASK_DECL))
+}
+
+/// What a package, interface or program is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnitKind {
+    Package,
+    Interface,
+    Program,
+}
+
+/// A package, interface or program declared at the top level of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Unit {
+    pub kind: UnitKind,
+    pub name: String,
+    pub name_range: TextRange,
+}
+
+/// The packages, interfaces and programs a file parsed with its macros
+/// expanded ([`crate::parse_expanded`]) declares, with ranges in the file
+/// as it is written, and the names it uses that may be those of other
+/// files, sorted: the packages it imports or names (`pkg::name`), the
+/// types of its ports without a direction, which may be interfaces, and
+/// the interfaces of its `virtual` variables. A class before `::` and a
+/// type that is not an interface are among them: only the names that some
+/// file declares count. A port with a direction is not an interface, and
+/// is left out so that typing its type does not change what the file
+/// uses; so is an argument of a function or task.
+pub fn units_of(parse: &crate::Parse) -> (Vec<Unit>, Vec<String>) {
+    let root = parse.expanded_syntax();
+    let units = root
+        .children()
+        .filter_map(|n| {
+            let kind = match n.kind() {
+                SyntaxKind::PACKAGE_DECL => UnitKind::Package,
+                SyntaxKind::INTERFACE_DECL => UnitKind::Interface,
+                SyntaxKind::PROGRAM_DECL => UnitKind::Program,
+                _ => return None,
+            };
+            let name = child(&n, SyntaxKind::NAME).and_then(|n| name_token(&n))?;
+            let range = name.text_range();
+            Some(Unit {
+                kind,
+                name: name.text().to_owned(),
+                name_range: parse.expanded().map_or(range, |e| e.range(range)),
+            })
+        })
+        .collect();
+    // Names with `::` are picked by their tokens, so that no syntax node
+    // is built for the other names of the file.
+    let found = descendants_where_green(&root, |green| match green.kind() {
+        SyntaxKind::IMPORT_ITEM | SyntaxKind::PORT => true,
+        SyntaxKind::NAME_REF => green.tokens().any(|(k, _)| k == SyntaxKind::COLON2),
+        // `virtual bus_if bus;`
+        SyntaxKind::DATA_TYPE => green.tokens().any(|(k, _)| k == SyntaxKind::VIRTUAL_KW),
+        _ => false,
+    });
+    let mut used: Vec<String> = found
+        .iter()
+        .filter_map(|node| match node.kind() {
+            // `bus_if.slave bus`, `bus_if bus`.
+            SyntaxKind::PORT => type_of(node)
+                .filter(|_| direction_of(node).is_none() && !is_argument(node))
+                .and_then(|ty| child(&ty, SyntaxKind::NAME_REF))
+                .filter(|name| !name.has_child(|k| k == SyntaxKind::COLON2)),
+            SyntaxKind::DATA_TYPE => child(node, SyntaxKind::NAME_REF),
+            _ => Some(node.clone()),
+        })
+        // `$unit::name` starts with no identifier.
+        .filter_map(|node| node.first_token())
+        .filter(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::ESC_IDENT))
+        .map(|t| t.text().to_owned())
+        .collect();
+    used.sort();
+    used.dedup();
+    (units, used)
+}
+
+/// `bind target checker u (...);`: the instance is one of the target
+/// when that is a module of the file, of the module that holds the `bind`
+/// otherwise. Returns those of neither: a module of another file is the
+/// target.
+fn binds(root: &SyntaxNode, modules: &mut [Module]) -> Vec<Bind> {
+    let mut elsewhere = Vec::new();
+    let opaque = descendants_where(root, |k| k == SyntaxKind::OPAQUE_DECL);
+    for bind in opaque.into_iter().filter(is_bind) {
+        // `bind top.u_sub ...` binds to an instance: not looked up.
+        let target = bind
+            .first_child()
+            .filter(|n| n.kind() == SyntaxKind::NAME_REF)
+            .and_then(|n| name_token(&n));
+        let Some(bound) = child(&bind, SyntaxKind::INSTANTIATION) else {
+            continue;
+        };
+        let holder = bind
+            .ancestors()
+            .find(|n| n.kind() == SyntaxKind::MODULE_DECL);
+        let holder = holder
+            .and_then(|n| child(&n, SyntaxKind::NAME))
+            .and_then(|n| name_token(&n));
+        let by_name = |name: &Option<SyntaxToken>| {
+            let name = name.as_ref()?.text();
+            modules.iter().position(|m| m.name == name)
+        };
+        if let Some(i) = by_name(&target).or_else(|| by_name(&holder)) {
+            instantiation(&bound, &mut modules[i].instances);
+        } else if let Some(target) = target {
+            let mut instances = Vec::new();
+            instantiation(&bound, &mut instances);
+            elsewhere.extend(instances.into_iter().map(|instance| Bind {
+                target: target.text().to_owned(),
+                instance,
+            }));
+        }
+    }
+    elsewhere
+}
+
+fn is_bind(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::OPAQUE_DECL
+        && node
+            .first_token()
+            .is_some_and(|t| t.kind() == SyntaxKind::BIND_KW)
+}
+
+/// An interface, summarized as a module is: its parameters, its ports
+/// and what it instantiates.
+pub fn interface(node: &SyntaxNode) -> Option<Module> {
+    module(node)
 }
 
 fn module(node: &SyntaxNode) -> Option<Module> {
@@ -230,6 +434,8 @@ fn module(node: &SyntaxNode) -> Option<Module> {
     for inst in node
         .descendants()
         .filter(|n| n.kind() == SyntaxKind::INSTANTIATION)
+        // Those of a `bind` go to its target: see `binds`.
+        .filter(|n| !n.parent().is_some_and(|p| is_bind(&p)))
     {
         instantiation(&inst, &mut instances);
     }
@@ -247,12 +453,19 @@ fn module(node: &SyntaxNode) -> Option<Module> {
         parameters,
         ports,
         instances,
+        open: [&param_list, &port_list].into_iter().flatten().any(|list| {
+            let starts = |n: &SyntaxNode| {
+                let first = n.first_token().map(|t| t.kind());
+                matches!(first, Some(SyntaxKind::MACRO_REF | SyntaxKind::MACRO_CALL))
+            };
+            list.children().any(|n| starts(&n))
+        }),
     })
 }
 
 /// The items of a module body, also inside `generate` regions (but not in
 /// generate blocks, whose declarations are local).
-fn body_items(module: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+pub fn body_items(module: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
     module.children().flat_map(|n| {
         if n.kind() == SyntaxKind::GENERATE_REGION {
             n.children().collect::<Vec<_>>()
@@ -275,7 +488,7 @@ fn param_decl(decl: &SyntaxNode, ty: Option<&SyntaxNode>) -> Vec<Parameter> {
             let name = child(&d, SyntaxKind::NAME).and_then(|n| name_token(&n))?;
             let default = initial_value(&d);
             Some(Parameter {
-                name: name.text().to_owned(),
+                name: ident(&name),
                 name_range: name.text_range(),
                 range: TextRange::new(decl.text_range().start(), d.text_range().end()),
                 ty: ty.clone(),
@@ -315,11 +528,12 @@ fn ansi_ports(items: &[SyntaxNode], ports: &mut Vec<Port>) {
         };
         let default = initial_value(item);
         ports.push(Port {
-            name: name.text().to_owned(),
+            name: ident(&name),
             name_range: name.text_range(),
             range: item.text_range(),
             direction: if interface { None } else { direction },
             ty: ty_text,
+            unpacked,
             width,
             default: default.as_ref().map(collapsed),
             interface,
@@ -404,7 +618,7 @@ fn body_ports(module: &SyntaxNode, items: &[SyntaxNode], ports: &mut Vec<Port>) 
             _ => (name.text_range(), item.text_range()),
         };
         ports.push(Port {
-            name: key.to_owned(),
+            name: ident(&name),
             name_range,
             range,
             direction,
@@ -414,6 +628,7 @@ fn body_ports(module: &SyntaxNode, items: &[SyntaxNode], ports: &mut Vec<Port>) 
                 None
             },
             ty: ty_text,
+            unpacked,
             default: None,
             interface: false,
             description: match (declarator, declaration) {
@@ -437,6 +652,19 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
     let parameters = child(node, SyntaxKind::PARAM_VALUES)
         .map(|p| connections(&p))
         .unwrap_or_default();
+    let mut scope: Vec<(String, TextRange)> = node
+        .ancestors()
+        .filter(|n| n.kind() == SyntaxKind::GENERATE_BLOCK)
+        .filter_map(|block| {
+            // `begin : label`, or `label : begin` as Verilog-2001 has it.
+            let label = block
+                .children()
+                .find(|n| matches!(n.kind(), SyntaxKind::END_LABEL | SyntaxKind::LABEL))?;
+            name_token(&label).map(|t| (t.text().to_owned(), t.text_range()))
+        })
+        .collect();
+    scope.reverse();
+    let (scope, scope_ranges): (Vec<String>, Vec<TextRange>) = scope.into_iter().unzip();
     for inst in node.children().filter(|n| n.kind() == SyntaxKind::INSTANCE) {
         let Some(name) = child(&inst, SyntaxKind::NAME).and_then(|n| name_token(&n)) else {
             continue;
@@ -446,6 +674,8 @@ fn instantiation(node: &SyntaxNode, out: &mut Vec<Instance>) {
             module_range: module_name.text_range(),
             name: name.text().to_owned(),
             name_range: name.text_range(),
+            scope: scope.clone(),
+            scope_ranges: scope_ranges.clone(),
             parameters: parameters.clone(),
             connections: connections(&inst),
         });
@@ -466,8 +696,8 @@ fn connections(node: &SyntaxNode) -> Vec<(String, String)> {
             let parens = c.has_child(|k| k == SyntaxKind::LPAREN);
             match name {
                 // `.clk`: connected to `clk`.
-                Some(name) if !parens => (name.text().to_owned(), name.text().to_owned()),
-                Some(name) => (name.text().to_owned(), value),
+                Some(name) if !parens => (ident(&name), name.text().to_owned()),
+                Some(name) => (ident(&name), value),
                 None if star => ("*".to_owned(), String::new()),
                 None => (String::new(), value),
             }
@@ -479,6 +709,25 @@ fn connections(node: &SyntaxNode) -> Vec<(String, String)> {
 
 fn child(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxNode> {
     node.children().find(|n| n.kind() == kind)
+}
+
+/// The name of a port or parameter: an escaped identifier without its
+/// backslash, as `\a ` and `a` are the same name.
+fn ident(token: &SyntaxToken) -> String {
+    let text = token.text();
+    text.strip_prefix('\\').unwrap_or(text).to_owned()
+}
+
+/// `name` as Verilog writes it: escaped (`\d-in `) when it is not a simple
+/// identifier.
+fn written(name: &str) -> std::borrow::Cow<'_, str> {
+    let simple = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if simple {
+        name.into()
+    } else {
+        format!("\\{name} ").into()
+    }
 }
 
 fn name_token(name: &SyntaxNode) -> Option<SyntaxToken> {
@@ -676,7 +925,7 @@ fn number(kind: SyntaxKind, text: &str) -> Option<i64> {
 
 /// The text of a node with runs of white space and comments collapsed to
 /// one space.
-fn collapsed(node: &SyntaxNode) -> String {
+pub fn collapsed(node: &SyntaxNode) -> String {
     let mut out = String::new();
     let mut space = false;
     for token in node
@@ -698,7 +947,7 @@ fn collapsed(node: &SyntaxNode) -> String {
 
 /// The description of a declaration: the comment lines right before it
 /// (before `before`), else a comment after it on the same line.
-fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
+pub fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
     let leading = leading_comment(before);
     if !leading.is_empty() {
         return leading;
@@ -707,7 +956,7 @@ fn describe(node: &SyntaxNode, before: &SyntaxNode) -> String {
 }
 
 /// The `//` comment lines right before a node, with no blank line between.
-fn leading_comment(node: &SyntaxNode) -> String {
+pub fn leading_comment(node: &SyntaxNode) -> String {
     let Some(first) = node.first_token() else {
         return String::new();
     };
@@ -901,5 +1150,71 @@ mod tests {
         );
         assert_eq!(m.instances[1].connections, [(String::new(), "clk".into())]);
         assert_eq!(m.instances[2].connections, [("*".into(), String::new())]);
+        assert!(m.instances[0].scope.is_empty());
+        assert_eq!(m.instances[3].scope, ["g"]);
+        assert!(m.instances[0].scope_ranges.is_empty());
+        let ranges = &m.instances[3].scope_ranges;
+        assert_eq!(
+            ranges.iter().map(|r| r.len()).collect::<Vec<_>>(),
+            [1.into()]
+        );
+    }
+
+    #[test]
+    fn binds_add_instances() {
+        let text = "module top; endmodule\n\
+                    module holder;\n  bind elsewhere chk u_in (.a(a));\nendmodule\n\
+                    bind top chk u_chk (.a(a));\n\
+                    bind other chk #(.W(2)) u_other (.a(a));\n";
+        let parse = parse(text, Standard::Sv2017);
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let (modules, binds) = modules_and_binds(&parse.syntax());
+        let names =
+            |m: &Module| -> Vec<String> { m.instances.iter().map(|i| i.name.clone()).collect() };
+        // To the target in the file, or to the module that holds the bind.
+        assert_eq!(names(&modules[0]), ["u_chk"]);
+        assert_eq!(names(&modules[1]), ["u_in"]);
+        // The target of the last one is in another file.
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].target, "other");
+        assert_eq!(binds[0].instance.module, "chk");
+        assert_eq!(binds[0].instance.name, "u_other");
+    }
+
+    #[test]
+    fn packages_and_interfaces_are_listed_with_what_the_file_uses() {
+        let text = "import z_pkg::*;\n\
+                    module a import q_pkg::w_t; #(parameter int W = z_pkg::WIDTH)\n\
+                      (bus_if.slave bus, other_if plain, input x_pkg::t y, input my_t c);\n\
+                      leaf u (.a(c));\n\
+                      initial c = e_pkg::f(1) + $unit::g;\n\
+                      function automatic logic f(cfg_t cfg); return 1; endfunction\n\
+                      task t(cfg_t cfg); endtask\n\
+                      virtual v_if vif;\n\
+                      virtual interface w_if.mp wif;\n\
+                    endmodule\n\
+                    package p; endpackage\n\
+                    interface i; endinterface\n\
+                    program pr; endprogram\n";
+        let parse = parse(text, Standard::Sv2017);
+        assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+        let (units, used) = units_of(&parse);
+        let units: Vec<(UnitKind, &str)> =
+            units.iter().map(|u| (u.kind, u.name.as_str())).collect();
+        assert_eq!(
+            units,
+            [
+                (UnitKind::Package, "p"),
+                (UnitKind::Interface, "i"),
+                (UnitKind::Program, "pr")
+            ]
+        );
+        // Not the module it instantiates: see `Module::instances`.
+        assert_eq!(
+            used,
+            [
+                "bus_if", "e_pkg", "other_if", "q_pkg", "v_if", "w_if", "x_pkg", "z_pkg"
+            ]
+        );
     }
 }

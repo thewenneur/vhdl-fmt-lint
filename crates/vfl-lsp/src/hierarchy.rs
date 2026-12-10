@@ -1,7 +1,9 @@
 //! Code lenses counting the instances of entities and components, and the
 //! call hierarchy: who calls a subprogram and what it calls, and the
 //! instance tree (which design entities instantiate an entity, and what
-//! its architecture instantiates).
+//! its architecture instantiates). A Verilog module is in the instance
+//! tree as an entity is, and the functions and tasks of a Verilog file
+//! have their callers and callees (see `verilog::nav::assist`).
 //!
 //! A code lens is only a position until the editor shows it: its count is
 //! worked out by `codeLens/resolve`. Both read the analysis as it is.
@@ -20,6 +22,7 @@ use crate::handlers::{hit_at, openable_path};
 use crate::navigate::{
     bound_entities, completed, completions, file_offset, locations, secondary_units, token_at,
 };
+use crate::verilog::modules::Modules;
 use crate::world::World;
 
 /// The client command a resolved code lens runs: show these references.
@@ -42,7 +45,7 @@ struct Anchor {
 
 /// The declaration whose name starts at `anchor`.
 fn anchored(world: &World, anchor: &Anchor) -> Option<DeclId> {
-    let file = world.file_id(&anchor.uri.to_file_path().ok()?)?;
+    let file = world.any_file_id(&anchor.uri.to_file_path().ok()?)?;
     let offset = TextSize::from(anchor.offset);
     world.analysis.file_units(file).find_map(|unit| {
         world
@@ -61,11 +64,28 @@ fn uri_of(world: &World, file: FileId) -> Option<Url> {
     Url::from_file_path(openable_path(world, file)?).ok()
 }
 
+/// What a hierarchy item of a function, a task or a procedure of the
+/// Verilog document `uri` keeps: where its name starts.
+pub(crate) fn routine_anchor(uri: &Url, offset: TextSize) -> Option<serde_json::Value> {
+    let anchor = Anchor {
+        uri: uri.clone(),
+        offset: offset.into(),
+        instances: false,
+    };
+    serde_json::to_value(anchor).ok()
+}
+
 /// `textDocument/codeLens`: one lens per entity and component declared in
-/// the file, to be resolved.
+/// the file, or per module of a Verilog file, to be resolved.
 pub fn code_lens(world: &mut World, params: CodeLensParams) -> Option<Vec<CodeLens>> {
     let uri = params.text_document.uri;
-    let file = world.file_id(&uri.to_file_path().ok()?)?;
+    let path = uri.to_file_path().ok()?;
+    let verilog = || {
+        world
+            .any_file_id(&path)
+            .filter(|_| world.verilog_features(&path))
+    };
+    let file = world.file_id(&path).or_else(verilog)?;
     let doc = world.doc(file);
     let mut seen = FxHashSet::default();
     let mut out = Vec::new();
@@ -159,7 +179,8 @@ impl Roots {
 
 /// Where entity or component `id` is instantiated: the instantiated names.
 /// An entity's instances include those of the components named after it,
-/// which bind to it by default.
+/// which bind to it by default, and those in Verilog modules. A Verilog
+/// module is instantiated as an entity is.
 pub(crate) fn instances_of(world: &World, id: DeclId) -> Vec<(FileId, TextRange)> {
     let analysis = &world.analysis;
     let Some(decl) = analysis.decl(id) else {
@@ -192,6 +213,10 @@ pub(crate) fn instances_of(world: &World, id: DeclId) -> Vec<(FileId, TextRange)
                 out.push((file, reference.range));
             }
         }
+    }
+    if decl.kind == DeclKind::Entity && !world.project.verilog.is_empty() {
+        let found = Modules::new(world).instances_of(id.unit);
+        out.extend(found.into_iter().map(|(_, file, range)| (file, range)));
     }
     out.sort_by_key(|(f, r)| (*f, r.start()));
     out.dedup();
@@ -234,9 +259,29 @@ pub(crate) fn describe(
     };
     let detail = match decl.kind {
         DeclKind::Label => "process".to_owned(),
+        DeclKind::Entity if !world.is_vhdl(decl.file) => "module".to_owned(),
         kind => kind.describe().to_owned(),
     };
     Some((name, detail, kind))
+}
+
+/// The nodes of the instance tree for `units`, entities and Verilog
+/// modules: a module is its own node.
+pub(crate) fn unit_nodes(world: &World, units: Vec<DeclId>) -> Vec<Node> {
+    let node = |id: DeclId| {
+        let decl = world.analysis.decl(id)?;
+        Some(match world.is_vhdl(decl.file) {
+            true => (design_entity(world, id), true),
+            false => (id, true),
+        })
+    };
+    units.into_iter().filter_map(node).collect()
+}
+
+/// The hierarchy items of `units`, entities and Verilog modules.
+pub(crate) fn unit_items(world: &World, units: Vec<DeclId>) -> Vec<CallHierarchyItem> {
+    let nodes = unit_nodes(world, units).into_iter();
+    nodes.filter_map(|node| item(world, node)).collect()
 }
 
 /// A hierarchy item for a node.
@@ -319,7 +364,10 @@ pub fn prepare(
     world: &mut World,
     params: CallHierarchyPrepareParams,
 ) -> Option<Vec<CallHierarchyItem>> {
-    let (file, offset) = file_offset(world, &params.text_document_position_params)?;
+    let position = &params.text_document_position_params;
+    let Some((file, offset)) = file_offset(world, position) else {
+        return crate::verilog::prepare_calls(world, position);
+    };
     let items: Vec<CallHierarchyItem> = nodes_at(world, file, offset)
         .into_iter()
         .filter_map(|node| item(world, node))
@@ -420,6 +468,16 @@ pub(crate) fn incoming_of(world: &World, (id, instances): Node) -> Calls {
                 sites.push(((from, true), file, range));
             }
         }
+        // The modules that instantiate it, but by a `bind` of another
+        // file.
+        if !world.project.verilog.is_empty() {
+            let found = Modules::new(world).instances_of(entity.unit);
+            let own = |from: DeclId| analysis.units()[from.unit as usize].file;
+            let found = found
+                .into_iter()
+                .filter(|(from, file, _)| own(*from) == *file);
+            sites.extend(found.map(|(from, file, range)| ((from, true), file, range)));
+        }
     } else if is_subprogram(decl.kind) {
         let declaration = completed(world, id).unwrap_or(id);
         let mut ids: FxHashSet<DeclId> = completions(world, declaration).into_iter().collect();
@@ -459,6 +517,23 @@ pub(crate) fn outgoing_of(world: &World, (id, instances): Node) -> Calls {
     let file = decl.file;
     let mut sites: Vec<(Node, FileId, TextRange)> = Vec::new();
     if instances {
+        if decl.kind == DeclKind::Entity && !world.is_vhdl(file) {
+            // A module: what it instantiates itself, not by a `bind` of
+            // another file.
+            let modules = Modules::new(world);
+            let found = modules.instances(id.unit).into_iter();
+            for (_, instance) in found.filter(|(index, _)| modules.file(*index) == Some(file)) {
+                if let Some((unit, module)) = modules.resolve(&instance.module) {
+                    let target = DeclId { unit, index: 0 };
+                    let node = match module {
+                        true => target,
+                        false => design_entity(world, target),
+                    };
+                    sites.push(((node, true), file, instance.module_range));
+                }
+            }
+            return group(sites);
+        }
         if decl.kind != DeclKind::Architecture {
             return Vec::new();
         }
@@ -504,10 +579,23 @@ pub(crate) fn outgoing_of(world: &World, (id, instances): Node) -> Calls {
     group(sites)
 }
 
-/// The node a hierarchy item stands for.
-fn node_of(world: &World, item: CallHierarchyItem) -> Option<Node> {
+/// The node a hierarchy item stands for or, for a function, a task or a
+/// procedure of a Verilog file, its calls: who calls it (`incoming`), or
+/// what it calls.
+#[allow(clippy::type_complexity)]
+fn node_of(
+    world: &World,
+    item: CallHierarchyItem,
+    incoming: bool,
+) -> Option<Result<Node, Vec<(CallHierarchyItem, Vec<lsp_types::Range>)>>> {
     let anchor: Anchor = serde_json::from_value(item.data?).ok()?;
-    Some((anchored(world, &anchor)?, anchor.instances))
+    match anchored(world, &anchor) {
+        Some(id) => Some(Ok((id, anchor.instances))),
+        None => {
+            let offset = TextSize::from(anchor.offset);
+            crate::verilog::calls(world, &anchor.uri, offset, incoming).map(Err)
+        }
+    }
 }
 
 /// `callHierarchy/incomingCalls`.
@@ -515,7 +603,13 @@ pub fn incoming(
     world: &mut World,
     params: CallHierarchyIncomingCallsParams,
 ) -> Option<Vec<CallHierarchyIncomingCall>> {
-    let node = node_of(world, params.item)?;
+    let node = match node_of(world, params.item, true)? {
+        Ok(node) => node,
+        Err(calls) => {
+            let call = |(from, from_ranges)| CallHierarchyIncomingCall { from, from_ranges };
+            return Some(calls.into_iter().map(call).collect());
+        }
+    };
     Some(
         incoming_of(world, node)
             .into_iter()
@@ -535,7 +629,13 @@ pub fn outgoing(
     world: &mut World,
     params: CallHierarchyOutgoingCallsParams,
 ) -> Option<Vec<CallHierarchyOutgoingCall>> {
-    let node = node_of(world, params.item)?;
+    let node = match node_of(world, params.item, false)? {
+        Ok(node) => node,
+        Err(calls) => {
+            let call = |(to, from_ranges)| CallHierarchyOutgoingCall { to, from_ranges };
+            return Some(calls.into_iter().map(call).collect());
+        }
+    };
     Some(
         outgoing_of(world, node)
             .into_iter()

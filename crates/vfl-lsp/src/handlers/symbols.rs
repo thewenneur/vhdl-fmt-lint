@@ -242,6 +242,12 @@ pub(super) fn workspace_symbols(
             container_name: container,
         });
     }
+    let left = 1000usize.saturating_sub(out.len());
+    out.extend(crate::verilog::workspace_symbols(
+        world,
+        &params.query,
+        left,
+    ));
     Some(WorkspaceSymbolResponse::Flat(out))
 }
 

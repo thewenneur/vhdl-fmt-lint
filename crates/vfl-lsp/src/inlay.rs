@@ -1,6 +1,8 @@
 //! Inlay hints: the formal before each positional actual of a port map, a
 //! generic map or a subprogram call, and, optionally, the mode and type of
-//! the port after each actual of a port map.
+//! the port after each actual of a port map. In a Verilog file, the same
+//! for the connections of an instance, its parameter values and the
+//! arguments of a function or a task (see `verilog::nav::assist`).
 //!
 //! Only the part of the tree the editor shows is walked, and the formals
 //! come from the analysis the server already has: the reference of the
@@ -60,18 +62,28 @@ pub(crate) struct Hint {
 /// `textDocument/inlayHint`.
 pub fn inlay_hints(world: &mut World, params: InlayHintParams) -> Option<Vec<InlayHint>> {
     let path = params.text_document.uri.to_file_path().ok()?;
-    let file = world.file_id(&path)?;
     let config = world
         .inlay_overrides
         .apply(world.config(&path).lsp.inlay_hints);
-    let doc = world.doc(file);
+    let lines;
+    let (file, doc) = match world.file_id(&path) {
+        Some(file) => (Some(file), world.doc(file)),
+        None => {
+            (_, lines) = crate::verilog::document(world, &params.text_document.uri)?;
+            (None, lines.doc())
+        }
+    };
     let range = TextRange::new(
         doc.offset(params.range.start),
         doc.offset(params.range.end)
             .max(doc.offset(params.range.start)),
     );
+    let found = match file {
+        Some(file) => hints(world, file, range, config),
+        None => crate::verilog::nav::assist::hints(world, &path, range, config),
+    };
     Some(
-        hints(world, file, range, config)
+        found
             .into_iter()
             .map(|hint| InlayHint {
                 position: doc.position(hint.offset),

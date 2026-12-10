@@ -8,6 +8,11 @@
 //! the result follows the `[format]` settings; names and labels come from
 //! [`GenerateConfig`] (the `[generate]` table of `vfl.toml`).
 //!
+//! A Verilog module is a source too ([`find_modules`]), and an instance
+//! and a testbench can be written in Verilog or SystemVerilog
+//! ([`verilog_instance`], [`verilog_testbench`]); [`generate`] picks the
+//! generator for a kind and a language.
+//!
 //! ```
 //! use vfl_config::Config;
 //! use vfl_gen::Entity;
@@ -101,6 +106,8 @@ pub struct Entity {
     clocks: Vec<String>,
     /// Ports the architectures compare against a level, and that level.
     levels: Vec<(String, bool)>,
+    /// What a Verilog module has that VHDL cannot say, for a `TODO`.
+    notes: Vec<String>,
 }
 
 /// Why nothing was generated.
@@ -110,6 +117,8 @@ pub enum GenerateError {
     Pattern { key: &'static str, error: String },
     /// The generated text does not format; a bug.
     Format(String),
+    /// A component declaration or instantiation was asked for in Verilog.
+    NotVhdl(Kind),
 }
 
 impl std::fmt::Display for GenerateError {
@@ -120,6 +129,13 @@ impl std::fmt::Display for GenerateError {
             }
             GenerateError::Format(message) => {
                 write!(f, "the generated code does not format: {message}")
+            }
+            GenerateError::NotVhdl(kind) => {
+                let what = match kind {
+                    Kind::Component => "a component declaration",
+                    _ => "a component instantiation",
+                };
+                write!(f, "{what} is VHDL code: it has no Verilog form")
             }
         }
     }
@@ -143,13 +159,20 @@ pub struct Source<'a> {
     pub libraries: Vec<String>,
 }
 
-/// An entity found by [`find_entities`].
+/// An entity found by [`find_entities`], or a module found by
+/// [`find_modules`].
 #[derive(Debug, Clone)]
 pub struct Found {
+    /// The entity, or the module as VHDL sees it.
     pub entity: Entity,
     pub path: PathBuf,
-    /// The range of the entity declaration in its file.
+    /// The range of the entity declaration (or of the module header) in
+    /// its file.
     pub range: TextRange,
+    /// The language it is written in.
+    pub language: Language,
+    /// The module, when it is one.
+    pub module: Option<Module>,
 }
 
 /// The entities of `sources` named `name` (`counter` or `lib.counter`,
@@ -202,6 +225,8 @@ pub fn find_entities(sources: &[Source], name: Option<&str>) -> Vec<Found> {
                     entity,
                     path: source.path.to_owned(),
                     range,
+                    language: Language::Vhdl,
+                    module: None,
                 });
             }
         }
@@ -307,6 +332,7 @@ impl Entity {
             context,
             clocks: Vec::new(),
             levels: Vec::new(),
+            notes: Vec::new(),
         };
         for clause in decl.children() {
             match clause.kind() {
@@ -609,6 +635,24 @@ fn expand(template: &str, entity: &str) -> String {
     template.replace("{entity}", entity)
 }
 
+/// A VHDL label or unit name made from a template and the name of
+/// `entity`: an extended identifier when that name is one (a module called
+/// `a__b`, an entity called `\a b\`).
+fn vhdl_label(template: &str, entity: &Entity) -> String {
+    let name = &entity.name;
+    match name.strip_prefix('\\').and_then(|n| n.strip_suffix('\\')) {
+        Some(inner) => verilog::vhdl_name(&expand(template, inner)),
+        None => expand(template, name),
+    }
+}
+
+/// A `TODO` comment line for each thing of a module VHDL cannot say.
+fn todo_notes(entity: &Entity, indent: &str) -> String {
+    (entity.notes.iter())
+        .map(|note| format!("{indent}-- TODO: {note}.\n"))
+        .collect()
+}
+
 /// Joins `items` as an association list body, one per line.
 fn associations(items: &[(String, String)]) -> String {
     items
@@ -688,25 +732,31 @@ fn format_fragment(
 
 /// An entity instantiation: `u_e : entity work.e generic map (...) port map (...);`.
 pub fn instance(entity: &Entity, config: &Config) -> Result<String, GenerateError> {
-    let label = expand(&config.generate.instance_label, &entity.name);
+    let label = vhdl_label(&config.generate.instance_label, entity);
     let library = if entity.library.is_empty() {
         "work"
     } else {
         &entity.library
     };
     let text = format!(
-        "{label} : entity {library}.{}{};",
+        "{label} : entity {library}.{}{};\n{}",
         entity.name,
-        maps(entity)
+        maps(entity),
+        todo_notes(entity, "")
     );
-    format_fragment(&text, false, config)
+    format_fragment(text.trim_end(), false, config)
 }
 
 /// A component instantiation: `u_e : e generic map (...) port map (...);`.
 pub fn component_instance(entity: &Entity, config: &Config) -> Result<String, GenerateError> {
-    let label = expand(&config.generate.instance_label, &entity.name);
-    let text = format!("{label} : {}{};", entity.name, maps(entity));
-    format_fragment(&text, false, config)
+    let label = vhdl_label(&config.generate.instance_label, entity);
+    let text = format!(
+        "{label} : {}{};\n{}",
+        entity.name,
+        maps(entity),
+        todo_notes(entity, "")
+    );
+    format_fragment(text.trim_end(), false, config)
 }
 
 /// The interface clauses of a component or entity declaration.
@@ -771,9 +821,10 @@ fn mode_name(port: &Port) -> &str {
 /// A component declaration matching the entity.
 pub fn component(entity: &Entity, config: &Config) -> Result<String, GenerateError> {
     let text = format!(
-        "component {} is{}\nend component {};",
+        "component {} is{}\n{}end component {};",
         entity.name,
         clauses(entity),
+        todo_notes(entity, "  "),
         entity.name
     );
     format_fragment(&text, true, config)
@@ -783,7 +834,10 @@ pub fn component(entity: &Entity, config: &Config) -> Result<String, GenerateErr
 pub fn testbench_file_name(entity: &Entity, config: &GenerateConfig, extension: &str) -> String {
     format!(
         "{}.{extension}",
-        expand(&config.testbench_name, &entity.name)
+        expand(
+            &config.testbench_name,
+            entity.name.trim_matches('\\').trim_end()
+        )
     )
 }
 
@@ -793,7 +847,7 @@ pub fn testbench_file_name(entity: &Entity, config: &GenerateConfig, extension: 
 pub fn testbench(entity: &Entity, config: &Config) -> Result<String, GenerateError> {
     let generate = &config.generate;
     let standard = config.standard();
-    let name = expand(&generate.testbench_name, &entity.name);
+    let name = vhdl_label(&generate.testbench_name, entity);
     let clocks = entity.clocks(generate)?;
     let resets = entity.resets(generate)?;
     let library = if entity.library.is_empty() || entity.library.eq_ignore_ascii_case("work") {
@@ -875,9 +929,10 @@ pub fn testbench(entity: &Entity, config: &Config) -> Result<String, GenerateErr
     if as_component {
         let _ = writeln!(
             out,
-            "  component {} is{}\n  end component {};",
+            "  component {} is{}\n{}  end component {};",
             entity.name,
             clauses(entity),
+            todo_notes(entity, "    "),
             entity.name
         );
         // Default binding only finds entities of `work`.
@@ -991,6 +1046,9 @@ pub fn testbench(entity: &Entity, config: &Config) -> Result<String, GenerateErr
     }
     out.push_str(&dut);
     out.push_str(";\n");
+    if !as_component {
+        out.push_str(&todo_notes(entity, "  "));
+    }
 
     for clock in &clocks {
         let zero = bit_value(false);
@@ -1060,6 +1118,79 @@ fn is_logic_vector(subtype: &str) -> bool {
 fn bit_value(high: bool) -> String {
     if high { "'1'" } else { "'0'" }.into()
 }
+
+/// What to generate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A testbench, for a new file.
+    Testbench,
+    /// An instantiation: of the entity in VHDL, of the module in Verilog.
+    Instance,
+    /// A component declaration.
+    Component,
+    /// A component instantiation.
+    ComponentInstance,
+}
+
+/// The language `kind` is written in for `found` when none is asked for:
+/// a testbench and an instantiation in the language of the unit, a
+/// component declaration and instantiation in VHDL.
+pub fn default_language(found: &Found, kind: Kind) -> Language {
+    match kind {
+        Kind::Testbench | Kind::Instance => found.language,
+        Kind::Component | Kind::ComponentInstance => Language::Vhdl,
+    }
+}
+
+/// Generates `kind` for an entity or a module, in `language`.
+pub fn generate(
+    found: &Found,
+    kind: Kind,
+    language: Language,
+    config: &Config,
+) -> Result<String, GenerateError> {
+    let entity = &found.entity;
+    if language == Language::Vhdl {
+        return match kind {
+            Kind::Testbench => testbench(entity, config),
+            Kind::Instance => instance(entity, config),
+            Kind::Component => component(entity, config),
+            Kind::ComponentInstance => component_instance(entity, config),
+        };
+    }
+    let sv = language == Language::SystemVerilog;
+    let of_entity;
+    let module = match &found.module {
+        Some(module) => module,
+        None => {
+            of_entity = Module::from_entity(entity, sv);
+            &of_entity
+        }
+    };
+    match kind {
+        Kind::Testbench => verilog_testbench(module, entity, config, sv),
+        Kind::Instance => verilog_instance(module, config, sv),
+        Kind::Component | Kind::ComponentInstance => Err(GenerateError::NotVhdl(kind)),
+    }
+}
+
+/// The file a testbench of `found` in `language` is meant for: next to
+/// the unit, with its extension when the testbench is in its language.
+pub fn testbench_path(found: &Found, language: Language, config: &GenerateConfig) -> PathBuf {
+    let extension = (found.path.extension())
+        .and_then(|e| e.to_str())
+        .filter(|_| language == found.language)
+        .unwrap_or(language.extension());
+    found
+        .path
+        .with_file_name(testbench_file_name(&found.entity, config, extension))
+}
+
+mod verilog;
+pub use verilog::{
+    Language, Module, ModulePort, Parameter, PortType, VerilogSource, find_modules, is_sv,
+    verilog_instance, verilog_testbench,
+};
 
 #[cfg(test)]
 mod tests;

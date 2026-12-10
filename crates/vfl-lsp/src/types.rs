@@ -370,7 +370,7 @@ fn default_text(world: &World, decl: &Decl) -> Option<String> {
 }
 
 /// One interface element as shown in a signature: `a : in integer := 0`.
-fn param_text(world: &World, decl: &Decl) -> String {
+pub(crate) fn param_text(world: &World, decl: &Decl) -> String {
     let analysis = &world.analysis;
     let (mode, has_default) = match decl.kind {
         DeclKind::Port { mode, has_default } | DeclKind::Parameter { mode, has_default } => {
@@ -396,14 +396,18 @@ fn param_text(world: &World, decl: &Decl) -> String {
     text
 }
 
-fn utf16_len(text: &str) -> u32 {
+pub(crate) fn utf16_len(text: &str) -> u32 {
     text.encode_utf16().count() as u32
 }
 
 /// A subprogram's or a design entity's signature, and where each
 /// parameter is in it. `ports` selects an entity's ports (`Some(true)`) or
 /// generics (`Some(false)`).
-fn signature(world: &World, decl: &Decl, ports: Option<bool>) -> (String, Vec<[u32; 2]>) {
+pub(crate) fn signature(
+    world: &World,
+    decl: &Decl,
+    ports: Option<bool>,
+) -> (String, Vec<[u32; 2]>) {
     let analysis = &world.analysis;
     let params: Vec<DeclId> = match ports {
         None => decl.params.iter().flat_map(|p| p.iter().copied()).collect(),
@@ -622,7 +626,11 @@ fn callees(world: &World, file: FileId, name: &SyntaxToken) -> Vec<DeclId> {
 
 pub fn signature_help(world: &World, params: SignatureHelpParams) -> Option<SignatureHelp> {
     let position = &params.text_document_position_params;
-    let file = world.file_id(&position.text_document.uri.to_file_path().ok()?)?;
+    let Some(file) = world.file_id(&position.text_document.uri.to_file_path().ok()?) else {
+        let (path, lines) = crate::verilog::document(world, &position.text_document.uri)?;
+        let offset = lines.doc().offset(position.position);
+        return crate::verilog::nav::assist::signature_help_at(world, &path, offset);
+    };
     let offset = world.doc(file).offset(position.position);
     signature_help_at(world, file, offset)
 }

@@ -1,9 +1,9 @@
-//! `vfl new`: code generated from an entity of the project.
+//! `vfl new`: code generated from an entity or a module of the project.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use vfl_gen::{Found, Source};
+use vfl_gen::{Found, Source, VerilogSource};
 use vfl_project::{Encoding, Project, encode, find_root};
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -11,7 +11,8 @@ pub enum Kind {
     /// A testbench, written to a new file.
     #[value(alias = "testbench")]
     Tb,
-    /// An entity instantiation (`u_e : entity work.e port map (...)`).
+    /// An instantiation: of an entity (`u_e : entity work.e port map
+    /// (...)`), or of a module in Verilog (`m u_m (.clk(clk), ...);`).
     #[value(alias = "inst")]
     Instance,
     /// A component declaration.
@@ -21,8 +22,21 @@ pub enum Kind {
     ComponentInstance,
 }
 
+/// The language of the generated code.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Lang {
+    Vhdl,
+    /// Verilog: `reg` and `wire`.
+    #[value(alias = "v")]
+    Verilog,
+    /// SystemVerilog: `logic`.
+    #[value(alias = "systemverilog")]
+    Sv,
+}
+
 pub struct Options {
     pub kind: Kind,
+    pub lang: Option<Lang>,
     pub entity: String,
     pub project: PathBuf,
     pub output: Option<PathBuf>,
@@ -43,9 +57,23 @@ pub fn run(options: Options) -> Result<()> {
         })
         .collect();
     let mut found = vfl_gen::find_entities(&sources, Some(&options.entity));
+    // Modules are sources too; a project without Verilog files has none.
+    let modules: Vec<VerilogSource> = (project.verilog.iter().enumerate())
+        .map(|(i, file)| VerilogSource {
+            path: &file.path,
+            modules: &file.modules,
+            parse: &file.parse,
+            libraries: (project.verilog_libraries.get(i).into_iter().flatten())
+                .map(|(library, _)| library.clone())
+                .collect(),
+            sv: vfl_gen::is_sv(&project.config, &file.path),
+        })
+        .collect();
+    found.extend(vfl_gen::find_modules(&modules, Some(&options.entity)));
     let found: Found = match found.len() {
         0 => bail!(
-            "no entity `{}` in the project at {}",
+            "no entity{} `{}` in the project at {}",
+            if modules.is_empty() { "" } else { " or module" },
             options.entity,
             project.root.dir.display()
         ),
@@ -63,7 +91,12 @@ pub fn run(options: Options) -> Result<()> {
                 })
                 .collect();
             bail!(
-                "several entities are named `{}`; name one as `library.entity`:\n  {}",
+                "several entities{} are named `{}`; name one as `library.entity`:\n  {}",
+                if modules.is_empty() {
+                    ""
+                } else {
+                    " or modules"
+                },
                 options.entity,
                 places.join("\n  ")
             );
@@ -72,29 +105,24 @@ pub fn run(options: Options) -> Result<()> {
     // The settings of the directory the code is for.
     let dir = found.path.parent().unwrap_or(Path::new("."));
     let config = vfl_config::load_for_dir(dir)?;
-    let entity = &found.entity;
-    let text = match options.kind {
-        Kind::Tb => vfl_gen::testbench(entity, &config)?,
-        Kind::Instance => vfl_gen::instance(entity, &config)?,
-        Kind::Component => vfl_gen::component(entity, &config)?,
-        Kind::ComponentInstance => vfl_gen::component_instance(entity, &config)?,
+    let kind = match options.kind {
+        Kind::Tb => vfl_gen::Kind::Testbench,
+        Kind::Instance => vfl_gen::Kind::Instance,
+        Kind::Component => vfl_gen::Kind::Component,
+        Kind::ComponentInstance => vfl_gen::Kind::ComponentInstance,
     };
-    // A testbench goes to a new file next to the entity; the rest to stdout.
+    let language = match options.lang {
+        Some(Lang::Vhdl) => vfl_gen::Language::Vhdl,
+        Some(Lang::Verilog) => vfl_gen::Language::Verilog,
+        Some(Lang::Sv) => vfl_gen::Language::SystemVerilog,
+        None => vfl_gen::default_language(&found, kind),
+    };
+    let text = vfl_gen::generate(&found, kind, language, &config)?;
+    // A testbench goes to a new file next to the unit; the rest to stdout.
     let output = match (&options.output, options.kind) {
         (Some(path), _) if path == Path::new("-") => None,
         (Some(path), _) => Some(path.clone()),
-        (None, Kind::Tb) => {
-            let extension = found
-                .path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("vhd");
-            Some(dir.join(vfl_gen::testbench_file_name(
-                entity,
-                &config.generate,
-                extension,
-            )))
-        }
+        (None, Kind::Tb) => Some(vfl_gen::testbench_path(&found, language, &config.generate)),
         (None, _) => None,
     };
     match output {
@@ -103,12 +131,11 @@ pub fn run(options: Options) -> Result<()> {
             if path.exists() && !options.force {
                 bail!("{} exists; pass --force to overwrite it", path.display());
             }
-            let encoding = project
-                .files
-                .iter()
-                .find(|f| f.path == found.path)
-                .map(|f| f.encoding)
-                .unwrap_or(Encoding::Utf8);
+            let encodings = (project.files.iter().map(|f| (&f.path, f.encoding)))
+                .chain(project.verilog.iter().map(|f| (&f.path, f.encoding)));
+            let encoding = { encodings }
+                .find(|(path, _)| **path == found.path)
+                .map_or(Encoding::Utf8, |(_, encoding)| encoding);
             std::fs::write(&path, encode(&text, encoding))
                 .with_context(|| format!("writing {}", path.display()))?;
             eprintln!("wrote {}", path.display());

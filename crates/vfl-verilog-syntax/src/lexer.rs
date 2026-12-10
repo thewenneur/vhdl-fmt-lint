@@ -8,7 +8,14 @@
 //! macros (from `` `define ``, `` `undef ``, the options and included files)
 //! to choose the compiled branch of `` `ifdef `` / `` `ifndef `` /
 //! `` `elsif `` / `` `else ``; the other branches become `INACTIVE` trivia.
-//! Macro uses are not expanded.
+//!
+//! Macro uses stay in the tokens as they are written. [`lex_expanded`]
+//! gives, next to them, the tokens with each use replaced by what it
+//! stands for (an [`Expansion`]). The lexer also says what kind of code
+//! the macro of a use stands for (a [`Shape`]), so that the parser can
+//! take `` logic `RANGE a; `` as written.
+
+use std::sync::Arc;
 
 use rowan::{TextRange, TextSize};
 use rustc_hash::FxHashMap;
@@ -30,6 +37,361 @@ pub struct Lexed {
     pub errors: Vec<SyntaxError>,
     /// The names after `` `include ``, in order.
     pub includes: Vec<String>,
+    /// The included files that were not found, each with the directive of
+    /// the text that leads to it.
+    pub missing_includes: Vec<(String, TextRange)>,
+    /// The macros used that nothing defines, by name, each with the use
+    /// in the text: of the macro itself, or of the macro whose expansion
+    /// uses it.
+    pub undefined_macros: Vec<(String, TextRange)>,
+    /// The names the `` `define ``s of the text define, in order.
+    pub defined: Vec<String>,
+    /// What the macros used stand for, by token index, in order.
+    pub(crate) shapes: Vec<(u32, Shape)>,
+    /// The text with its macros expanded, when [`lex_expanded`] found
+    /// uses to expand.
+    pub(crate) expanded: Option<Expansion>,
+}
+
+/// A text with its macro uses replaced by what they stand for. Directives
+/// and code that is not compiled stay, and each line of the text is still
+/// one line: an expansion is on the line of its use.
+pub(crate) struct Expansion {
+    pub text: String,
+    pub tokens: Vec<Token>,
+    pub map: Vec<Segment>,
+}
+
+impl Expansion {
+    fn push(&mut self, kind: SyntaxKind, text: &str) {
+        self.text.push_str(text);
+        self.tokens.push(Token {
+            kind,
+            len: TextSize::from(text.len() as u32),
+        });
+    }
+
+    /// A blank, unless the text ends with white space.
+    fn blank(&mut self) {
+        if self.tokens.last().is_some_and(|t| t.kind != WHITESPACE) {
+            self.push(WHITESPACE, " ");
+        }
+    }
+
+    fn segment(&mut self, original: usize, use_end: usize) {
+        self.map.push(Segment {
+            expanded: self.text.len() as u32,
+            original: original as u32,
+            use_end: use_end as u32,
+        });
+    }
+}
+
+/// From `expanded` on, the expanded text is the original text from
+/// `original` on, or the expansion of the macro use at
+/// `original..use_end`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Segment {
+    pub expanded: u32,
+    pub original: u32,
+    /// The end of the macro use; 0 for text that is not an expansion.
+    pub use_end: u32,
+}
+
+/// What a macro stands for, when that changes how its use is parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// One keyword or operator: `` `define BLK_BEGIN begin ``.
+    Token(SyntaxKind),
+    /// Dimensions: `` `define RANGE [7:0] ``.
+    Dimension,
+    /// A data type: `` `define T logic [3:0] ``.
+    Type,
+    /// A parameter port list: `` `define PARAMS #(parameter W = 8) ``.
+    Params,
+}
+
+/// A macro: `` `define NAME(parameters) body ``.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Macro {
+    /// The parameters with their defaults; `None` for a macro without
+    /// a parameter list.
+    params: Option<Vec<(String, Option<String>)>>,
+    body: String,
+}
+
+/// The words a data type starts with.
+const TYPE_WORDS: [&str; 22] = [
+    "bit",
+    "logic",
+    "reg",
+    "byte",
+    "shortint",
+    "int",
+    "longint",
+    "integer",
+    "time",
+    "shortreal",
+    "real",
+    "realtime",
+    "string",
+    "struct",
+    "union",
+    "enum",
+    "wire",
+    "tri",
+    "signed",
+    "unsigned",
+    "var",
+    "wand",
+];
+
+impl Macro {
+    /// What the macro stands for, read off its body.
+    fn shape(&self, standard: Standard) -> Option<Shape> {
+        let body = self.body.trim();
+        let first = body.as_bytes().first().copied()?;
+        if is_ident_start(first) {
+            let other = |c: char| !c.is_ascii() || !is_ident_continue(c as u8);
+            let word = body.split(other).next().unwrap_or_default();
+            let keyword = SyntaxKind::keyword(word, standard)?;
+            if word.len() == body.len() {
+                return (self.params.is_none()).then_some(Shape::Token(keyword));
+            }
+            // `logic [3:0]`, `struct packed {...}`, `logic signed`; but
+            // `logic [3:0] name` is a declaration.
+            let last = body.rsplit(other).next().unwrap_or_default();
+            let ends = last.is_empty() && body.ends_with([']', '}'])
+                || TYPE_WORDS.contains(&last)
+                || matches!(last, "packed" | "signed" | "unsigned");
+            return (TYPE_WORDS.contains(&word) && ends).then_some(Shape::Type);
+        }
+        if first == b'[' {
+            return body.ends_with(']').then_some(Shape::Dimension);
+        }
+        if first == b'#' {
+            let params = body[1..].trim_start().starts_with('(') && body.ends_with(')');
+            return params.then_some(Shape::Params);
+        }
+        if self.params.is_some() {
+            return None;
+        }
+        PUNCTUATION
+            .iter()
+            .find(|(text, _)| *text == body)
+            .map(|&(_, kind)| Shape::Token(kind))
+            // Brackets are matched by the parser as they are written.
+            .filter(|shape| {
+                !matches!(
+                    shape,
+                    Shape::Token(LPAREN | RPAREN | LBRACKET | RBRACKET | LBRACE | RBRACE)
+                )
+            })
+    }
+
+    /// The body with `arguments` in place of the parameters, `` `` `` and
+    /// `` `" `` resolved, and without comments and line continuations.
+    /// `None` when the arguments do not fit the parameters.
+    fn substitute(&self, arguments: &[&str]) -> Option<String> {
+        let params = self.params.as_deref().unwrap_or(&[]);
+        // `` `F() `` gives one empty argument.
+        if arguments.len() > params.len().max(1)
+            || (params.is_empty() && arguments.iter().any(|a| !a.is_empty()))
+        {
+            return None;
+        }
+        let mut values = Vec::with_capacity(params.len());
+        for (i, (_, default)) in params.iter().enumerate() {
+            values.push(match (arguments.get(i), default) {
+                (Some(argument), _) if !argument.is_empty() => *argument,
+                (_, Some(default)) => default.as_str(),
+                (Some(_), None) => "",
+                (None, None) => return None,
+            });
+        }
+        let body = self.body.as_str();
+        let bytes = body.as_bytes();
+        let mut out = String::with_capacity(body.len());
+        let mut pos = 0;
+        // Between `` `" `` and `` `" ``.
+        let mut quoted = false;
+        while pos < bytes.len() {
+            let rest = &body[pos..];
+            let c = bytes[pos];
+            let len = match c {
+                b'"' => string_len(rest),
+                b'/' if rest.starts_with("//") => {
+                    pos += rest.find(['\n', '\r']).unwrap_or(rest.len());
+                    continue;
+                }
+                b'/' if rest.starts_with("/*") => {
+                    pos += rest[2..].find("*/").map_or(rest.len(), |end| end + 4);
+                    out.push(' ');
+                    continue;
+                }
+                b'`' if rest.starts_with("``") => {
+                    pos += 2;
+                    continue;
+                }
+                b'`' if rest.starts_with("`\"") => {
+                    out.push('"');
+                    quoted = !quoted;
+                    pos += 2;
+                    continue;
+                }
+                // An escape in a string.
+                b'\\' if quoted => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+                b'`' if rest.starts_with("`\\`\"") => {
+                    out.push_str("\\\"");
+                    pos += 4;
+                    continue;
+                }
+                // A line continuation.
+                b'\\' if matches!(bytes.get(pos + 1), Some(b'\n' | b'\r') | None) => {
+                    out.push(' ');
+                    pos += 1;
+                    continue;
+                }
+                // An escaped identifier, a macro name, a system name.
+                b'\\' => rest.find(is_space_char).unwrap_or(rest.len()),
+                b'`' | b'$' => 1 + ident_len(&rest[1..]),
+                // The base and the digits of a number are not a name.
+                b'\'' => {
+                    let base = 1 + usize::from(matches!(bytes.get(pos + 1), Some(b's' | b'S')));
+                    match bytes.get(pos + base) {
+                        Some(b) if b"bodhBODH".contains(b) => {
+                            base + 1 + ident_len(&rest[base + 1..])
+                        }
+                        _ => 1,
+                    }
+                }
+                c if c.is_ascii_digit() => ident_len(rest),
+                c if is_ident_start(c) => {
+                    let len = ident_len(rest);
+                    if let Some(i) = params.iter().position(|(name, _)| *name == rest[..len]) {
+                        out.push_str(values[i]);
+                        pos += len;
+                        continue;
+                    }
+                    len
+                }
+                _ => rest.chars().next().map_or(1, char::len_utf8),
+            };
+            out.push_str(&rest[..len]);
+            pos += len;
+        }
+        Some(out)
+    }
+}
+
+/// Whether a based number has a base and no digits: the `8'h` of
+/// `` 8'h`VALUE ``.
+pub(crate) fn lacks_digits(number: &str) -> bool {
+    let base = number.rsplit('\'').next().unwrap_or_default();
+    base.len() == 1 + usize::from(base.starts_with(['s', 'S']))
+}
+
+fn is_space_char(c: char) -> bool {
+    c.is_ascii() && is_space(c as u8)
+}
+
+/// The length of the identifier characters `text` starts with.
+fn ident_len(text: &str) -> usize {
+    text.bytes()
+        .position(|c| !is_ident_continue(c))
+        .unwrap_or(text.len())
+}
+
+/// The length of the string literal `text` starts with.
+fn string_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut pos = 1;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'"' => return pos + 1,
+            b'\\' => pos += 2,
+            _ => pos += 1,
+        }
+    }
+    text.len()
+}
+
+/// At `(`: the arguments of a macro up to the matching `)`, trimmed, and
+/// the length of the list. Commas in brackets and strings do not
+/// separate.
+fn split_arguments(text: &str) -> Option<(Vec<&str>, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'(') {
+        return None;
+    }
+    let mut arguments = Vec::new();
+    let mut depth = 0u32;
+    let mut start = 1;
+    let mut pos = 0;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'"' => {
+                pos += string_len(&text[pos..]);
+                continue;
+            }
+            b'/' if text[pos..].starts_with("//") => {
+                pos += text[pos..].find('\n').unwrap_or(text.len() - pos);
+                continue;
+            }
+            b'/' if text[pos..].starts_with("/*") => {
+                pos += text[pos + 2..]
+                    .find("*/")
+                    .map_or(text.len() - pos, |end| end + 4);
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    arguments.push(text[start..pos].trim());
+                    return Some((arguments, pos + 1));
+                }
+            }
+            b',' if depth == 1 => {
+                arguments.push(text[start..pos].trim());
+                start = pos + 1;
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// The macros that are defined before a file: those of the files given to
+/// [`predefine`].
+#[derive(Debug, Default)]
+pub struct Predefined(Macros);
+
+/// Reads the macros that `texts` define, in order, for
+/// [`Options::predefined`]: headers that are in effect in every file.
+pub fn predefine(texts: &[String], options: &Options) -> Predefined {
+    let mut macros = initial_macros(options);
+    for text in texts {
+        let mut lexer = Lexer::new(text, options, macros, 1);
+        lexer.run();
+        macros = lexer.macros;
+    }
+    Predefined(macros)
+}
+
+/// The macros a file starts with: the predefined ones and the options'.
+fn initial_macros(options: &Options) -> Macros {
+    let mut macros = options.predefined.map(|p| p.0.clone()).unwrap_or_default();
+    for define in options.defines {
+        let (name, value) = define.split_once('=').unwrap_or((define, ""));
+        let definition = Macro {
+            params: None,
+            body: value.to_owned(),
+        };
+        macros.insert(name.into(), Arc::new(definition));
+    }
+    macros
 }
 
 /// How deep included files are read, to stop on include cycles.
@@ -39,24 +401,44 @@ const MAX_INCLUDE_DEPTH: u32 = 16;
 /// several times on each level of a cycle does not take exponential time.
 const MAX_INCLUDE_READS: u32 = 1024;
 
+/// How deep macros used in macros are expanded, to stop on a macro that
+/// uses itself.
+const MAX_EXPANSION_DEPTH: u32 = 32;
+
+/// How many bytes the macros of a file may expand to in all, so that
+/// macros that double each other do not take exponential time. Uses past
+/// it are not expanded.
+const MAX_EXPANSION_BYTES: usize = 1 << 22;
+
+/// How many bytes one macro use may expand to: one that makes more (macros
+/// that repeat each other) is left as written.
+const MAX_USE_BYTES: usize = 1 << 16;
+
 /// Splits `text` into tokens. Concatenating the tokens gives back `text`.
 pub fn lex(text: &str, options: &Options) -> Lexed {
-    let mut macros = Macros::default();
-    for define in options.defines {
-        let name = define.split('=').next().unwrap_or_default();
-        macros.insert(name.to_owned(), false);
-    }
-    let mut lexer = Lexer::new(text, options, macros, 0);
-    lexer.run();
-    Lexed {
-        tokens: lexer.tokens,
-        errors: lexer.errors,
-        includes: lexer.includes,
-    }
+    Lexer::new(text, options, initial_macros(options), 0).finish()
 }
 
-/// Defined macros, and whether each takes arguments.
-type Macros = FxHashMap<String, bool>;
+/// Like [`lex`], and expands the macro uses next to the tokens.
+pub(crate) fn lex_expanded(text: &str, options: &Options) -> Lexed {
+    let mut lexer = Lexer::new(text, options, initial_macros(options), 0);
+    lexer.expand = true;
+    lexer.finish()
+}
+
+/// Defined macros. Shared, so that the predefined ones are not copied for
+/// each file.
+type Macros = FxHashMap<Arc<str>, Arc<Macro>>;
+
+/// A macro use and what it expands to.
+struct Use {
+    /// The index of the token of the macro's name.
+    token: usize,
+    /// Where the use ends: after the name or its arguments.
+    end: usize,
+    text: String,
+    tokens: Vec<Token>,
+}
 
 /// One open `` `ifdef ``.
 struct Conditional {
@@ -69,12 +451,34 @@ struct Conditional {
 struct Lexer<'a> {
     text: &'a str,
     pos: usize,
-    standards: Vec<Standard>,
+    /// The keyword versions in effect, innermost last, and whether each is
+    /// `1364-2001-noconfig`.
+    standards: Vec<(Standard, bool)>,
     tokens: Vec<Token>,
     errors: Vec<SyntaxError>,
     macros: Macros,
     conditionals: Vec<Conditional>,
     includes: Vec<String>,
+    missing_includes: Vec<(String, TextRange)>,
+    undefined_macros: Vec<(String, TextRange)>,
+    defined: Vec<String>,
+    /// Lexing the expansion of a macro: the macros it uses that nothing
+    /// defines.
+    undefined_inner: Vec<String>,
+    /// Lexing the expansion of a macro: a macro in it was not expanded,
+    /// as it would be too deep or too long.
+    exhausted: bool,
+    shapes: Vec<(u32, Shape)>,
+    /// Whether macro uses are expanded.
+    expand: bool,
+    uses: Vec<Use>,
+    /// Lexing the expansion of a macro: this many macros deep.
+    expansion_depth: u32,
+    /// How many more bytes macros may expand to.
+    expansion_left: usize,
+    /// Where the macro use being expanded ends: the macros in its
+    /// arguments are expanded with it.
+    expanded_to: usize,
     include: Option<IncludeReader<'a>>,
     depth: u32,
     /// How many more included files may be read.
@@ -102,6 +506,21 @@ fn is_space(c: u8) -> bool {
 fn is_based_digit(c: u8) -> bool {
     c.is_ascii_hexdigit() || matches!(c, b'_' | b'x' | b'X' | b'z' | b'Z' | b'?')
 }
+
+/// The keywords that `` `begin_keywords "1364-2001-noconfig" `` leaves
+/// out of 1364-2001.
+const CONFIG_KEYWORDS: [SyntaxKind; 10] = [
+    CELL_KW,
+    CONFIG_KW,
+    DESIGN_KW,
+    ENDCONFIG_KW,
+    INCDIR_KW,
+    INCLUDE_KW,
+    INSTANCE_KW,
+    LIBLIST_KW,
+    LIBRARY_KW,
+    USE_KW,
+];
 
 const TIME_UNITS: [&str; 6] = ["s", "ms", "us", "ns", "ps", "fs"];
 
@@ -192,17 +611,43 @@ impl<'a> Lexer<'a> {
         Lexer {
             text,
             pos: 0,
-            standards: vec![options.standard],
+            standards: vec![(options.standard, false)],
             tokens: Vec::with_capacity(if skim { 0 } else { text.len() / 4 }),
             errors: Vec::new(),
             macros,
             conditionals: Vec::new(),
             includes: Vec::new(),
+            missing_includes: Vec::new(),
+            undefined_macros: Vec::new(),
+            defined: Vec::new(),
+            undefined_inner: Vec::new(),
+            exhausted: false,
+            shapes: Vec::new(),
+            expand: false,
+            uses: Vec::new(),
+            expansion_depth: 0,
+            expansion_left: MAX_EXPANSION_BYTES,
+            expanded_to: 0,
             include: options.include,
             depth,
             reads_left: MAX_INCLUDE_READS,
             token_start: 0,
             skim,
+        }
+    }
+
+    fn finish(mut self) -> Lexed {
+        self.run();
+        let expanded = (!self.uses.is_empty()).then(|| self.expansion(false));
+        Lexed {
+            tokens: self.tokens,
+            errors: self.errors,
+            includes: self.includes,
+            missing_includes: self.missing_includes,
+            undefined_macros: self.undefined_macros,
+            defined: self.defined,
+            shapes: self.shapes,
+            expanded,
         }
     }
 
@@ -259,7 +704,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn standard(&self) -> Standard {
-        *self.standards.last().expect("never empty")
+        self.standards.last().expect("never empty").0
     }
 
     fn bytes(&self) -> &'a [u8] {
@@ -340,7 +785,12 @@ impl<'a> Lexer<'a> {
                 let start = self.pos;
                 self.eat_while(is_ident_continue);
                 let word = &self.text[start..self.pos];
-                SyntaxKind::keyword(word, self.standard()).unwrap_or(IDENT)
+                let &(standard, noconfig) = self.standards.last().expect("never empty");
+                match SyntaxKind::keyword(word, standard) {
+                    Some(kind) if noconfig && CONFIG_KEYWORDS.contains(&kind) => IDENT,
+                    Some(kind) => kind,
+                    None => IDENT,
+                }
             }
             c if c.is_ascii_digit() => self.number(),
             b'\'' => self.tick(),
@@ -467,7 +917,13 @@ impl<'a> Lexer<'a> {
         }
         let save = self.pos;
         self.pos += 2 + signed;
+        let base_end = self.pos;
         self.eat_blanks();
+        // `` 8'h`VALUE ``: the digits come from a macro.
+        if self.peek() == b'`' && is_ident_start(self.peek_at(1)) {
+            self.pos = base_end;
+            return true;
+        }
         if !is_based_digit(self.peek()) {
             self.pos = save;
             return false;
@@ -501,6 +957,11 @@ impl<'a> Lexer<'a> {
                 self.pos += text.len();
                 return kind;
             }
+        }
+        // A byte order mark, as Windows editors and Vivado write one.
+        if self.pos == 0 && rest.starts_with('\u{feff}') {
+            self.pos += '\u{feff}'.len_utf8();
+            return WHITESPACE;
         }
         let start = self.pos;
         self.advance_to(self.pos + 1);
@@ -592,10 +1053,14 @@ impl<'a> Lexer<'a> {
                     let quoted = &self.text[s + 1..self.pos];
                     let version = quoted.strip_suffix('"').unwrap_or(quoted).trim();
                     match version.parse::<Standard>() {
-                        Ok(std) => self.standards.push(std),
+                        Ok(std) => {
+                            let noconfig = version.ends_with("-noconfig");
+                            self.standards.push((std, noconfig));
+                        }
                         Err(_) => {
                             self.error_at("unknown keyword version", s, self.pos);
-                            self.standards.push(self.standard());
+                            let current = *self.standards.last().expect("never empty");
+                            self.standards.push(current);
                         }
                     }
                 } else {
@@ -644,11 +1109,210 @@ impl<'a> Lexer<'a> {
                 DIRECTIVE
             }
             "__FILE__" | "__LINE__" => MACRO_REF,
-            _ => match self.macros.get(name) {
-                Some(false) => MACRO_REF,
-                _ => MACRO_CALL,
+            _ => match self.macros.get(name).cloned() {
+                Some(definition) => {
+                    if !self.skim {
+                        self.macro_use(&definition, start);
+                    }
+                    if definition.params.is_some() {
+                        MACRO_CALL
+                    } else {
+                        MACRO_REF
+                    }
+                }
+                None => {
+                    if self.expansion_depth > 0 {
+                        self.undefined_inner.push(name.to_owned());
+                    } else if !self.skim {
+                        let range = TextRange::new((start as u32).into(), (self.pos as u32).into());
+                        self.undefined_macros.push((name.to_owned(), range));
+                    }
+                    MACRO_CALL
+                }
             },
         }
+    }
+
+    /// After the name of a defined macro, which starts at `start`: notes
+    /// what the macro stands for and what the use expands to.
+    fn macro_use(&mut self, definition: &Macro, start: usize) {
+        if self.expansion_depth == 0
+            && let Some(shape) = definition.shape(self.standard())
+        {
+            self.shapes.push((self.tokens.len() as u32, shape));
+        }
+        if !self.expand || start < self.expanded_to {
+            return;
+        }
+        let (arguments, end) = match &definition.params {
+            None => (Vec::new(), self.pos),
+            Some(_) => {
+                let rest = self.rest();
+                let blank = rest.len() - rest.trim_start().len();
+                match split_arguments(&rest[blank..]) {
+                    Some((arguments, len)) => (arguments, self.pos + blank + len),
+                    None => return,
+                }
+            }
+        };
+        let Some(text) = definition.substitute(&arguments) else {
+            return;
+        };
+        let budget = match self.expansion_depth {
+            0 => self.expansion_left.min(MAX_USE_BYTES),
+            _ => self.expansion_left,
+        };
+        if self.expansion_depth >= MAX_EXPANSION_DEPTH || text.len() > budget {
+            self.exhausted = true;
+            return;
+        }
+        let options = Options {
+            standard: self.standard(),
+            defines: &[],
+            include: self.include,
+            predefined: None,
+        };
+        let macros = std::mem::take(&mut self.macros);
+        let mut inner = Lexer::new(&text, &options, macros, self.depth);
+        inner.standards = vec![*self.standards.last().expect("never empty")];
+        inner.expand = true;
+        inner.expansion_depth = self.expansion_depth + 1;
+        inner.expansion_left = budget - text.len();
+        inner.reads_left = self.reads_left;
+        inner.run();
+        self.expansion_left -= budget - inner.expansion_left;
+        self.reads_left = inner.reads_left;
+        self.includes.append(&mut inner.includes);
+        if self.expansion_depth > 0 {
+            self.undefined_inner.append(&mut inner.undefined_inner);
+            self.exhausted |= inner.exhausted;
+        } else {
+            let range = TextRange::new((start as u32).into(), (end as u32).into());
+            let undefined = inner.undefined_inner.drain(..);
+            self.undefined_macros
+                .extend(undefined.map(|name| (name, range)));
+        }
+        // All of a use is expanded, or none of it.
+        let expansion = (!inner.exhausted).then(|| inner.expansion(true));
+        self.macros = inner.macros;
+        let Some(expansion) = expansion else { return };
+        self.expanded_to = end;
+        self.uses.push(Use {
+            token: self.tokens.len(),
+            end,
+            text: expansion.text,
+            tokens: expansion.tokens,
+        });
+    }
+
+    /// The text with each macro use replaced by its expansion. `flat` for
+    /// the expansion of a macro itself, which goes on one line: without
+    /// its comments and directives.
+    fn expansion(&self, flat: bool) -> Expansion {
+        let mut out = Expansion {
+            text: String::with_capacity(self.text.len()),
+            tokens: Vec::with_capacity(self.tokens.len()),
+            map: Vec::new(),
+        };
+        let mut uses = self.uses.iter().peekable();
+        let mut offset = 0;
+        let mut index = 0;
+        // Whether the next token continues the original text where the
+        // last one left it.
+        let mut verbatim = false;
+        // After an expansion: the blank that keeps it apart from the next
+        // token is still to write, unless they make one number.
+        let mut after_use = false;
+        while index < self.tokens.len() {
+            let token = self.tokens[index];
+            let end = offset + usize::from(token.len);
+            if let Some(u) = uses.next_if(|u| u.token == index) {
+                out.segment(offset, u.end);
+                // `` 8'h`VALUE ``: the digits of the number before.
+                let digits = out.tokens.last().is_some_and(|t| {
+                    let start = out.text.len() - usize::from(t.len);
+                    t.kind == BASED_NUMBER && lacks_digits(&out.text[start..])
+                }) && !u.text.is_empty()
+                    && u.text.bytes().all(is_based_digit);
+                if digits {
+                    let last = out.tokens.last_mut().expect("checked above");
+                    last.len += TextSize::from(u.text.len() as u32);
+                    out.text.push_str(&u.text);
+                } else {
+                    out.blank();
+                    out.text.push_str(&u.text);
+                    out.tokens.extend_from_slice(&u.tokens);
+                }
+                // The lines of the use, for the line numbers after it.
+                let lines = self.text[offset..u.end].matches('\n').count();
+                if lines > 0 && !flat {
+                    out.push(WHITESPACE, &"\n".repeat(lines));
+                }
+                while index < self.tokens.len() && offset < u.end {
+                    offset += usize::from(self.tokens[index].len);
+                    index += 1;
+                }
+                while uses.next_if(|u| u.token < index).is_some() {}
+                verbatim = false;
+                after_use = true;
+                continue;
+            }
+            let text = &self.text[offset..end];
+            if after_use {
+                after_use = false;
+                // `` `W'd1 ``, `` `W 'd1 ``: the size of the number that
+                // follows.
+                let blank = token.kind == WHITESPACE && !text.contains('\n');
+                let base = self.tokens.get(index + usize::from(blank));
+                let base_end = match base {
+                    Some(base) if blank => end + usize::from(base.len),
+                    _ => end,
+                };
+                let sized = base.is_some_and(|t| t.kind == BASED_NUMBER)
+                    && self.text[if blank { end } else { offset }..].starts_with('\'')
+                    && out.tokens.last().is_some_and(|t| t.kind == INT_NUMBER);
+                if sized {
+                    let size = out.tokens.pop().expect("checked above");
+                    let number = &self.text[offset..base_end];
+                    out.segment(offset, 0);
+                    out.text.push_str(number);
+                    out.tokens.push(Token {
+                        kind: BASED_NUMBER,
+                        len: size.len + TextSize::from(number.len() as u32),
+                    });
+                    verbatim = true;
+                    offset = base_end;
+                    index += 1 + usize::from(blank);
+                    continue;
+                }
+                out.blank();
+            }
+            if flat
+                && matches!(
+                    token.kind,
+                    WHITESPACE | LINE_COMMENT | BLOCK_COMMENT | DIRECTIVE
+                )
+            {
+                out.blank();
+            } else if flat && text.contains('\n') {
+                out.push(token.kind, &text.replace(['\n', '\r'], " "));
+            } else {
+                if !verbatim {
+                    out.segment(offset, 0);
+                    verbatim = true;
+                }
+                out.push(token.kind, text);
+            }
+            offset = end;
+            index += 1;
+        }
+        // A blank that starts or ends the expansion of a macro is not
+        // part of it: `` 8'h`VALUE ``.
+        if flat && out.tokens.last().is_some_and(|t| t.kind == WHITESPACE) {
+            out.tokens.pop();
+            out.text.pop();
+        }
+        out
     }
 
     /// Up to the end of the line or a comment, whichever comes first.
@@ -751,8 +1415,30 @@ impl<'a> Lexer<'a> {
             // continuation.
             end = body.len();
         }
+        let (params, value) = match split_arguments(&body[..end]) {
+            Some((params, len)) if has_args => {
+                let param = |p: &&str| match p.split_once('=') {
+                    Some((name, default)) => {
+                        (name.trim().to_owned(), Some(default.trim().to_owned()))
+                    }
+                    None => (p.to_string(), None),
+                };
+                let params = params.iter().filter(|p| !p.is_empty()).map(param);
+                (Some(params.collect()), &body[len..end])
+            }
+            // An unterminated parameter list.
+            None if has_args => (Some(Vec::new()), ""),
+            _ => (None, &body[..end]),
+        };
+        let definition = Macro {
+            params,
+            body: value.to_owned(),
+        };
         self.advance_to(self.pos + end);
-        self.macros.insert(name.to_owned(), has_args);
+        if self.depth == 0 && self.expansion_depth == 0 {
+            self.defined.push(name.to_owned());
+        }
+        self.macros.insert(name.into(), Arc::new(definition));
     }
 
     fn include_directive(&mut self) {
@@ -776,17 +1462,31 @@ impl<'a> Lexer<'a> {
             },
             // `` `include `FILE ``: the name comes from a macro.
             b'`' if is_ident_start(self.peek_at(1)) => {
+                let name_start = self.pos + 1;
                 self.pos += 1;
                 self.eat_while(is_ident_continue);
+                let definition = self.macros.get(&self.text[name_start..self.pos]);
+                let mut arguments = Vec::new();
                 if self.peek() == b'(' {
                     // Its arguments, on the same line.
                     let rest = self.rest();
                     let line = rest.find('\n').unwrap_or(rest.len());
                     if let Some(close) = rest[..line].rfind(')') {
+                        if let Some((list, _)) = split_arguments(&rest[..close + 1]) {
+                            arguments = list;
+                        }
                         self.pos += close + 1;
                     }
                 }
-                return;
+                let value = definition.and_then(|d| d.substitute(&arguments));
+                let value = value.as_deref().map_or("", str::trim);
+                let quoted = value.len() >= 2
+                    && (value.starts_with('"') && value.ends_with('"')
+                        || value.starts_with('<') && value.ends_with('>'));
+                if !quoted {
+                    return;
+                }
+                Some(value[1..value.len() - 1].to_owned())
             }
             _ => None,
         };
@@ -800,12 +1500,17 @@ impl<'a> Lexer<'a> {
             return;
         }
         let Some(read) = self.include else { return };
-        let Some(text) = read(&name) else { return };
+        let directive = TextRange::new((self.token_start as u32).into(), (self.pos as u32).into());
+        let Some(text) = read(&name) else {
+            self.missing_includes.push((name, directive));
+            return;
+        };
         self.reads_left -= 1;
         let options = Options {
             standard: self.standard(),
             defines: &[],
             include: self.include,
+            predefined: None,
         };
         let macros = std::mem::take(&mut self.macros);
         let mut inner = Lexer::new(&text, &options, macros, self.depth + 1);
@@ -814,6 +1519,11 @@ impl<'a> Lexer<'a> {
         self.reads_left = inner.reads_left;
         self.macros = inner.macros;
         self.includes.append(&mut inner.includes);
+        // A file that an included file does not find is reported where
+        // this text includes the latter.
+        let missing = inner.missing_includes.into_iter();
+        self.missing_includes
+            .extend(missing.map(|(name, _)| (name, directive)));
     }
 
     /// The condition after `` `ifdef ``, `` `ifndef `` or `` `elsif ``:
@@ -1170,6 +1880,7 @@ mod tests {
     /// The macros and included names a file leaves, lexed as the main
     /// file or skimmed as an included one.
     fn effects(text: &str, skim: bool) -> (Vec<(String, bool)>, Vec<String>) {
+        let has_args = |(name, m): (Arc<str>, Arc<Macro>)| (name.to_string(), m.params.is_some());
         let read = |name: &str| Some(format!("`define FROM_{name}\n"));
         let options = Options {
             include: Some(&read),
@@ -1177,7 +1888,7 @@ mod tests {
         };
         let mut lexer = Lexer::new(text, &options, Macros::default(), u32::from(skim));
         lexer.run();
-        let mut macros: Vec<_> = lexer.macros.into_iter().collect();
+        let mut macros: Vec<_> = lexer.macros.into_iter().map(has_args).collect();
         macros.sort();
         (macros, lexer.includes)
     }
@@ -1298,7 +2009,11 @@ mod tests {
     #[test]
     fn condition_expressions() {
         let mut macros = Macros::default();
-        macros.insert("A".into(), false);
+        let definition = Macro {
+            params: None,
+            body: String::new(),
+        };
+        macros.insert("A".into(), Arc::new(definition));
         assert!(Condition::new("(A && !B)", &macros).eval());
         assert!(!Condition::new("(B || !A)", &macros).eval());
         assert!(Condition::new("(B -> A)", &macros).eval());

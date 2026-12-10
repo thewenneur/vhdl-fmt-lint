@@ -6,6 +6,40 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-10
+
+### Added
+
+- **Snippets for Verilog and SystemVerilog**: `module`, `always-ff-async`, `always-ff-sync`,
+  `always-comb`, `case`, `fsm`, `for-generate` and `function`, written in Verilog-2001 in a
+  `.v` file and with `always_ff`, `always_comb` and a `typedef enum` in a `.sv` file, where
+  `package` and `interface` are offered too.
+- **`vfl.verilog.mode`, `vfl.verilog.include_dirs` and `vfl.verilog.defines`**: your own
+  `[verilog]` keys, over the project's `vfl.toml` and not set by default. With
+  `"vfl.verilog.mode": "full"`, a Verilog or SystemVerilog file gets its diagnostics,
+  formatting and outline without a `vfl.toml` that says so.
+
+### Changed
+
+- **The VHDL Hierarchy view is the Design Hierarchy view**: it shows the Verilog modules of
+  the project with its entities, whichever language instantiates which. A module can be
+  picked or set as the top, opened with **Open Module** and given a testbench from its
+  context menu.
+- **Completion, signature help, inlay hints, instance counts and call hierarchy** work in
+  Verilog and SystemVerilog files, with `[verilog]` `mode = "full"`.
+- **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification** are
+  offered on Verilog and SystemVerilog files (the editor's title bar and context menu, the
+  explorer), and show the page of the file's module; the diagrams are drawn again when a
+  Verilog file is saved. They are written by the `vfl` command from the project's
+  `vfl.toml`, not from the `vfl.verilog.*` settings: a file without a page (a Verilog file
+  with `[verilog]` `mode = "off"`) gets the index, and **Show Diagrams** says why.
+
+- **vfl: Insert Entity Instantiation...** writes the instantiation in the language of the
+  file it is inserted in, and the generate commands list the Verilog modules of the project
+  with its entities.
+- **vfl: Insert Entity Instantiation...** and **Generate Testbench...** are offered in
+  Verilog and SystemVerilog files too.
+
 ## [0.19.0] - 2026-12-09
 
 ### Added

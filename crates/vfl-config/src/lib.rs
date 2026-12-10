@@ -355,6 +355,12 @@ pub struct VerilogConfig {
     pub include_dirs: Vec<String>,
     /// Macros defined before every file, as `NAME` or `NAME=value`.
     pub defines: Vec<String>,
+    /// Files, relative to the project root, whose `` `define ``s are in
+    /// effect in every file, as if each file included them first.
+    pub define_files: Vec<String>,
+    /// Whether `// verilator lint_off CODE` ... `lint_on CODE` silence the
+    /// rules that report what the Verilator message does.
+    pub verilator_pragmas: bool,
 }
 
 impl Default for VerilogConfig {
@@ -367,16 +373,13 @@ impl Default for VerilogConfig {
             sv_standard: VerilogStandard::Sv2017,
             include_dirs: Vec::new(),
             defines: Vec::new(),
+            define_files: Vec::new(),
+            verilator_pragmas: false,
         }
     }
 }
 
 impl VerilogConfig {
-    /// What vfl says wherever it works on Verilog files in
-    /// [`VerilogMode::Full`].
-    pub const IN_PROGRESS: &'static str = "Verilog and SystemVerilog support is in progress: \
-        expect gaps and false findings in their files ([verilog] mode = \"full\")";
-
     /// Whether Verilog files are read at all, for the modules VHDL
     /// instantiates.
     pub fn loaded(&self) -> bool {
@@ -521,6 +524,8 @@ pub struct FormatConfig {
     pub declaration_case: DeclarationCase,
     /// Blank lines around `begin`, `end`, processes and declaration groups.
     pub blank_lines: BlankLinesConfig,
+    /// Layout choices only Verilog and SystemVerilog have.
+    pub verilog: VerilogFormatConfig,
 }
 
 impl Default for FormatConfig {
@@ -551,6 +556,7 @@ impl Default for FormatConfig {
             align: AlignConfig::default(),
             declaration_case: DeclarationCase::default(),
             blank_lines: BlankLinesConfig::default(),
+            verilog: VerilogFormatConfig::default(),
         }
     }
 }
@@ -757,6 +763,31 @@ impl BlankLinesConfig {
     pub fn is_empty(&self) -> bool {
         *self == BlankLinesConfig::default()
     }
+}
+
+/// `[format.verilog]`: layout choices only Verilog and SystemVerilog have.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VerilogFormatConfig {
+    /// Where the `begin` of a block goes after `if (...)`, `else`, a loop,
+    /// `always` or the label of a case item.
+    pub begin: Placement,
+    /// Where `else` goes after `end`.
+    #[serde(rename = "else")]
+    pub else_: Placement,
+}
+
+/// Where a keyword goes after what it follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    /// Where it is written.
+    #[default]
+    Preserve,
+    /// On the line of what it follows: `if (a) begin`, `end else`.
+    SameLine,
+    /// On a line of its own.
+    OwnLine,
 }
 
 /// A number of blank lines: exactly `n`, or a range.

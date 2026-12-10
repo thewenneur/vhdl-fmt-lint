@@ -136,7 +136,7 @@ pub fn is_unit(kind: K) -> bool {
 }
 
 /// A node whose names are local to it.
-fn is_region(kind: K) -> bool {
+pub fn is_region(kind: K) -> bool {
     is_unit(kind)
         || matches!(
             kind,
@@ -170,7 +170,7 @@ pub fn is_opaque(kind: K) -> bool {
     )
 }
 
-fn is_macro(kind: K) -> bool {
+pub fn is_macro(kind: K) -> bool {
     matches!(kind, K::MACRO_ITEM | K::MACRO_EXPR | K::MACRO_ARGS)
 }
 
@@ -199,6 +199,39 @@ pub fn name_token(node: &SyntaxNode) -> Option<SyntaxToken> {
     node.children()
         .find(|n| n.kind() == K::NAME)?
         .child_token(is_ident)
+}
+
+/// The names an `ENUM_MEMBER` declares: its name, or for a range the
+/// name with each number: `S0`, `S1`, `S2` for `S[3]`, and `S2`, `S3` for
+/// `S[2:3]` (1800-2017 6.19.2).
+pub fn enum_names(member: &SyntaxNode) -> Vec<String> {
+    let Some(name) = name_token(member).map(|t| ident(&t)) else {
+        return Vec::new();
+    };
+    let Some(range) = member.children().find(|n| n.kind() == K::DIMENSION) else {
+        return vec![name];
+    };
+    let bounds: Vec<Option<u32>> = range
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| {
+            !matches!(t.kind(), K::LBRACKET | K::RBRACKET | K::COLON) && !t.kind().is_trivia()
+        })
+        .map(|t| (t.kind() == K::INT_NUMBER).then(|| t.text().replace('_', "").parse().ok())?)
+        .collect();
+    let numbers: Vec<u32> = match bounds.as_slice() {
+        [Some(count)] => (0..*count).collect(),
+        [Some(from), Some(to)] if from <= to => (*from..=*to).collect(),
+        [Some(from), Some(to)] => (*to..=*from).rev().collect(),
+        // A range a parameter sets: the names are not known.
+        _ => return vec![name],
+    };
+    // shortcut: a range of more names than any enumeration has declares
+    // the name alone.
+    if numbers.len() > 4096 {
+        return vec![name];
+    }
+    numbers.iter().map(|n| format!("{name}{n}")).collect()
 }
 
 /// The tokens of `node` itself, without trivia.
@@ -250,6 +283,15 @@ impl Scope {
                     let define = t.kind() == K::DIRECTIVE && t.text().starts_with("`define");
                     if t.kind() == K::INACTIVE || define {
                         out.hidden.extend(words(t.text()).map(str::to_owned));
+                    }
+                    // `(* keep = DEBUG *)`: the value of an attribute uses
+                    // the constants it names.
+                    if t.kind() == K::ATTRIBUTE {
+                        let code = t.text().split('"').step_by(2);
+                        for value in code.flat_map(|c| c.split(',')) {
+                            let value = value.split_once('=').map_or("", |(_, v)| v);
+                            out.hidden.extend(words(value).map(str::to_owned));
+                        }
                     }
                     continue;
                 }
@@ -348,6 +390,7 @@ impl Scope {
                 _ => {}
             }
         }
+        debug_assert!(out.decls.is_sorted_by_key(|d| d.range.start()));
         out
     }
 
@@ -421,7 +464,23 @@ impl Scope {
                 let kind = if forward { Kind::Other } else { Kind::Type };
                 self.push(&token, kind, &parent, data_type(&parent));
             }
-            K::ENUM_MEMBER => self.push(&token, Kind::EnumMember, &parent, None),
+            K::ENUM_MEMBER => {
+                let Some(region) = region_of(&parent) else {
+                    return;
+                };
+                for name in enum_names(&parent) {
+                    self.add(Decl {
+                        name,
+                        range: token.text_range(),
+                        kind: Kind::EnumMember,
+                        region: region.clone(),
+                        data_type: None,
+                        node: parent.clone(),
+                        unpacked: false,
+                        init: has_token(&parent, K::EQ),
+                    });
+                }
+            }
             K::FUNCTION_DECL => self.push(&token, Kind::Function, &parent, None),
             K::TASK_DECL => self.push(&token, Kind::Task, &parent, None),
             K::INSTANCE => self.push(&token, Kind::Instance, &parent, None),
@@ -596,9 +655,11 @@ pub fn is_simple_ref(node: &SyntaxNode) -> bool {
 /// module it instantiates.
 pub type PortDirection<'a> = &'a dyn Fn(&SyntaxNode) -> Option<Access>;
 
-/// Every name used in `scope`, with how it is used.
-pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
+/// Every name used in `scope`, with how it is used; and its assignments,
+/// calls and selected names (`a.b`), in order.
+pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> (Vec<Use>, Vec<SyntaxNode>) {
     let mut out = Vec::new();
+    let mut sites = Vec::new();
     let mut walk = scope.preorder();
     while let Some(event) = walk.next() {
         let WalkEvent::Enter(node) = event else {
@@ -626,10 +687,25 @@ pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
             walk.skip_subtree();
             continue;
         }
+        if matches!(
+            node.kind(),
+            K::FIELD_EXPR
+                | K::CALL_EXPR
+                | K::BLOCKING_ASSIGN
+                | K::NONBLOCKING_ASSIGN
+                | K::COMPOUND_ASSIGN
+                | K::ASSIGN_EXPR
+        ) {
+            sites.push(node);
+            continue;
+        }
         if node.kind() != K::NAME_REF {
             continue;
         }
-        walk.skip_subtree();
+        // `pkg::cls #(.T(WIDTH))`: the values given to a class are names too.
+        if !node.children().any(|c| c.kind() == K::PARAM_VALUES) {
+            walk.skip_subtree();
+        }
         let Some(token) = ref_name(&node) else {
             continue;
         };
@@ -642,7 +718,7 @@ pub fn uses(scope: &SyntaxNode, port_access: PortDirection) -> Vec<Use> {
             checked,
         });
     }
-    out
+    (out, sites)
 }
 
 /// Whether a `NAME_REF` names a type, a module or a pattern key rather
@@ -668,7 +744,49 @@ fn is_type_position(node: &SyntaxNode) -> bool {
     }
 }
 
-fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
+/// The built-in methods of queues, arrays, strings, enumerations and events
+/// that leave what they are called on as it is.
+const READING_METHODS: &[&str] = &[
+    "size",
+    "num",
+    "exists",
+    "len",
+    "name",
+    "first",
+    "last",
+    "next",
+    "prev",
+    "triggered",
+    "sum",
+    "product",
+    "and",
+    "or",
+    "xor",
+    "min",
+    "max",
+    "unique",
+    "unique_index",
+    "find",
+    "find_index",
+    "find_first",
+    "find_first_index",
+    "find_last",
+    "find_last_index",
+    "getc",
+    "substr",
+    "toupper",
+    "tolower",
+    "compare",
+    "icompare",
+    "atoi",
+    "atohex",
+    "atooct",
+    "atobin",
+    "atoreal",
+];
+
+/// How the `NAME_REF` `node` is used: read, written or both.
+pub fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
     // Climb through what an assignment target can be made of.
     let mut top = node.clone();
     while let Some(parent) = top.parent() {
@@ -688,6 +806,18 @@ fn access(node: &SyntaxNode, port_access: PortDirection) -> Access {
         return Access::Read;
     };
     let first = parent.first_child().as_ref() == Some(&top);
+    // `q.push_back(x);`, `q.delete;`: a method may change what it is called
+    // on, unless it is one of those that only read a queue, an array or a
+    // string.
+    if top.kind() == K::FIELD_EXPR
+        && top != *node
+        && (parent.kind() == K::EXPR_STMT || parent.kind() == K::CALL_EXPR && first)
+    {
+        // The last token: `and`, `or`, `xor` and `unique` are keywords.
+        let method = tokens(&top).filter(|t| !t.kind().is_trivia()).last();
+        let reads = method.is_some_and(|m| READING_METHODS.contains(&m.text()));
+        return if reads { Access::Read } else { Access::Both };
+    }
     match parent.kind() {
         K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN | K::ASSIGN_EXPR if first => Access::Write,
         K::COMPOUND_ASSIGN if first => Access::Both,

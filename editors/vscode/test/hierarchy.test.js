@@ -1,4 +1,4 @@
-// Checks the tree provider of the VHDL Hierarchy view against a fake
+// Checks the tree provider of the Design Hierarchy view against a fake
 // `vscode` module and a fake language client.
 
 const assert = require("node:assert/strict");
@@ -219,6 +219,36 @@ test("shows instances with their entity, architecture and flags", async () => {
   assert.equal(missing.collapsibleState, vscode.TreeItemCollapsibleState.None);
 });
 
+test("a Verilog module has its own menu and says what it is", () => {
+  const provider = new HierarchyProvider(() => undefined);
+  const node = {
+    kind: "entity",
+    label: "top",
+    name: "top",
+    unitKind: "module",
+    library: "work",
+    location: place("rtl/top.sv", 0, 7),
+    entityLocation: place("rtl/top.sv", 0, 7),
+    children: [],
+  };
+  const top = provider.getTreeItem(node);
+  assert.equal(top.description, "module");
+  assert.equal(top.contextValue, "module");
+  const instance = provider.getTreeItem({ ...node, kind: "instance", label: "u_top" });
+  assert.equal(instance.description, "top · module");
+  assert.equal(instance.contextValue, "module");
+  // Open Module, Set as Top and Generate Testbench are offered on it, not Open Entity.
+  const pkg = require("../package.json");
+  const offered = pkg.contributes.menus["view/item/context"]
+    .filter((m) => /viewItem == module|\(entity\|module\)/.test(m.when))
+    .map((m) => m.command);
+  assert.deepEqual(offered, [
+    "vfl.hierarchy.openModule",
+    "vfl.hierarchy.setTop",
+    "vfl.hierarchy.generateTestbench",
+  ]);
+});
+
 test("gives nodes ids that stay unique among siblings", () => {
   const tree = answer();
   assignIds(tree.roots);
@@ -239,7 +269,7 @@ test("says why the tree is empty", async () => {
 
   provider = new HierarchyProvider(() => fakeClient({ roots: [], entities: [] }));
   await provider.getChildren();
-  assert.equal(provider.message, "No entity in this project.");
+  assert.equal(provider.message, "No entity or module in this project.");
 
   provider = new HierarchyProvider(() =>
     fakeClient({ roots: [], entities: [], message: "no entity `x` in the project" }),

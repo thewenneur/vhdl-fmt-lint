@@ -23,9 +23,14 @@ Every configuration below:
 - takes the directory with `vfl.toml` (or else the repository) as the workspace root.
   The server finds the project root itself either way.
 
-VHDL files that instantiate Verilog modules get their ports checked, hover and go to
-definition with the default settings. Diagnostics, formatting, symbols and highlighting
+VHDL files that instantiate Verilog modules get their ports checked, hover, go to
+definition, find references and rename with the default settings. Diagnostics, formatting,
+symbols, highlighting, hover, go to definition, find references, rename, completion,
+signature help, inlay hints, code lenses and call hierarchy
 *in* Verilog and SystemVerilog files need `[verilog]` `mode = "full"` in `vfl.toml`.
+A header that is edited is read as it is in the editor by the files that include it, once
+typing pauses, and the headers of the include directories (`include_dirs` and those the
+tool files give) are watched for changes on disk.
 
 The files named below are in [`editors/`](../editors). The Neovim, Emacs, Vim and Helix
 ones are tested in CI against real editors ([`editors/test`](../editors/test/run.sh)), and
@@ -54,7 +59,7 @@ for its commands and settings.
 Every command can be given a key in **Preferences: Open Keyboard Shortcuts** (search for
 `vfl`); see [Keyboard shortcuts](../editors/vscode/README.md#keyboard-shortcuts).
 
-The **VHDL Hierarchy** view in the Explorer shows the instantiation tree of the project:
+The **Design Hierarchy** view in the Explorer shows the instantiation tree of the project:
 see [Design hierarchy](#design-hierarchy).
 
 ## Notepad++
@@ -315,7 +320,7 @@ editor asks for it, never on an edit.
 
 | Editor | Where |
 |---|---|
-| VS Code | **VHDL Hierarchy** view in the Explorer |
+| VS Code | **Design Hierarchy** view in the Explorer |
 | Notepad++ | **Plugins > vfl > Show design hierarchy**, a list indented by depth |
 | Zed | Not available: Zed extensions cannot add tree views |
 | Others | Any client that can send a custom request, see below |
@@ -330,13 +335,19 @@ instances inside them. Instances of nothing in the project, and components no en
 binds to, are flagged. An entity that instantiates itself further up is not expanded
 again, and the tree stops at 64 levels and 20000 nodes.
 
+Unless `[verilog]` `mode` is `"off"`, Verilog and SystemVerilog modules are in the tree as
+entities are: a module nothing instantiates starts a tree, a module is shown under the
+VHDL instance that binds to it with its own instances under it, and a Verilog instance of
+a VHDL entity is expanded with the entity's architecture. Named generate blocks group the
+instances inside them.
+
 In VS Code, the title bar of the view picks the top (**Select Hierarchy Top...**: a
-quick pick of the entities, the tops first) and refreshes it. The top is kept in the
+quick pick of the entities and modules, the tops first) and refreshes it. The top is kept in the
 workspace's `vfl.hierarchy.top` setting (`name` or `library.name`; empty for every top),
 and `vfl.hierarchy.testbenches` (on by default) says whether entities without ports
 start trees when no top is set; off, what they test does. Clicking an instance opens it;
-its context menu has **Open Entity**, **Open Architecture**, **Set as Top** and
-**Generate Testbench**. The view is refreshed after a VHDL or Verilog file is saved and
+its context menu has **Open Entity**, **Open Architecture** (**Open Module** for a
+Verilog module), **Set as Top** and **Generate Testbench**. The view is refreshed after a VHDL or Verilog file is saved and
 after the server has analyzed an edit (once its diagnostics change), debounced, and only
 while it is visible.
 
@@ -374,8 +385,8 @@ default). The answer:
 its scheme in `detail` (`for i in 0 to 3`). `unitKind` is `entity`, `component`,
 `configuration` or `module` (Verilog). `location` is the instance's label (a top's entity
 name), `entityLocation` and `architectureLocation` the declarations it binds to.
-`unresolved`, `recursive` and `truncated` are set when true. `entities` lists every VHDL
-entity of the project with whether it is a top, to choose one from; `message` says why
+`unresolved`, `recursive` and `truncated` are set when true. `entities` lists every
+entity and Verilog module of the project with whether it is a top, to choose one from; `message` says why
 `roots` is empty, such as a `top` that is not in the project.
 
 ## Editor settings
@@ -408,8 +419,8 @@ Every editor can override any `vfl.toml` key:
 
 | Editor | Your own `vfl.toml` keys | Generate the config file |
 |--------|--------------------------|--------------------------|
-| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, and `vfl.config` for any other key | **vfl: Generate Project Config (vfl.toml)** |
-| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, and **My settings file (over vfl.toml)** for any key | **Generate project config (vfl.toml)** |
+| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, `vfl.verilog.mode`, `vfl.verilog.include_dirs`, `vfl.verilog.defines`, and `vfl.config` for any other key | **vfl: Generate Project Config (vfl.toml)** |
+| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, **My Verilog mode**, and **My settings file (over vfl.toml)** for any key | **Generate project config (vfl.toml)** |
 | Zed | `lsp.vfl.initialization_options`, as above ([README](../editors/zed/README.md)) | The code action |
 | Neovim | `init_options` in `vim.lsp.config("vfl", { ... })` | The code action |
 | Others | The client's initialization options | The code action |

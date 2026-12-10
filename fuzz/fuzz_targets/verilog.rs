@@ -35,7 +35,15 @@ fuzz_target!(|data: &[u8]| {
             standard,
             defines: &defines,
             include: Some(&include),
+            predefined: None,
         };
+        // The expanded parse must not panic, whatever the macros make.
+        for error in vfl_verilog_syntax::parse_expanded(text, &options).errors() {
+            assert!(
+                usize::from(error.range.end()) <= text.len(),
+                "expanded error out of the text"
+            );
+        }
         let parsed = parse_with(text, &options);
         let root = parsed.syntax();
         assert_eq!(root.to_string(), *text, "round trip ({standard:?})");

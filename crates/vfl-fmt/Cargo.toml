@@ -1,6 +1,6 @@
 [package]
 name = "vfl-fmt"
-description = "Configurable VHDL formatter"
+description = "Configurable VHDL, Verilog and SystemVerilog formatter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

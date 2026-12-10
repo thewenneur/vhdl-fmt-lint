@@ -98,6 +98,18 @@ fn locate(world: &mut World, path: &Path, offset: usize) -> Option<(FileId, Text
     Some((file, TextSize::from(offset as u32)))
 }
 
+/// `offset` as a valid position in the Verilog file at `path`, when it
+/// gets editor features; to call once [`locate`] has found no VHDL file
+/// there.
+fn locate_verilog(world: &World, path: &Path, offset: usize) -> Option<TextSize> {
+    let text = &crate::verilog::file(world, path)?.text;
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    Some(TextSize::from(offset as u32))
+}
+
 /// A name colored by what it resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticToken {
@@ -112,7 +124,7 @@ pub fn semantic_tokens(world: &mut World, path: &Path) -> Vec<SemanticToken> {
     let tokens = match locate(world, path, 0) {
         Some((file, _)) => crate::semantic::tokens(world, file, None),
         None => match crate::verilog::file(world, path) {
-            Some(file) => crate::verilog::tokens(&file.parse.syntax(), None),
+            Some(file) => crate::verilog::file_tokens(world, file, None),
             None => return Vec::new(),
         },
     };
@@ -128,8 +140,13 @@ pub fn semantic_tokens(world: &mut World, path: &Path) -> Vec<SemanticToken> {
 
 /// The hover at byte `offset` of the file at `path`.
 pub fn hover(world: &mut World, path: &Path, offset: usize) -> Option<HoverInfo> {
-    let (file, offset) = locate(world, path, offset)?;
-    let (range, markdown) = crate::handlers::hover_at(world, file, offset)?;
+    let (range, markdown) = match locate(world, path, offset) {
+        Some((file, offset)) => crate::handlers::hover_at(world, file, offset)?,
+        None => {
+            let offset = locate_verilog(world, path, offset)?;
+            crate::verilog::nav::hover_at(world, path, offset)?
+        }
+    };
     Some(HoverInfo {
         range: range.into(),
         markdown,
@@ -139,8 +156,13 @@ pub fn hover(world: &mut World, path: &Path, offset: usize) -> Option<HoverInfo>
 /// The signatures of the subprogram call, or of the port or generic map,
 /// around byte `offset` of the file at `path`.
 pub fn signature_help(world: &mut World, path: &Path, offset: usize) -> Option<SignatureHelp> {
-    let (file, offset) = locate(world, path, offset)?;
-    let help = crate::types::signature_help_at(world, file, offset)?;
+    let help = match locate(world, path, offset) {
+        Some((file, offset)) => crate::types::signature_help_at(world, file, offset)?,
+        None => {
+            let offset = locate_verilog(world, path, offset)?;
+            crate::verilog::nav::assist::signature_help_at(world, path, offset)?
+        }
+    };
     let signatures = help
         .signatures
         .into_iter()
@@ -177,7 +199,19 @@ pub fn signature_help(world: &mut World, path: &Path, offset: usize) -> Option<S
 /// The completions at byte `offset` of the file at `path`: what follows
 /// `prefix.` after a dot, otherwise what is visible there and keywords.
 pub fn completion(world: &mut World, path: &Path, offset: usize) -> Option<Completions> {
-    let (file, offset) = locate(world, path, offset)?;
+    let Some((file, offset)) = locate(world, path, offset) else {
+        let offset = locate_verilog(world, path, offset)?;
+        let found = crate::verilog::nav::assist::completion_at(world, path, offset)?;
+        let items = found.items.into_iter().map(|item| Completion {
+            kind: kind(item.kind),
+            detail: item.detail,
+            label: item.label,
+        });
+        return Some(Completions {
+            start: found.start.into(),
+            items: items.collect(),
+        });
+    };
     let text = world.doc(file).text;
     let before = &text[..usize::from(offset)];
     let start = before
@@ -254,10 +288,37 @@ fn location_in(path: PathBuf, doc: crate::world::Doc, range: vfl_syntax::TextRan
     }
 }
 
+/// `sites`, places the navigation in Verilog files found, as locations.
+fn sites(world: &World, sites: Vec<crate::verilog::nav::Site>) -> Vec<Location> {
+    let found = sites.into_iter().filter_map(|(path, range)| {
+        if let Some(index) = world.project.verilog_index(&path) {
+            let text = &world.project.verilog[index].text;
+            let index = &vfl_syntax::LineIndex::new(text);
+            return Some(location_in(path, crate::world::Doc { text, index }, range));
+        }
+        let file = world.file_id(&path)?;
+        Some(location_in(path, world.doc(file), range))
+    });
+    found.collect()
+}
+
+/// A go-to request at byte `offset` of the Verilog file at `path`.
+fn verilog_goto(
+    world: &World,
+    path: &Path,
+    offset: usize,
+    goto: crate::verilog::nav::Goto,
+) -> Vec<Location> {
+    let Some(offset) = locate_verilog(world, path, offset) else {
+        return Vec::new();
+    };
+    sites(world, crate::verilog::nav::goto(world, path, offset, goto))
+}
+
 /// Where what is named at byte `offset` is declared.
 pub fn definition(world: &mut World, path: &Path, offset: usize) -> Vec<Location> {
     let Some((file, offset)) = locate(world, path, offset) else {
-        return Vec::new();
+        return verilog_goto(world, path, offset, crate::verilog::nav::Goto::Definition);
     };
     crate::handlers::definitions(world, file, offset)
         .into_iter()
@@ -269,16 +330,29 @@ pub fn definition(world: &mut World, path: &Path, offset: usize) -> Vec<Location
 /// its declarations included, in file order.
 pub fn references(world: &mut World, path: &Path, offset: usize) -> Vec<Location> {
     let Some((file, offset)) = locate(world, path, offset) else {
-        return Vec::new();
+        let found = locate_verilog(world, path, offset)
+            .and_then(|offset| crate::verilog::nav::references_at(world, path, offset, true));
+        return sites(world, found.unwrap_or_default());
     };
     let Some((_, symbol)) = crate::refactor::symbol_at(world, file, offset, None) else {
         return Vec::new();
     };
-    crate::refactor::occurrences(world, &symbol, true, None)
+    let mut out: Vec<Location> = crate::refactor::occurrences(world, &symbol, true, None)
         .into_iter()
         .filter(|(f, _, _)| !world.analysis.files()[*f as usize].builtin)
         .filter_map(|(f, range, _)| location(world, f, range))
-        .collect()
+        .collect();
+    // What the Verilog files name of it.
+    if let crate::refactor::Symbol::Decls(ids) = &symbol
+        && !world.project.verilog.is_empty()
+    {
+        for site in sites(world, crate::verilog::nav::sites(world, ids, true)) {
+            if !out.contains(&site) {
+                out.push(site);
+            }
+        }
+    }
+    out
 }
 
 /// Where what is named at byte `offset` is implemented: an entity's
@@ -286,7 +360,12 @@ pub fn references(world: &mut World, path: &Path, offset: usize) -> Vec<Location
 /// body.
 pub fn implementation(world: &mut World, path: &Path, offset: usize) -> Vec<Location> {
     let Some((file, offset)) = locate(world, path, offset) else {
-        return Vec::new();
+        return verilog_goto(
+            world,
+            path,
+            offset,
+            crate::verilog::nav::Goto::Implementation,
+        );
     };
     crate::navigate::implementations(world, file, offset)
         .into_iter()
@@ -298,7 +377,7 @@ pub fn implementation(world: &mut World, path: &Path, offset: usize) -> Vec<Loca
 /// declared.
 pub fn type_definition(world: &mut World, path: &Path, offset: usize) -> Vec<Location> {
     let Some((file, offset)) = locate(world, path, offset) else {
-        return Vec::new();
+        return verilog_goto(world, path, offset, crate::verilog::nav::Goto::Type);
     };
     crate::navigate::type_definitions(world, file, offset)
         .into_iter()
@@ -327,10 +406,51 @@ pub struct Call {
 /// instantiate it and what its architecture instantiates.
 pub fn call_hierarchy(world: &mut World, path: &Path, offset: usize) -> Vec<Call> {
     let Some((file, offset)) = locate(world, path, offset) else {
+        return verilog_calls(world, path, offset);
+    };
+    node_calls(world, crate::hierarchy::nodes_at(world, file, offset))
+}
+
+/// In a Verilog file: for a module or a VHDL entity, the modules and the
+/// architectures that instantiate it and what it instantiates; for a
+/// function or a task, who calls it and what it calls.
+fn verilog_calls(world: &World, path: &Path, offset: usize) -> Vec<Call> {
+    use crate::verilog::nav::assist;
+    let Some(offset) = locate_verilog(world, path, offset) else {
         return Vec::new();
     };
+    let units = assist::units_at(world, path, offset);
+    if !units.is_empty() {
+        return node_calls(world, crate::hierarchy::unit_nodes(world, units));
+    }
+    let Some(routine) = assist::routine_at(world, path, offset) else {
+        return Vec::new();
+    };
+    let verilog = &world.project.verilog;
+    let (home, at) = (&verilog[routine.file].path, routine.name_range.start());
+    let incoming = assist::incoming_calls(world, home, at).into_iter();
+    let outgoing = assist::outgoing_calls(world, home, at).into_iter();
+    let calls = incoming
+        .map(|c| (true, c))
+        .chain(outgoing.map(|c| (false, c)));
+    calls
+        .filter_map(|(incoming, calls)| {
+            let site = (verilog[calls.file].path.clone(), calls.ranges[0]);
+            Some(Call {
+                incoming,
+                name: calls.other.name,
+                detail: calls.other.detail,
+                location: sites(world, vec![site]).pop()?,
+                count: calls.ranges.len(),
+            })
+        })
+        .collect()
+}
+
+/// The calls, or the instantiations, to and from `nodes`.
+fn node_calls(world: &World, nodes: Vec<crate::hierarchy::Node>) -> Vec<Call> {
     let mut out = Vec::new();
-    for node in crate::hierarchy::nodes_at(world, file, offset) {
+    for node in nodes {
         let incoming = crate::hierarchy::incoming_of(world, node);
         let outgoing = crate::hierarchy::outgoing_of(world, node);
         let calls = incoming
@@ -363,11 +483,22 @@ pub fn expand_selection(
     path: &Path,
     range: Range<usize>,
 ) -> Option<Range<usize>> {
-    let (file, start) = locate(world, path, range.start)?;
-    let end = TextSize::from(range.end.min(world.doc(file).text.len()) as u32);
-    let root = world.analysis.files()[file as usize].syntax();
+    let (start, len, ranges) = match locate(world, path, range.start) {
+        Some((file, start)) => {
+            let root = world.analysis.files()[file as usize].syntax();
+            let ranges = crate::navigate::selection_ranges(&root, start);
+            (start, world.doc(file).text.len(), ranges)
+        }
+        None => {
+            let start = locate_verilog(world, path, range.start)?;
+            let file = crate::verilog::file(world, path)?;
+            let ranges = crate::verilog::selection_ranges(&file.parse.syntax(), start);
+            (start, file.text.len(), ranges)
+        }
+    };
+    let end = TextSize::from(range.end.min(len) as u32);
     let selection = vfl_syntax::TextRange::new(start, end.max(start));
-    crate::navigate::selection_ranges(&root, start)
+    ranges
         .into_iter()
         .find(|r| r.contains_range(selection) && *r != selection)
         .map(Into::into)
@@ -406,7 +537,17 @@ pub enum Use {
 /// `offset`, and how each uses it.
 pub fn highlights(world: &mut World, path: &Path, offset: usize) -> Vec<(Range<usize>, Use)> {
     let Some((file, offset)) = locate(world, path, offset) else {
-        return Vec::new();
+        let found = locate_verilog(world, path, offset)
+            .and_then(|offset| crate::verilog::nav::highlights_at(world, path, offset));
+        let used = |access: Option<vfl_lint::verilog_scope::Access>| match access {
+            Some(access) if access.writes() => Use::Write,
+            Some(_) => Use::Read,
+            None => Use::Other,
+        };
+        let found = found.unwrap_or_default().into_iter();
+        return found
+            .map(|(range, access)| (range.into(), used(access)))
+            .collect();
     };
     let Some((_, symbol)) = crate::refactor::symbol_at(world, file, offset, Some(file)) else {
         return Vec::new();
@@ -543,7 +684,7 @@ pub struct ProjectSymbol {
 /// whose name contains `query`, ignoring case.
 pub fn project_symbols(world: &mut World, query: &str) -> Vec<ProjectSymbol> {
     world.refresh();
-    crate::handlers::workspace_decls(world, query)
+    let mut out: Vec<ProjectSymbol> = crate::handlers::workspace_decls(world, query)
         .into_iter()
         .filter_map(|id| {
             let decl = world.analysis.decl(id)?;
@@ -555,7 +696,20 @@ pub fn project_symbols(world: &mut World, query: &str) -> Vec<ProjectSymbol> {
                 location: location(world, decl.file, decl.range)?,
             })
         })
-        .collect()
+        .collect();
+    let left = 1000usize.saturating_sub(out.len());
+    for found in crate::verilog::project_symbols(world, query, left) {
+        let path = world.project.verilog[found.file].path.clone();
+        if let Some(location) = sites(world, vec![(path, found.range)]).pop() {
+            out.push(ProjectSymbol {
+                name: found.name,
+                kind: found.what,
+                container: found.container,
+                location,
+            });
+        }
+    }
+    out
 }
 
 /// The changes to one file.
@@ -574,7 +728,10 @@ pub fn prepare_rename(
     path: &Path,
     offset: usize,
 ) -> Result<Range<usize>, String> {
-    let (file, offset) = locate(world, path, offset).ok_or("this file is not analyzed")?;
+    let Some((file, offset)) = locate(world, path, offset) else {
+        let offset = locate_verilog(world, path, offset).ok_or("this file is not analyzed")?;
+        return Ok(crate::verilog::nav::rename_range(world, path, offset)?.into());
+    };
     Ok(crate::handlers::rename_targets_at(world, file, offset)?
         .0
         .into())
@@ -589,7 +746,15 @@ pub fn rename(
     new_name: &str,
 ) -> Result<Vec<FileEdits>, String> {
     let new_name = new_name.trim();
-    let (file, offset) = locate(world, path, offset).ok_or("this file is not analyzed")?;
+    let Some((file, offset)) = locate(world, path, offset) else {
+        let offset = locate_verilog(world, path, offset).ok_or("this file is not analyzed")?;
+        let edits = crate::verilog::nav::rename_at(world, path, offset, new_name)?;
+        // Every file renamed is one the analysis has, Verilog ones too.
+        let edits = edits
+            .into_iter()
+            .filter_map(|(path, range, text)| Some((world.any_file_id(&path)?, range, text)));
+        return Ok(file_edits(world, edits));
+    };
     let (_, symbol) = crate::handlers::rename_targets_at(world, file, offset)?;
     let edits = crate::handlers::rename_edits(world, &symbol, new_name)?;
     Ok(file_edits(world, edits))
@@ -691,7 +856,6 @@ pub fn fix_all(world: &mut World, path: &Path) -> Option<(String, usize)> {
     let file = world.any_file_id(path)?;
     let text = world.doc(file).text;
     let fixes = crate::handlers::compatible_fixes(
-        text,
         world
             .lint
             .iter()

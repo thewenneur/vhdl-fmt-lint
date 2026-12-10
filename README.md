@@ -1,15 +1,16 @@
 # vhdl-fmt-lint
 
-A fast, fully configurable VHDL formatter, linter and language server, in pure Rust.
+A fast, fully configurable VHDL, Verilog and SystemVerilog formatter, linter and language
+server, in pure Rust.
 
 - **Formatter**: every rule configurable, including column alignment of ports, generics,
   assignments, associations, declarations and comments. Idempotent and token-preserving.
   Formats a whole file, a range of lines, or the line you just typed.
-- **Linter**: 58 rules with autofixes: syntax, name resolution and type checking across the
-  whole project, unused objects, width mismatches, inferred latches, clock domain
-  crossings, design checks (missing or mixed resets, reset polarity, open inputs, `inout`
-  ports used one way, unreachable or stuck state machine states), naming conventions and
-  style. `recommended` and `strict` presets, every rule configurable.
+- **Linter**: nearly 200 rules, many with autofixes: syntax, name resolution and type
+  checking across the whole project, unused objects, width mismatches, inferred latches,
+  clock domain crossings, design checks (missing or mixed resets, reset polarity, open
+  inputs, `inout` ports used one way, unreachable or stuck state machine states), naming
+  conventions and style. `recommended` and `strict` presets, every rule configurable.
 - **FPGA vendor files**: Quartus settings (`.qsf`, `.qip`), SDC and Vivado XDC constraints,
   Vivado Tcl scripts, Microchip Libero and Lattice Radiant physical constraints (`.pdc`,
   `.ldc`), Lattice Diamond preferences (`.lpf`) and Gowin constraints (`.cst`) are linted too: syntax, misspelled commands, options, assignment
@@ -41,22 +42,29 @@ A fast, fully configurable VHDL formatter, linter and language server, in pure R
   [Notepad++](editors/notepadpp/README.md) and [Zed](editors/zed/README.md), and setup for
   [Neovim, Vim, Emacs, Helix, Sublime Text, Kate and JetBrains IDEs](docs/editors.md).
 - **Code generation**: instantiations, component declarations and testbench skeletons from
-  an entity, from the command line (`vfl new`) or the editor.
+  an entity or a Verilog module, in VHDL, Verilog or SystemVerilog, from the command line
+  (`vfl new`) or the editor.
 - **Zero config**: the project root, sources and libraries are discovered from the code.
   No library list to maintain.
 - **VHDL-2008**, **VHDL-93** and **VHDL-2019**.
-- **Verilog and SystemVerilog** (in progress): by default (`[verilog]`
+- **Verilog and SystemVerilog**: by default (`[verilog]`
   `mode = "names"`), VHDL resolves the Verilog modules it instantiates and nothing else
   is done with them; with `mode = "full"`, `vfl check` parses Verilog-1995 to 2005 and
   SystemVerilog-2005 to 2023 files with a lossless, error-tolerant parser that follows
-  `` `ifdef `` branches, `vfl fmt` formats them with the same settings and alignment as
-  VHDL, and `vfl lint` checks them: undeclared and implicit nets, unused and undriven
-  signals, blocking assignments in clocked blocks, latches, incomplete sensitivity lists,
-  missing `default`s, multiple drivers, widths, resets, state machines and instance
-  connections. In the editor they get diagnostics, formatting, an outline, folding and
-  semantic highlighting. In mixed projects, VHDL instantiates Verilog modules like
-  entities: port maps are checked, hover and go to definition cross languages, and the
-  generated documentation and diagrams include the modules.
+  `` `ifdef `` branches, includes and macros, `vfl fmt` formats them with the same
+  settings and alignment as VHDL, and `vfl lint` checks them: undeclared and implicit
+  nets, unused and undriven signals, blocking assignments in clocked blocks, latches,
+  incomplete sensitivity lists, missing `default`s, multiple drivers, widths, resets,
+  state machines, clock domain crossings, instance connections, missing includes and
+  undefined macros, and naming conventions. In the editor they get diagnostics with quick
+  fixes, formatting, an outline, folding, semantic highlighting, hover, completion,
+  signature help, inlay hints, go to definition, find references, rename and the call
+  and design hierarchies. In mixed projects, VHDL instantiates Verilog modules like
+  entities and Verilog instantiates VHDL entities: port maps are checked, hover, go to
+  definition, references and rename cross languages, and the generated documentation,
+  specifications and diagrams include the modules. The synthesizable subset is what is
+  checked: classes, covergroups, properties, sequences and constraints are read and left
+  alone. See [examples/mixed](examples/mixed/README.md) for a VHDL design with a SystemVerilog block.
 
 Status: early development; see the [changelog](CHANGELOG.md) for what each release brings.
 
@@ -117,9 +125,9 @@ The extension ([editors/vscode](editors/vscode/README.md)) runs `vfl lsp`. When 
 release's `SHA256SUMS`), so installing `vfl` first (above) is optional. It updates itself
 from later releases (`vfl.update.automatic`). Then:
 
-1. Download `vfl-0.19.0.vsix` from the
+1. Download `vfl-0.20.0.vsix` from the
    [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest).
-2. Install it with `code --install-extension vfl-0.19.0.vsix`, or in VS Code with
+2. Install it with `code --install-extension vfl-0.20.0.vsix`, or in VS Code with
    **Extensions > ... > Install from VSIX...**.
 3. Open a folder with VHDL files. If `vfl` is not on the `PATH` or in `~/.cargo/bin`, set
    `vfl.server.path` to it, or accept the download.
@@ -131,7 +139,7 @@ To build the `.vsix` yourself: `cd editors/vscode && npm ci && npm run package`.
 The plugin ([editors/notepadpp](editors/notepadpp/README.md)) has the formatter, the linter
 and the editor features of the language server (types on hover, parameter hints, completion,
 quick fixes, go to definition, references, rename, symbols) built in, so it does not need
-`vfl` installed. Download `vfl_npp-v0.19.0-x64.zip` (`-x86.zip` for 32-bit Notepad++,
+`vfl` installed. Download `vfl_npp-v0.20.0-x64.zip` (`-x86.zip` for 32-bit Notepad++,
 `-arm64.zip` for ARM64) from the
 [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest), close Notepad++,
 unzip it into the `plugins` folder of its install directory (usually
@@ -161,7 +169,7 @@ vim.lsp.enable("vfl")
 ```sh
 vfl project            # show the root, the sources and why each is in its library
 vfl config show        # show the effective configuration and where it came from
-vfl check [paths]      # report syntax errors
+vfl check [paths]      # report syntax errors (Verilog files: with [verilog] mode = "full")
 vfl fmt [--check] ...  # format in place, or list the files that would change
 vfl fmt -              # format standard input to standard output
 vfl fmt --lines 10:20 f.vhd  # format only those lines (and the statements around them)
@@ -172,6 +180,7 @@ vfl spec [-o dir]      # write the design specification, with its requirements
 vfl schema block top   # draw one diagram: block, fsm, dataflow, combinational, ...
 vfl new tb counter     # write counter_tb.vhd, a testbench for entity counter
 vfl new instance counter     # print an instantiation (also: component, component-instance)
+vfl new component fifo       # the same from a Verilog module; --lang verilog|sv writes Verilog
 vfl lsp                # language server over stdio
 ```
 

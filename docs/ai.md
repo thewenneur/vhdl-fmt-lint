@@ -21,8 +21,8 @@ it at this file, or copy it into the project's `AGENTS.md`, `CLAUDE.md` or a ski
 |---------|-----------|
 | `vfl config show [PATH]` | The effective configuration for a file or directory, every key with its value, and the config files it came from (`# from ...` lines). Fails with the bad key and the valid ones when a config is invalid. |
 | `vfl project [PATH]` | The project root and why (`(Config)`, `(Vcs)`, ...), the VHDL standard, every source file, its library and the reason for it. |
-| `vfl rules` | Every lint rule with its level in `recommended` and `strict`, whether it has a fix, and a summary. |
-| `vfl rules --explain RULE` | One rule in full: what it reports, its options and its fix. Read it before setting options. |
+| `vfl rules` | Every lint rule with its level in `recommended` and `strict`, whether it has a fix, whether Verilog files get it, and a summary. |
+| `vfl rules --explain RULE` | One rule in full: what it reports, what it reports in Verilog files (or that it is VHDL only), its options and its fix. Read it before setting options. |
 | `vfl lint [PATH]` | The findings with the current config. `--output-format json` for machine-readable output. |
 | `vfl fmt --check [PATH]` | Which files the formatter would change, without writing them; `--diff` shows how. |
 
@@ -79,8 +79,17 @@ Run them from the project directory. They need no network and change no file.
 | A naming convention | `[lint.rules]` `"naming/signal" = { prefix = "s_", case = "snake" }`; see `vfl rules --explain naming/signal` |
 | Silence a rule in some files | `[[lint.waiver]]` with `files`, `rules` and a `reason` |
 | Adopt vfl on a codebase with many findings | `vfl lint --write-baseline vfl-baseline.json`, then `[lint]` `baseline = "vfl-baseline.json"` |
-| Lint Verilog/SystemVerilog too | `[verilog]` `mode = "full"` |
+| Check, format and lint Verilog/SystemVerilog too | `[verilog]` `mode = "full"` (the default, `"names"`, reads them only for the modules VHDL instantiates) |
 | Ignore Verilog entirely | `[verilog]` `mode = "off"` |
+| `` `include `` files in other directories | `[verilog]` `include_dirs = ["include", "../shared/include"]`, relative to the project root |
+| Macros the simulator or synthesis defines | `[verilog]` `defines = ["SYNTHESIS", "WIDTH=8"]` |
+| Macros from a file compiled first | `[verilog]` `define_files = ["rtl/defines.vh"]` |
+| `.v` files written in SystemVerilog | `[verilog]` `standard = "1800-2017"` |
+| Other Verilog file extensions | `[verilog]` `extensions = ["v", "vh", "vp"]`, `sv_extensions = ["sv", "svh", "svp"]` (the full lists) |
+| Verilog-2001, SystemVerilog-2012 | `[verilog]` `standard = "1364-2001"`, `sv_standard = "1800-2012"` |
+| Verilog naming conventions | `[lint.rules]` `"naming/module" = { case = "snake" }`, `"naming/parameter" = { case = "upper" }`, `"naming/task" = { prefix = "do_" }` |
+| `begin` on its own line, `else` after `end` | `[format.verilog]` `begin`, `else` |
+| Honour `// verilator lint_off` comments | `[verilog]` `verilator_pragmas = true` |
 | Testbench names, clock period | `[generate]` `testbench_name`, `clock_period`, ... |
 | Documentation output | `[doc]` `out_dir`, `format`, `title`; `[doc.diagrams]` to pick diagrams |
 | Share one config across repositories | `extends = "../shared/vfl.toml"` at the top |
@@ -157,6 +166,43 @@ reason = "spare signals kept for the next board revision"
 
 To keep vendor files out of the formatter as well, use `[project]` `exclude` instead: excluded
 files are skipped by every command, so nothing in them is checked or formatted.
+
+### A project with Verilog or SystemVerilog
+
+Look first: `vfl project` lists the Verilog sources, and the include directories and macros
+the tool files of the project already give (`.f` lists, FuseSoC, Vivado, Quartus, VUnit,
+hdlmake, Questa), which need no key. Write `include_dirs` and `defines` only for what
+`vfl lint` still reports as `verilog/missing-include` or `verilog/undefined-macro`.
+
+```toml
+root = true
+
+[verilog]
+mode = "full"                    # check, format and lint .v and .sv files
+include_dirs = ["include"]       # for `include "defs.svh"
+defines = ["SYNTHESIS", "WIDTH=8"]
+
+[lint.rules]
+"verilog/default-nettype" = "warn"            # off in "recommended"
+"naming/module" = { case = "snake" }          # modules, interfaces and programs
+"naming/parameter" = { case = "upper" }
+"naming/task" = { prefix = "do_" }
+```
+
+- Without `mode = "full"`, nothing in the Verilog files is reported or formatted, whatever
+  the rules say. `vfl check`, `vfl lint` and `vfl fmt` say that they skip a Verilog file
+  only when one is named on the command line (`vfl lint rtl/fifo.v`): run on a directory,
+  they pass over the Verilog files without a word.
+- A macro defined in one file and used in another (a `defines.vh` compiled first) needs
+  `define_files = ["rtl/defines.vh"]`: each file is read on its own.
+- `vfl rules` has a `verilog` column, and `vfl rules --explain RULE` says what a rule
+  reports in Verilog files. A `localparam` follows `naming/constant`, a net or a variable
+  of a module `naming/signal`, a port `naming/port`.
+- In the source, the suppression comments are `// vfl-ignore rule` and
+  `// vfl-ignore-file rule`, and `// vfl: off` / `// vfl: on` for the formatter.
+- Classes, covergroups, properties, sequences and constraints are read and not checked.
+
+[examples/mixed](../examples/mixed/README.md) is such a project, with a VHDL top.
 
 ### Two projects in one repository
 

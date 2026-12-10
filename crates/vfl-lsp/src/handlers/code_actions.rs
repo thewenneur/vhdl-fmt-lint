@@ -68,7 +68,7 @@ pub(super) fn code_actions(
             .filter(|f| f.safe)
             .collect();
         if !fixes.is_empty() {
-            let kept = compatible_fixes(doc.text, fixes);
+            let kept = compatible_fixes(fixes);
             let edits = kept
                 .iter()
                 .flat_map(|f| &f.edits)
@@ -81,8 +81,12 @@ pub(super) fn code_actions(
             }));
         }
     }
-    if world.is_vhdl(file) && wants(&CodeActionKind::new(crate::generate::TESTBENCH_KIND)) {
-        out.extend(crate::generate::code_actions(world, file, start, end));
+    if wants(&CodeActionKind::new(crate::generate::TESTBENCH_KIND)) {
+        out.extend(if world.is_vhdl(file) {
+            crate::generate::code_actions(world, file, start, end)
+        } else {
+            crate::generate::verilog_code_actions(world, file, start, end)
+        });
     }
     let fixture = CodeActionKind::new(crate::generate::FIXTURE_KIND);
     if world.is_vhdl(file) && wants(&fixture) {
@@ -194,16 +198,19 @@ pub(super) fn resolve_associate(
 /// The fixes that can be applied together, in order: edits must not
 /// overlap, so keep the ones `apply_fixes` keeps.
 pub(crate) fn compatible_fixes<'a>(
-    text: &str,
     fixes: impl IntoIterator<Item = &'a vfl_lint::Fix>,
 ) -> Vec<&'a vfl_lint::Fix> {
+    // Compared range by range: applying the fixes kept so far to the
+    // text for each one took seconds on a file with thousands of them.
     let mut kept: Vec<&vfl_lint::Fix> = Vec::new();
+    let mut taken: Vec<TextRange> = Vec::new();
     for fix in fixes {
-        let mut trial = kept.clone();
-        trial.push(fix);
-        if vfl_lint::apply_fixes(text, trial.iter().copied()).1 == trial.len() {
-            kept.push(fix);
+        let clash = |e: &vfl_lint::Edit| taken.iter().any(|t| vfl_lint::edits_overlap(*t, e.range));
+        if fix.edits.is_empty() || fix.edits.iter().any(clash) {
+            continue;
         }
+        taken.extend(fix.edits.iter().map(|e| e.range));
+        kept.push(fix);
     }
     kept
 }

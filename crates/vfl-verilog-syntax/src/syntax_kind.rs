@@ -683,6 +683,12 @@ impl SyntaxKind {
             .map(|(kind, _)| kind)
     }
 
+    /// The reserved words as of `std`, as they are written.
+    pub fn keywords(std: Standard) -> impl Iterator<Item = &'static str> {
+        let known = Self::KEYWORDS.iter().filter(move |k| k.2 <= std);
+        known.map(|(text, _, _)| *text)
+    }
+
     /// The source spelling of a keyword or delimiter, for messages.
     pub fn text(self) -> Option<&'static str> {
         use SyntaxKind::*;
@@ -836,5 +842,9 @@ mod tests {
         );
         assert_eq!(SyntaxKind::keyword("generate", Standard::Verilog1995), None);
         assert_eq!(SyntaxKind::keyword("Module", Standard::Sv2017), None);
+        let keywords = |std| SyntaxKind::keywords(std).collect::<Vec<_>>();
+        assert!(keywords(Standard::Sv2017).contains(&"logic"));
+        assert!(!keywords(Standard::Verilog2005).contains(&"logic"));
+        assert!(keywords(Standard::Verilog2005).contains(&"module"));
     }
 }

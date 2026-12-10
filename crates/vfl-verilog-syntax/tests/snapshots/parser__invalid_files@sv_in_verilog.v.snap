@@ -1,0 +1,85 @@
+---
+source: crates/vfl-verilog-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-verilog-syntax/tests/data/err/sv_in_verilog.v
+---
+SOURCE_FILE@0..121
+  MODULE_DECL@0..120
+    MODULE_KW@0..6 "module"
+    WHITESPACE@6..7 " "
+    NAME@7..14
+      IDENT@7..14 "sv_in_v"
+    PORT_LIST@14..53
+      LPAREN@14..15 "("
+      PORT@15..30
+        INPUT_KW@15..20 "input"
+        WHITESPACE@20..21 " "
+        DATA_TYPE@21..26
+          NAME_REF@21..26
+            IDENT@21..26 "logic"
+        WHITESPACE@26..27 " "
+        NAME@27..30
+          IDENT@27..30 "clk"
+      COMMA@30..31 ","
+      WHITESPACE@31..32 " "
+      PORT@32..52
+        OUTPUT_KW@32..38 "output"
+        WHITESPACE@38..39 " "
+        DATA_TYPE@39..50
+          NAME_REF@39..44
+            IDENT@39..44 "logic"
+          WHITESPACE@44..45 " "
+          DIMENSION@45..50
+            LBRACKET@45..46 "["
+            LITERAL@46..47
+              INT_NUMBER@46..47 "3"
+            COLON@47..48 ":"
+            LITERAL@48..49
+              INT_NUMBER@48..49 "0"
+            RBRACKET@49..50 "]"
+        WHITESPACE@50..51 " "
+        NAME@51..52
+          IDENT@51..52 "q"
+      RPAREN@52..53 ")"
+    SEMI@53..54 ";"
+    WHITESPACE@54..57 "\n  "
+    ERROR@57..93
+      IDENT@57..66 "always_ff"
+      WHITESPACE@66..67 " "
+      AT@67..68 "@"
+      LPAREN@68..69 "("
+      POSEDGE_KW@69..76 "posedge"
+      WHITESPACE@76..77 " "
+      IDENT@77..80 "clk"
+      RPAREN@80..81 ")"
+      WHITESPACE@81..82 " "
+      IDENT@82..83 "q"
+      WHITESPACE@83..84 " "
+      LTE@84..86 "<="
+      WHITESPACE@86..87 " "
+      IDENT@87..88 "q"
+      WHITESPACE@88..89 " "
+      PLUS@89..90 "+"
+      WHITESPACE@90..91 " "
+      INT_NUMBER@91..92 "1"
+      SEMI@92..93 ";"
+    WHITESPACE@93..96 "\n  "
+    DATA_DECL@96..107
+      DATA_TYPE@96..103
+        NAME_REF@96..103
+          IDENT@96..103 "typedef"
+      WHITESPACE@103..104 " "
+      DECLARATOR@104..107
+        NAME@104..107
+          IDENT@104..107 "int"
+    WHITESPACE@107..108 " "
+    ERROR@108..110
+      IDENT@108..109 "t"
+      SEMI@109..110 ";"
+    WHITESPACE@110..111 "\n"
+    ENDMODULE_KW@111..120 "endmodule"
+  WHITESPACE@120..121 "\n"
+
+errors:
+  54..54: expected item, found `always_ff`; `always_ff` is a SystemVerilog keyword and this file is read as Verilog (IEEE 1364-2005): name it `.sv`, or set `standard` under `[verilog]`
+  107..107: expected `;`, found `t`

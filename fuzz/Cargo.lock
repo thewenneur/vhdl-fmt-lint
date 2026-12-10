@@ -756,7 +756,7 @@ checksum = "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be"
 
 [[package]]
 name = "vfl-config"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-fmt"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "rowan",
  "similar",
@@ -797,18 +797,19 @@ dependencies = [
 
 [[package]]
 name = "vfl-gen"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "regex",
  "rowan",
  "vfl-config",
  "vfl-fmt",
  "vfl-syntax",
+ "vfl-verilog-syntax",
 ]
 
 [[package]]
 name = "vfl-lint"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "globset",
  "rayon",
@@ -828,11 +829,12 @@ dependencies = [
 
 [[package]]
 name = "vfl-lsp"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "lsp-server",
  "lsp-types",
+ "regex",
  "rowan",
  "rustc-hash",
  "serde",
@@ -851,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-project"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "globset",
  "ignore",
@@ -869,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-sema"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "rayon",
  "rowan",
@@ -880,14 +882,14 @@ dependencies = [
 
 [[package]]
 name = "vfl-syntax"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "vfl-vendor"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "rustc-hash",
  "vfl-syntax",
@@ -895,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-verilog-syntax"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "rowan",
  "rustc-hash",

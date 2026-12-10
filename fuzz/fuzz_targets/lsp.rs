@@ -22,10 +22,16 @@ fn requests(world: &mut World, uri: &Url, at: Position) {
     let end = Position::new(at.line + 1, 0);
     let range = json!({ "start": at, "end": end });
     let options = json!({ "tabSize": 2, "insertSpaces": true });
-    let calls: [(&str, Value); 15] = [
+    let calls: [(&str, Value); 18] = [
         ("textDocument/hover", pos.clone()),
         ("textDocument/completion", pos.clone()),
         ("textDocument/signatureHelp", pos.clone()),
+        ("textDocument/prepareCallHierarchy", pos.clone()),
+        (
+            "textDocument/inlayHint",
+            json!({ "textDocument": doc, "range": range }),
+        ),
+        ("textDocument/codeLens", json!({ "textDocument": doc })),
         ("textDocument/definition", pos.clone()),
         ("textDocument/documentHighlight", pos.clone()),
         ("textDocument/prepareRename", pos.clone()),

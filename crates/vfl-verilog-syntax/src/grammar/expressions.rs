@@ -3,7 +3,7 @@
 use super::is_compound_assign;
 use super::types::TYPE_KEYWORDS;
 use crate::SyntaxKind::{self, *};
-use crate::parser::{Parser, TokenSet};
+use crate::parser::{MAX_ELSE_IF, Parser, TokenSet};
 
 /// Unary operators.
 const UNARY_OPS: TokenSet = TokenSet::new(&[
@@ -47,6 +47,13 @@ fn binary_bp(kind: SyntaxKind) -> Option<(u8, u8)> {
 const CONDITIONAL_BP: u8 = 3;
 const INSIDE_BP: u8 = 16;
 
+/// How many binary operators in a row nest to the left, one level of the
+/// tree each. The operators and operands after them are kept in one node,
+/// so that an expression of thousands of terms (a macro that repeats
+/// itself can make one from a few lines) does not make a tree too deep to
+/// walk.
+const MAX_CHAIN: u32 = 256;
+
 impl Parser<'_> {
     pub(crate) fn expr(&mut self) {
         self.expr_bp(0);
@@ -59,16 +66,46 @@ impl Parser<'_> {
     fn expr_bp_inner(&mut self, min_bp: u8) {
         let checkpoint = self.checkpoint();
         self.unary_expr();
+        // Binary operators since the last node was closed.
+        let mut chain = 0;
         loop {
             let op = self.current();
+            let binary = binary_bp(op);
+            // The operands past `MAX_CHAIN` make one node.
+            if chain >= MAX_CHAIN && binary.is_none_or(|(left, _)| left < min_bp) {
+                self.start_at(checkpoint, BINARY_EXPR);
+                self.finish_node();
+                chain = 0;
+            }
             if op == QUESTION {
                 if CONDITIONAL_BP < min_bp {
                     break;
                 }
-                self.bump();
-                self.expr_bp(0);
-                self.expect(COLON);
-                self.expr_bp(CONDITIONAL_BP);
+                // `a ? b : c ? d : e` nests to the right, one level a
+                // condition: a long chain (a priority mux) is parsed in a
+                // loop, and does not count as nesting.
+                let mut starts = Vec::new();
+                loop {
+                    self.bump();
+                    self.expr_bp(0);
+                    self.expect(COLON);
+                    if self.links >= MAX_ELSE_IF {
+                        self.expr_bp(CONDITIONAL_BP);
+                        break;
+                    }
+                    let otherwise = self.checkpoint();
+                    self.expr_bp(CONDITIONAL_BP + 1);
+                    if !self.at(QUESTION) {
+                        break;
+                    }
+                    starts.push(otherwise);
+                    self.links += 1;
+                }
+                self.links -= starts.len() as u32;
+                for start in starts.into_iter().rev() {
+                    self.start_at(start, CONDITIONAL_EXPR);
+                    self.finish_node();
+                }
                 self.start_at(checkpoint, CONDITIONAL_EXPR);
                 self.finish_node();
                 continue;
@@ -81,6 +118,14 @@ impl Parser<'_> {
                 self.pattern();
                 self.start_at(checkpoint, MATCHES_EXPR);
                 self.finish_node();
+                // `x matches p &&& cond`: a condition on what the pattern
+                // binds.
+                while self.at(AMP3) {
+                    self.bump();
+                    self.expr_bp(CONDITIONAL_BP + 1);
+                    self.start_at(checkpoint, BINARY_EXPR);
+                    self.finish_node();
+                }
                 continue;
             }
             if op == INSIDE_KW || op == DIST_KW {
@@ -93,7 +138,7 @@ impl Parser<'_> {
                 self.finish_node();
                 continue;
             }
-            let Some((left, right)) = binary_bp(op) else {
+            let Some((left, right)) = binary else {
                 break;
             };
             if left < min_bp {
@@ -101,8 +146,11 @@ impl Parser<'_> {
             }
             self.bump();
             self.expr_bp(right);
-            self.start_at(checkpoint, BINARY_EXPR);
-            self.finish_node();
+            chain += 1;
+            if chain < MAX_CHAIN {
+                self.start_at(checkpoint, BINARY_EXPR);
+                self.finish_node();
+            }
         }
     }
 
@@ -130,8 +178,15 @@ impl Parser<'_> {
         match self.current() {
             INT_NUMBER | BASED_NUMBER | REAL_NUMBER | TIME_LITERAL | UNBASED_UNSIZED
             | STRING_LITERAL | NULL_KW | DOLLAR => {
+                // `` 8'h`VALUE ``: the digits come from a macro.
+                let digits = self.at(BASED_NUMBER)
+                    && crate::lexer::lacks_digits(self.nth_text(0))
+                    && matches!(self.nth(1), MACRO_REF | MACRO_CALL);
                 self.start(LITERAL);
                 self.bump();
+                if digits {
+                    self.bump_name_token();
+                }
                 self.finish_node();
                 false
             }
@@ -142,6 +197,13 @@ impl Parser<'_> {
             MACRO_REF | MACRO_CALL => {
                 self.start(MACRO_EXPR);
                 self.bump_name_token();
+                // `` `WIDTH'd1 ``: the macro is the size of the number.
+                // `` `EACH(x) 1 ``: it holds the operator before the
+                // number, which no statement starts with.
+                let sized = self.at(BASED_NUMBER) && self.nth_text(0).starts_with('\'');
+                if sized || matches!(self.current(), INT_NUMBER | REAL_NUMBER | BASED_NUMBER) {
+                    self.bump();
+                }
                 self.finish_node();
                 // `` `F(x) `` may itself expand to a name: allow calls.
                 true

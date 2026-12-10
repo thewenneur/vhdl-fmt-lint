@@ -2,7 +2,7 @@
   "name": "vfl",
   "displayName": "vfl: VHDL and Verilog formatter and linter",
   "description": "Formatting, linting, navigation and syntax highlighting for VHDL, Verilog and SystemVerilog, powered by the vfl language server.",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "publisher": "thewenneur",
   "license": "MIT OR Apache-2.0",
   "icon": "images/icon.png",
@@ -177,6 +177,14 @@
       {
         "language": "vhdl",
         "path": "./snippets/vhdl.json"
+      },
+      {
+        "language": "verilog",
+        "path": "./snippets/verilog.json"
+      },
+      {
+        "language": "systemverilog",
+        "path": "./snippets/systemverilog.json"
       }
     ],
     "tomlValidation": [
@@ -185,7 +193,7 @@
           "vfl.toml",
           ".vfl.toml"
         ],
-        "url": "https://raw.githubusercontent.com/thewenneur/vhdl-fmt-lint/v0.19.0/editors/vscode/schemas/vfl.schema.json"
+        "url": "https://raw.githubusercontent.com/thewenneur/vhdl-fmt-lint/v0.20.0/editors/vscode/schemas/vfl.schema.json"
       }
     ],
     "semanticTokenTypes": [
@@ -463,11 +471,53 @@
           "scope": "window",
           "markdownDescription": "Your own lint preset, over the project's `vfl.toml` (not set by default). Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. **vfl: Generate Project Config (vfl.toml)** writes the settings in effect to `vfl.toml`."
         },
+        "vfl.verilog.mode": {
+          "type": "string",
+          "enum": [
+            "",
+            "off",
+            "names",
+            "full"
+          ],
+          "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
+            "Verilog and SystemVerilog files are ignored.",
+            "They are read only for the modules that VHDL instantiates: nothing in them is reported or formatted.",
+            "Everything: syntax errors, lint findings, formatting, the outline and code generation in Verilog and SystemVerilog files too."
+          ],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Your own `mode` (under `[verilog]` in `vfl.toml`), over the project's: how much of vfl works on Verilog and SystemVerilog files. vfl's default: `\"names\"`, so a `.v` or `.sv` file is only highlighted until this, or `vfl.toml`, says `\"full\"`. Not set by default: the project's `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`."
+        },
+        "vfl.verilog.include_dirs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null,
+          "scope": "window",
+          "markdownDescription": "Your own `include_dirs` (under `[verilog]` in `vfl.toml`), over the project's: directories, relative to the project root, searched for `` `include `` files. Not set by default: the project's `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`."
+        },
+        "vfl.verilog.defines": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null,
+          "scope": "window",
+          "markdownDescription": "Your own `defines` (under `[verilog]` in `vfl.toml`), over the project's: macros defined before every file, as `\"NAME\"` or `\"NAME=value\"`. Not set by default: the project's `vfl.toml` decides. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`."
+        },
         "vfl.config": {
           "type": "object",
           "default": {},
           "scope": "window",
-          "markdownDescription": "Your own `vfl.toml` keys, over the project's: any key, as in `vfl.toml` but in JSON, such as `{ \"lint\": { \"rules\": { \"style/line-length\": { \"level\": \"warning\", \"max\": 100 } } } }`. The settings `vfl.lint.preset` and `vfl.format.*` win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. An invalid value is reported, and your settings stay as they were."
+          "markdownDescription": "Your own `vfl.toml` keys, over the project's: any key, as in `vfl.toml` but in JSON, such as `{ \"lint\": { \"rules\": { \"style/line-length\": { \"level\": \"warn\", \"max\": 100 } } } }`. The settings `vfl.lint.preset`, `vfl.verilog.*` and `vfl.format.*` win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. An invalid value is reported, and your settings stay as they were."
         },
         "vfl.format.style": {
           "type": "string",
@@ -760,6 +810,42 @@
           "default": "",
           "scope": "window",
           "markdownDescription": "Your own `line_ending` (under `[format]` in `vfl.toml`), over the project's. `\"auto\"` keeps the line endings the file uses (LF for new files), `\"lf\"` or `\"crlf\"` converts. vfl's default: `\"auto\"`. Not set by default: the project's `vfl.toml` decides."
+        },
+        "vfl.format.verilog.begin": {
+          "type": "string",
+          "enum": [
+            "",
+            "preserve",
+            "same-line",
+            "own-line"
+          ],
+          "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
+            "",
+            "",
+            ""
+          ],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Your own `verilog.begin` (under `[format]` in `vfl.toml`), over the project's. Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `\"same-line\"` (`if (x) begin`), `\"own-line\"` (on the next line, under the `if`) or `\"preserve\"` (where it is written). vfl's default: `\"preserve\"`. Not set by default: the project's `vfl.toml` decides."
+        },
+        "vfl.format.verilog.else": {
+          "type": "string",
+          "enum": [
+            "",
+            "preserve",
+            "same-line",
+            "own-line"
+          ],
+          "enumDescriptions": [
+            "Not set: the project's `vfl.toml` decides.",
+            "",
+            "",
+            ""
+          ],
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Your own `verilog.else` (under `[format]` in `vfl.toml`), over the project's. Where an `else` that follows `end` goes: `\"same-line\"` (`end else`), `\"own-line\"` or `\"preserve\"`. vfl's default: `\"preserve\"`. Not set by default: the project's `vfl.toml` decides."
         },
         "vfl.format.align.port_colon": {
           "type": "boolean",
@@ -1275,13 +1361,13 @@
           "type": "string",
           "default": "",
           "scope": "window",
-          "markdownDescription": "The top entity of the **VHDL Hierarchy** view, as `name` or `library.name`. Empty: every entity no other entity instantiates. **Select Top Entity** in the view sets it for the workspace."
+          "markdownDescription": "The top entity or Verilog module of the **Design Hierarchy** view, as `name` or `library.name`. Empty: every entity or module nothing else instantiates. **Select Top Entity** in the view sets it for the workspace."
         },
         "vfl.hierarchy.testbenches": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "markdownDescription": "Without `#vfl.hierarchy.top#`, start the **VHDL Hierarchy** view from testbenches (entities without ports) too. Off, it starts from what they test."
+          "markdownDescription": "Without `#vfl.hierarchy.top#`, start the **Design Hierarchy** view from testbenches (entities without ports) too. Off, it starts from what they test."
         },
         "vfl.inlayHints.ports": {
           "type": "boolean",
@@ -1366,7 +1452,7 @@
         "command": "vfl.insertInstance",
         "title": "Insert Entity Instantiation...",
         "category": "vfl",
-        "enablement": "editorLangId == vhdl"
+        "enablement": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
       },
       {
         "command": "vfl.insertComponentInstance",
@@ -1430,6 +1516,11 @@
         "category": "vfl"
       },
       {
+        "command": "vfl.hierarchy.openModule",
+        "title": "Open Module",
+        "category": "vfl"
+      },
+      {
         "command": "vfl.hierarchy.openArchitecture",
         "title": "Open Architecture",
         "category": "vfl"
@@ -1452,7 +1543,7 @@
         },
         {
           "command": "vfl.insertInstance",
-          "when": "editorLangId == vhdl"
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
         },
         {
           "command": "vfl.insertComponentInstance",
@@ -1464,7 +1555,7 @@
         },
         {
           "command": "vfl.showDiagrams",
-          "when": "editorLangId == vhdl"
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
         },
         {
           "command": "vfl.hierarchy.setTop",
@@ -1472,6 +1563,10 @@
         },
         {
           "command": "vfl.hierarchy.openEntity",
+          "when": "false"
+        },
+        {
+          "command": "vfl.hierarchy.openModule",
           "when": "false"
         },
         {
@@ -1494,17 +1589,17 @@
       "editor/context": [
         {
           "command": "vfl.insertInstance",
-          "when": "editorLangId == vhdl",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "1_modification@10"
         },
         {
           "command": "vfl.generateTestbench",
-          "when": "editorLangId == vhdl",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "1_modification@11"
         },
         {
           "command": "vfl.showDiagrams",
-          "when": "editorLangId == vhdl",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "1_modification@12"
         },
         {
@@ -1516,24 +1611,24 @@
       "editor/title": [
         {
           "command": "vfl.showDiagrams",
-          "when": "resourceLangId == vhdl && resourceScheme == file",
+          "when": "resourceLangId =~ /^(vhdl|verilog|systemverilog)$/ && resourceScheme == file",
           "group": "navigation"
         }
       ],
       "explorer/context": [
         {
           "command": "vfl.generateDocs",
-          "when": "explorerResourceIsFolder || resourceLangId == vhdl",
+          "when": "explorerResourceIsFolder || resourceLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "7_modification@50"
         },
         {
           "command": "vfl.showDiagrams",
-          "when": "resourceLangId == vhdl",
+          "when": "resourceLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "7_modification@51"
         },
         {
           "command": "vfl.generateSpec",
-          "when": "explorerResourceIsFolder || resourceLangId == vhdl",
+          "when": "explorerResourceIsFolder || resourceLangId =~ /^(vhdl|verilog|systemverilog)$/",
           "group": "7_modification@52"
         }
       ],
@@ -1556,18 +1651,23 @@
           "group": "navigation@1"
         },
         {
+          "command": "vfl.hierarchy.openModule",
+          "when": "view == vfl.hierarchy && viewItem == module",
+          "group": "navigation@1"
+        },
+        {
           "command": "vfl.hierarchy.openArchitecture",
           "when": "view == vfl.hierarchy && viewItem == entity",
           "group": "navigation@2"
         },
         {
           "command": "vfl.hierarchy.setTop",
-          "when": "view == vfl.hierarchy && viewItem == entity",
+          "when": "view == vfl.hierarchy && viewItem =~ /^(entity|module)$/",
           "group": "2_top@1"
         },
         {
           "command": "vfl.hierarchy.generateTestbench",
-          "when": "view == vfl.hierarchy && viewItem == entity",
+          "when": "view == vfl.hierarchy && viewItem =~ /^(entity|module)$/",
           "group": "3_generate@1"
         }
       ]
@@ -1576,7 +1676,7 @@
       "explorer": [
         {
           "id": "vfl.hierarchy",
-          "name": "VHDL Hierarchy",
+          "name": "Design Hierarchy",
           "when": "vfl.active",
           "icon": "$(type-hierarchy)",
           "contextualTitle": "vfl"

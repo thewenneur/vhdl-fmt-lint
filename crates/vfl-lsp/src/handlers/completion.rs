@@ -255,7 +255,35 @@ pub(super) fn completion(
     params: CompletionParams,
 ) -> Option<CompletionResponse> {
     let position = &params.text_document_position;
-    let file = file_of(world, &position.text_document.uri)?;
+    // The character that asked, when one did: `:`, `` ` `` and `$` do for
+    // Verilog files only, and `:` after another one (`pkg::`).
+    let typed = params
+        .context
+        .as_ref()
+        .and_then(|c| c.trigger_character.as_deref());
+    let Some(file) = file_of(world, &position.text_document.uri) else {
+        let (path, lines) = crate::verilog::document(world, &position.text_document.uri)?;
+        let offset = lines.doc().offset(position.position);
+        let before = lines.doc().text.get(..usize::from(offset));
+        if typed == Some(":") && !before.is_some_and(|b| b.ends_with("::")) {
+            return None;
+        }
+        let found = crate::verilog::nav::assist::completion_at(world, &path, offset)?;
+        let items = found.items.into_iter().map(|item| CompletionItem {
+            label: item.label,
+            kind: Some(item.kind),
+            detail: Some(item.detail).filter(|d| !d.is_empty()),
+            insert_text: item.insert,
+            ..Default::default()
+        });
+        return Some(CompletionResponse::List(lsp_types::CompletionList {
+            is_incomplete: found.incomplete,
+            items: items.collect(),
+        }));
+    };
+    if typed.is_some_and(|c| c != ".") {
+        return None;
+    }
     let offset = world.doc(file).offset(position.position);
     Some(CompletionResponse::Array(completion_at(
         world, file, offset,

@@ -138,7 +138,7 @@ pub fn domains(design: &Design, entity: usize, arch: usize) -> Option<Domains> {
             title: p
                 .label
                 .clone()
-                .unwrap_or_else(|| format!("process @{}", p.line)),
+                .unwrap_or_else(|| format!("{} @{}", e.block_word(), p.line)),
             clocks,
             reads: a
                 .resolve_aliases(&p.reads)
@@ -417,10 +417,7 @@ pub fn diagram(design: &Design, entity: usize, arch: usize) -> Option<(String, D
     let e = &design.entities[entity];
     let svg = draw(
         &d,
-        &format!(
-            "Clock domains of {}({})",
-            e.name, e.architectures[arch].name
-        ),
+        &format!("Clock domains of {}", e.titled(&e.architectures[arch].name)),
     );
     Some((svg, d))
 }

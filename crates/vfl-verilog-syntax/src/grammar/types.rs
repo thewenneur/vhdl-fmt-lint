@@ -2,6 +2,7 @@
 
 use super::NAME_TOKENS;
 use crate::SyntaxKind::*;
+use crate::lexer::Shape;
 use crate::parser::{Parser, TokenSet};
 
 /// Keywords that start a data type.
@@ -97,13 +98,44 @@ impl Parser<'_> {
         self.named_type_decl_name(0).is_some()
     }
 
+    /// Whether a dimension starts at the `n`th token ahead: `[`, or a
+    /// macro that stands for dimensions (`` `define RANGE [7:0] ``).
+    pub(super) fn nth_at_dimension(&self, n: usize) -> bool {
+        self.nth_at(n, LBRACKET) || self.nth_shape(n) == Some(Shape::Dimension)
+    }
+
+    pub(super) fn at_dimension(&self) -> bool {
+        self.nth_at_dimension(0)
+    }
+
+    /// Whether a type without a name starts here: `signed`, `[7:0]`.
+    fn at_implicit_type(&self) -> bool {
+        matches!(self.current(), SIGNED_KW | UNSIGNED_KW) || self.at_dimension()
+    }
+
+    /// The index just after the dimensions that start at the `n`th token
+    /// ahead.
+    fn dimensions_end(&self, mut n: usize) -> usize {
+        while self.nth_at_dimension(n) {
+            n = match self.nth(n) {
+                LBRACKET => self.skip_group_ahead(n),
+                MACRO_CALL if self.nth_at(n + 1, LPAREN) => self.skip_group_ahead(n + 1),
+                _ => n + 1,
+            };
+        }
+        n
+    }
+
     /// The index of the declared name, if a named type starts at `n`.
     pub(super) fn named_type_decl_name(&self, n: usize) -> Option<usize> {
-        let macro_type = matches!(self.nth(n), MACRO_REF | MACRO_CALL);
-        let mut n = self.type_name_end(n)?;
-        while self.nth_at(n, LBRACKET) {
-            n = self.skip_group_ahead(n);
+        let shape = self.nth_shape(n);
+        if shape == Some(Shape::Dimension) {
+            return None;
         }
+        // A macro that its definition says is a type is one like a name.
+        let macro_type =
+            matches!(self.nth(n), MACRO_REF | MACRO_CALL) && shape != Some(Shape::Type);
+        let n = self.dimensions_end(self.type_name_end(n)?);
         if macro_type {
             // Macros used as statements follow each other without `;`:
             // `` `FF(a, b) `FF(c, d) ``, `` `debug(...) x <= 1; `` and
@@ -119,9 +151,7 @@ impl Parser<'_> {
     /// Whether a data type starts here (a keyword type, an implicit type,
     /// or a named type followed by the name being declared).
     pub(super) fn at_data_type(&self) -> bool {
-        self.at_set(TYPE_KEYWORDS)
-            || matches!(self.current(), SIGNED_KW | UNSIGNED_KW | LBRACKET)
-            || self.at_named_type_decl()
+        self.at_set(TYPE_KEYWORDS) || self.at_implicit_type() || self.at_named_type_decl()
     }
 
     /// Whether a variable, net or type declaration starts here, in a block
@@ -158,10 +188,7 @@ impl Parser<'_> {
                 self.bump();
             }
             // The data type is optional after a net type or `var`.
-            if !(self.at_set(TYPE_KEYWORDS)
-                || matches!(self.current(), SIGNED_KW | UNSIGNED_KW | LBRACKET)
-                || self.at_named_type_decl())
-            {
+            if !self.at_data_type() {
                 return;
             }
         }
@@ -184,7 +211,7 @@ impl Parser<'_> {
                 self.type_name();
             }
             k if TYPE_KEYWORDS.contains(k) => self.bump(),
-            SIGNED_KW | UNSIGNED_KW | LBRACKET => {}
+            _ if self.at_implicit_type() => {}
             k if NAME_TOKENS.contains(k) || k == SYSTEM_IDENT => self.type_name(),
             _ => {
                 self.error_expected("data type");
@@ -194,7 +221,7 @@ impl Parser<'_> {
         if self.at(SIGNED_KW) || self.at(UNSIGNED_KW) {
             self.bump();
         }
-        while self.at(LBRACKET) {
+        while self.at_dimension() {
             self.dimension();
         }
     }
@@ -268,15 +295,21 @@ impl Parser<'_> {
                 if self.at(RBRACE) {
                     break;
                 }
-                self.start(ENUM_MEMBER);
-                self.name();
-                if self.at(LBRACKET) {
-                    self.dimension();
+                // A macro that holds members and their commas:
+                // `` `MORE_STATES LAST ``.
+                if matches!(self.current(), MACRO_REF | MACRO_CALL) {
+                    let after = match self.current() {
+                        MACRO_CALL if self.nth_at(1, LPAREN) => self.skip_group_ahead(1),
+                        _ => 1,
+                    };
+                    if self.nth_is_name(after) {
+                        self.start(MACRO_ITEM);
+                        self.bump_name_token();
+                        self.finish_node();
+                        continue;
+                    }
                 }
-                if self.eat(EQ) {
-                    self.expr();
-                }
-                self.finish_node();
+                self.enum_member();
                 if !self.eat(COMMA) {
                     break;
                 }
@@ -289,6 +322,12 @@ impl Parser<'_> {
     /// `[7:0]`, `[N]`, `[]`, `[$]`, `[$:7]`, `[*]`, `[string]`.
     pub(crate) fn dimension(&mut self) {
         self.start(DIMENSION);
+        if !self.at(LBRACKET) {
+            // A macro that stands for dimensions.
+            self.bump_name_token();
+            self.finish_node();
+            return;
+        }
         self.bump();
         match self.current() {
             RBRACKET => {}
@@ -364,7 +403,7 @@ impl Parser<'_> {
     fn declarator(&mut self) {
         self.start(DECLARATOR);
         self.name();
-        while self.at(LBRACKET) {
+        while self.at_dimension() {
             self.dimension();
         }
         if self.eat(EQ) {
@@ -470,10 +509,7 @@ impl Parser<'_> {
     fn param_type(&mut self) {
         if self.at(TYPE_KW) && !self.nth_at(1, LPAREN) {
             self.bump();
-        } else if self.at_set(TYPE_KEYWORDS)
-            || matches!(self.current(), SIGNED_KW | UNSIGNED_KW | LBRACKET)
-            || self.at_named_type_decl()
-        {
+        } else if self.at_data_type() {
             self.data_type();
         }
     }
@@ -496,12 +532,7 @@ impl Parser<'_> {
             self.bump();
         }
         self.bump();
-        if self.at_set(NET_TYPES)
-            || self.at(VAR_KW)
-            || self.at_set(TYPE_KEYWORDS)
-            || matches!(self.current(), SIGNED_KW | UNSIGNED_KW | LBRACKET)
-            || self.at_named_type_decl()
-        {
+        if self.at_set(NET_TYPES) || self.at(VAR_KW) || self.at_data_type() {
             self.data_type();
         }
         self.declarators();
@@ -515,6 +546,21 @@ impl Parser<'_> {
         self.bump();
         self.declarators();
         self.expect(SEMI);
+        self.finish_node();
+    }
+}
+
+impl Parser<'_> {
+    /// A name of an `enum`: `A`, `B = 2`, `C[3]`.
+    pub(crate) fn enum_member(&mut self) {
+        self.start(ENUM_MEMBER);
+        self.name();
+        if self.at(LBRACKET) {
+            self.dimension();
+        }
+        if self.eat(EQ) {
+            self.expr();
+        }
         self.finish_node();
     }
 }

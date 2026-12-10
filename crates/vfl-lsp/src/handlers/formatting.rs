@@ -40,7 +40,8 @@ pub(super) fn formatting(
         index: &index,
     };
     let root = || world.root.dir.clone();
-    let formatted = crate::format::document(Some(&path), doc.text, &config, root).ok()?;
+    let open = |path: &Path| world.overlays.get(path).cloned();
+    let formatted = crate::format::document(Some(&path), doc.text, &config, root, &open).ok()?;
     // Only the changed lines, so the editor keeps its cursor, selection
     // and scroll position.
     Some(text_edits(
@@ -66,7 +67,8 @@ pub(super) fn on_type_formatting(
     let cursor = usize::from(doc.offset(position.position));
     let ch = params.ch.chars().next()?;
     let root = || world.root.dir.clone();
-    let edits = crate::format::typed(Some(&path), &text, cursor, ch, &config, root).ok()?;
+    let open = |path: &Path| world.overlays.get(path).cloned();
+    let edits = crate::format::typed(Some(&path), &text, cursor, ch, &config, root, &open).ok()?;
     Some(text_edits(doc, edits))
 }
 
@@ -84,7 +86,8 @@ pub(super) fn range_formatting(
     let range =
         usize::from(doc.offset(params.range.start))..usize::from(doc.offset(params.range.end));
     let root = || world.root.dir.clone();
-    let edits = crate::format::range(Some(&path), &text, range, &config, root).ok()?;
+    let open = |path: &Path| world.overlays.get(path).cloned();
+    let edits = crate::format::range(Some(&path), &text, range, &config, root, &open).ok()?;
     Some(text_edits(doc, edits))
 }
 

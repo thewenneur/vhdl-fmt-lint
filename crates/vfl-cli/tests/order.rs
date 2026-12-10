@@ -111,3 +111,136 @@ fn cycles_fail() {
         "work a.vhd\nwork b.vhd\n"
     );
 }
+
+/// SystemVerilog: packages before what imports them, headers left out,
+/// and the include directories and macros in the scripts.
+#[test]
+fn systemverilog_packages_headers_and_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "vfl.toml",
+        "[verilog]\nmode = \"full\"\ninclude_dirs = [\"inc\"]\ndefines = [\"SYNTH\", \"W=8\"]\n",
+    );
+    // A tool file adds its own, for the files it lists.
+    write(
+        "sim/files.f",
+        "\"+incdir+../more inc\"\n+define+SIM=1+W=4\n../rtl/z_leaf.sv\n-work common\n../rtl/z_pkg.sv\n",
+    );
+    write("inc/z_defs.svh", "`define Z 1\n");
+    write(
+        "rtl/a_top.sv",
+        "`include \"z_defs.svh\"\nmodule a_top import z_pkg::*; (bus_if.slave bus);\n  \
+         z_leaf u ();\nendmodule\n",
+    );
+    write(
+        "rtl/bus_if.sv",
+        "interface bus_if;\n  logic a;\n  modport slave (input a);\nendinterface\n",
+    );
+    write("rtl/unused.v", "module unused;\nendmodule\n");
+    // A header named from the directory of the file.
+    write("inc/up.svh", "`define UP 1\n");
+    write(
+        "rtl/z_leaf.sv",
+        "`include \"../inc/up.svh\"\nmodule z_leaf;\nendmodule\n",
+    );
+    write(
+        "rtl/z_pkg.sv",
+        "package z_pkg;\n  localparam W = 2;\nendpackage\n",
+    );
+
+    let out = vfl(root, &["order"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "work rtl/bus_if.sv\nwork rtl/unused.v\nwork rtl/z_leaf.sv\ncommon rtl/z_pkg.sv\n\
+         work rtl/a_top.sv\n"
+    );
+    let out = vfl(root, &["order", "--top", "a_top"]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "work rtl/bus_if.sv\nwork rtl/z_leaf.sv\ncommon rtl/z_pkg.sv\nwork rtl/a_top.sv\n"
+    );
+    // A file the tool file does not list has the options of vfl.toml
+    // alone, and the library of the package it imports is searched.
+    let out = vfl(root, &["order", "--top", "a_top", "-f", "questa"]);
+    let script = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        script.ends_with(
+            "vlog -sv -work work -L common +incdir+inc +define+SYNTH +define+W=8 rtl/a_top.sv\n"
+        ),
+        "{script}"
+    );
+
+    let out = vfl(root, &["order", "--top", "z_leaf", "-f", "questa"]);
+    let script = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        script.ends_with(
+            "vlog -sv -work work +incdir+inc {+incdir+more inc} +define+SIM=1 +define+SYNTH \
+             +define+W=8 rtl/z_leaf.sv\n"
+        ),
+        "{script}"
+    );
+    let out = vfl(root, &["order", "--top", "z_leaf", "-f", "vivado"]);
+    let script = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        script.ends_with(
+            "set_property include_dirs [list inc {more inc}] [current_fileset]\n\
+             set_property verilog_define [list SIM=1 SYNTH W=8] [current_fileset]\n\
+             read_verilog -library work -sv rtl/z_leaf.sv\n"
+        ),
+        "{script}"
+    );
+    let out = vfl(root, &["order", "-f", "json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // Those of every file together, and each file's own.
+    assert_eq!(json["include_dirs"], serde_json::json!(["inc", "more inc"]));
+    assert_eq!(
+        json["defines"],
+        serde_json::json!(["SYNTH", "W=8", "SIM=1"])
+    );
+    assert_eq!(json["files"][3]["path"], "rtl/z_pkg.sv");
+    assert_eq!(json["files"][3]["language"], "systemverilog");
+    assert_eq!(json["files"][3]["library"], "common");
+    assert_eq!(
+        json["files"][2]["defines"],
+        serde_json::json!(["SIM=1", "SYNTH", "W=8"])
+    );
+    assert_eq!(
+        json["files"][4]["defines"],
+        serde_json::json!(["SYNTH", "W=8"])
+    );
+    assert_eq!(json["files"][4]["include_dirs"], serde_json::json!(["inc"]));
+
+    // `vfl project` and `vfl config show` say what the tool file gives.
+    let out = vfl(root, &["project"]);
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        shown.contains(
+            "verilog include directory: more inc (sim/files.f)\n\
+             verilog define: SIM=1 (sim/files.f)\nverilog define: W=4 (sim/files.f)\n"
+        ),
+        "{shown}"
+    );
+    let out = vfl(root, &["config", "show"]);
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        shown.contains("# from tool files: verilog define: SIM=1 ("),
+        "{shown}"
+    );
+}
+
+/// A project without Verilog files has none of this in its output.
+#[test]
+fn vhdl_only_json_has_no_verilog_options() {
+    let dir = project();
+    let out = vfl(dir.path(), &["order", "-f", "json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["include_dirs"], serde_json::json!([]));
+    assert_eq!(json["defines"], serde_json::json!([]));
+}

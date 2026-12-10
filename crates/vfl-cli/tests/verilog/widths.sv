@@ -18,7 +18,7 @@ module widths #(
     // vfl-ignore sema/width-mismatch
     assign kept = s;
     integer i;
-    always @* begin : shift
+    always @* begin : shift // expect: style/process-all
         sh = s;
         for (i = 0; i < 4; i = i + 1) sh = {sh, n[i]};
     end

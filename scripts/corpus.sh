@@ -7,7 +7,8 @@
 # lints them and fails on more semantic errors than the known ones, and
 # checks that re-analysis after edits, reusing the previous analysis,
 # matches a full analysis. Last, parses, formats and lints Verilog and
-# SystemVerilog projects the same way. Usage: scripts/corpus.sh [CACHE_DIR]
+# SystemVerilog projects the same way, fails on more warnings than the known
+# ones, and documents them. Usage: scripts/corpus.sh [CACHE_DIR]
 set -euo pipefail
 
 cache=${1:-.corpus}
@@ -99,7 +100,10 @@ printf '%s\n' \
   'after_begin = 0' \
   'before_end = { max = 0 }' \
   'before_process = { min = 1 }' \
-  'between_declaration_groups = 1' >"$alt_config"
+  'between_declaration_groups = 1' \
+  '[format.verilog]' \
+  'begin = "same-line"' \
+  'else = "same-line"' >"$alt_config"
 # Leading separators, with lists broken up and laid out as written.
 leading_config=$(mktemp)
 trap 'rm -f "$alt_config" "$leading_config"' EXIT
@@ -108,7 +112,10 @@ printf '%s\n' \
   'style = "leading-comma"' \
   'max_width = 60' \
   'operator_position = "leading"' \
-  'association_list = "preserve"' >"$leading_config"
+  'association_list = "preserve"' \
+  '[format.verilog]' \
+  'begin = "own-line"' \
+  'else = "own-line"' >"$leading_config"
 for config in "" "--config $alt_config" "--config $leading_config"; do
   # shellcheck disable=SC2086 # $config is meant to split.
   {
@@ -216,12 +223,29 @@ done
 # IODDR_STYLE parameter it does not have, a deprecated common_cells file and
 # cva6's PMP testbench pass parameters their modules no longer have. The
 # whole of ibex and cva6, testbenches included, must not panic.
-for expected in "picorv32 0" "verilog-ethernet/rtl 2" "common_cells 1" "ibex/rtl 0" "cva6/core 3"; do
-  read -r name known <<<"$expected"
-  found=$(lint_errors "$cache/$name")
+#
+# The known warnings (the third number) were each read against the code and
+# are what the rules mean to report: values cut or extended by an assignment,
+# signals and constants nothing uses, modules of the same name in the many
+# testbenches of picorv32 and the configurations of cva6, blocking assignments
+# and latches in simulation models, states nothing reaches, vectors
+# synchronized bit by bit, includes and macros only a build script provides.
+# A change that adds a warning here is a false positive until it is read the
+# same way; one that removes some lowers the number.
+for expected in "picorv32 0 161" "verilog-ethernet/rtl 2 143" "common_cells 1 26" \
+  "ibex/rtl 0 1" "cva6/core 3 76"; do
+  read -r name known known_warnings <<<"$expected"
+  findings=$(cd "$cache/$name" && "$vfl" lint --output-format concise 2>/dev/null || true)
+  found=$(grep -c ': error\[sema/' <<<"$findings" || true)
   if [ "$found" -gt "$known" ]; then
     echo "$name: $found semantic errors, expected at most $known" >&2
-    (cd "$cache/$name" && "$vfl" lint --output-format concise 2>/dev/null | grep ': error\[sema/' >&2) || true
+    grep ': error\[sema/' <<<"$findings" >&2 || true
+    status=1
+  fi
+  found=$(grep -c ': warning\[' <<<"$findings" || true)
+  if [ "$found" -gt "$known_warnings" ]; then
+    echo "$name: $found warnings, expected at most $known_warnings; by rule:" >&2
+    grep -o ': warning\[[^]]*\]' <<<"$findings" | sort | uniq -c | sort -rn >&2 || true
     status=1
   fi
 done
@@ -233,5 +257,46 @@ for project in ibex cva6; do
     status=1
   fi
 done
+
+# Compile order of SystemVerilog: real designs have no cycle, and a top keeps
+# its packages, each before the files that import it.
+for project in ibex cva6 common_cells; do
+  if ! "$vfl" order "$cache/$project" >/dev/null 2>&1; then
+    echo "$project: vfl order failed or found a cycle" >&2
+    status=1
+  fi
+done
+# Documentation, specifications and a simulator script of the whole of ibex
+# and cva6: nothing may fail or panic, and each file counted is on disk (two
+# pages or diagrams of one name would overwrite each other).
+doc_out=$(mktemp -d)
+for project in ibex cva6; do
+  for command in "doc --format html" "doc --format markdown" "spec"; do
+    # shellcheck disable=SC2086 # $command is meant to split.
+    "$vfl" $command "$cache/$project" -o "$doc_out/out" >/dev/null 2>"$doc_out/log" || {
+      echo "$project: vfl $command failed" >&2
+      status=1
+    }
+    counted=$(sed -n 's/.* \([0-9][0-9]*\) files written to .*/\1/p' "$doc_out/log")
+    written=$(find "$doc_out/out" -type f 2>/dev/null | wc -l)
+    if [ "${counted:-0}" -ne "$written" ]; then
+      echo "$project: vfl $command counts ${counted:-0} files and wrote $written" >&2
+      status=1
+    fi
+    rm -rf "${doc_out:?}/out"
+  done
+  if ! "$vfl" order -f questa "$cache/$project" >/dev/null 2>&1; then
+    echo "$project: vfl order -f questa failed" >&2
+    status=1
+  fi
+done
+rm -rf "$doc_out"
+order=$("$vfl" order --top ibex_top "$cache/ibex" 2>/dev/null || true)
+package=$(grep -n 'rtl/ibex_pkg.sv$' <<<"$order" | cut -d: -f1 || true)
+user=$(grep -n 'rtl/ibex_alu.sv$' <<<"$order" | cut -d: -f1 || true)
+if [ -z "$package" ] || [ -z "$user" ] || [ "$package" -gt "$user" ]; then
+  echo "ibex: vfl order --top ibex_top does not put ibex_pkg.sv before ibex_alu.sv" >&2
+  status=1
+fi
 
 exit $status

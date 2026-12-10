@@ -1,8 +1,9 @@
 //! Parses every Verilog and SystemVerilog file under the given directories
-//! and reports round-trip failures and syntax errors.
+//! and reports round-trip failures and syntax errors, of the file as it is
+//! written and of the file with its macros expanded.
 //!
 //! ```text
-//! cargo run --release -p vfl-verilog-syntax --example verilog_corpus -- [--std 1800-2017] [--quiet] [--trace] [--allow-errors] [--include DIR]... [--exclude SUBSTRING]... PATH...
+//! cargo run --release -p vfl-verilog-syntax --example verilog_corpus -- [--std 1800-2017] [--quiet] [--trace] [--allow-errors] [--as-written] [--include DIR]... [--exclude SUBSTRING]... PATH...
 //! ```
 //!
 //! Without `--std`, `.v` files are parsed as Verilog-2005 and `.sv` files
@@ -13,6 +14,8 @@
 //! suite: the macros in their `:defines:` line are defined, and a file with
 //! a `:should_fail_because:` line may have errors.
 //!
+//! With `--as-written`, files are not parsed with their macros expanded.
+//!
 //! With `--prefixes N`, N prefixes of each file are parsed too, as an
 //! editor sees a file being typed: they must round-trip and not panic.
 //!
@@ -22,7 +25,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use vfl_verilog_syntax::{Options, Standard, default_standard_for_extension, parse_with};
+use vfl_verilog_syntax::{
+    Options, Standard, default_standard_for_extension, parse_expanded, parse_with,
+};
 
 fn main() {
     let mut std: Option<Standard> = None;
@@ -31,6 +36,7 @@ fn main() {
     let mut trace = false;
     let mut allow_errors = false;
     let mut sv_tests = false;
+    let mut as_written = false;
     let mut prefixes = 0usize;
     let mut roots = Vec::new();
     let mut excludes = Vec::new();
@@ -49,6 +55,7 @@ fn main() {
             "--trace" => trace = true,
             "--allow-errors" => allow_errors = true,
             "--sv-tests" => sv_tests = true,
+            "--as-written" => as_written = true,
             "--prefixes" => {
                 prefixes = args
                     .next()
@@ -121,16 +128,35 @@ fn main() {
             standard,
             defines: &defines,
             include: Some(&read),
+            predefined: None,
         };
         let parsed = parse_with(&text, &options);
         elapsed += start.elapsed();
+        let expanded = if as_written {
+            parsed.clone()
+        } else {
+            parse_expanded(&text, &options)
+        };
+        if expanded.syntax().to_string() != text {
+            round_trip_failures += 1;
+            println!(
+                "ROUND-TRIP FAILURE {} (with macros expanded)",
+                file.display()
+            );
+        }
+        // A file must parse both as written and with its macros expanded.
+        let parsed = if parsed.errors().is_empty() {
+            expanded
+        } else {
+            parsed
+        };
         for i in 1..=prefixes {
             let mut cut = text.len() * i / (prefixes + 1);
             while !text.is_char_boundary(cut) {
                 cut += 1;
             }
             let prefix = &text[..cut];
-            if parse_with(prefix, &options).syntax().to_string() != prefix {
+            if parse_expanded(prefix, &options).syntax().to_string() != prefix {
                 round_trip_failures += 1;
                 println!(
                     "ROUND-TRIP FAILURE {} (prefix of {cut} bytes)",

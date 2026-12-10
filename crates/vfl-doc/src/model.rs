@@ -25,6 +25,29 @@ pub struct Design {
     pub packages_by_name: HashMap<(String, String), usize>,
 }
 
+impl Design {
+    /// How many units of each kind it has: `2 entities`, `3 modules`,
+    /// `1 interfaces`, `0 packages`. The kinds of Verilog are left out of
+    /// a design that has none of them.
+    pub fn counts(&self) -> Vec<String> {
+        let count = |kind: &str| self.entities.iter().filter(|e| e.kind() == kind).count();
+        let (entities, modules, interfaces) =
+            (count("entity"), count("module"), count("interface"));
+        let mut out = Vec::new();
+        if entities > 0 || modules + interfaces == 0 {
+            out.push(format!("{entities} entities"));
+        }
+        if modules > 0 {
+            out.push(format!("{modules} modules"));
+        }
+        if interfaces > 0 {
+            out.push(format!("{interfaces} interfaces"));
+        }
+        out.push(format!("{} packages", self.packages.len()));
+        out
+    }
+}
+
 /// An entity and its architectures.
 #[derive(Debug, Clone, Default)]
 pub struct Entity {
@@ -43,9 +66,22 @@ pub struct Entity {
     pub architectures: Vec<Architecture>,
     /// The packages its context clauses (and its architectures') use.
     pub uses: Vec<Use>,
-    /// A Verilog or SystemVerilog module, whose only architecture (if
-    /// any) holds its instances.
+    /// A Verilog or SystemVerilog module or interface, whose only
+    /// architecture is its body.
     pub verilog: bool,
+    /// A SystemVerilog interface.
+    pub interface: bool,
+    /// The modports of an interface.
+    pub modports: Vec<Modport>,
+}
+
+/// A modport of a SystemVerilog interface.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Modport {
+    pub name: String,
+    /// Its ports as written: `input data, valid, output ready`.
+    pub ports: String,
+    pub description: String,
 }
 
 /// A `use library.unit` of a context clause, keyed.
@@ -59,7 +95,32 @@ pub struct Use {
 impl Entity {
     /// An entity without ports, usually a testbench.
     pub fn is_testbench(&self) -> bool {
-        self.ports.is_empty()
+        self.ports.is_empty() && !self.interface
+    }
+
+    /// What it is: `entity`, `module` or `interface`.
+    pub fn kind(&self) -> &'static str {
+        match (self.interface, self.verilog) {
+            (true, _) => "interface",
+            (_, true) => "module",
+            _ => "entity",
+        }
+    }
+
+    /// What a process of its body is, to name one without a label:
+    /// `process @12`, `always @12`.
+    pub(crate) fn block_word(&self) -> &'static str {
+        if self.verilog { "always" } else { "process" }
+    }
+
+    /// The name of one of its architectures in a title: `uart(rtl)`. The
+    /// body of a Verilog module has no name of its own.
+    pub fn titled(&self, architecture: &str) -> String {
+        if self.verilog {
+            self.name.clone()
+        } else {
+            format!("{}({architecture})", self.name)
+        }
     }
 
     pub fn key(&self) -> String {
@@ -71,8 +132,9 @@ impl Entity {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Interface {
     pub name: String,
-    /// `in`, `out`, `inout`, `buffer`, `linkage` or `view` for ports; empty
-    /// for generics and ports without a mode (which are `in`).
+    /// `in`, `out`, `inout`, `buffer`, `linkage` or `view` for ports
+    /// (`interface` for an interface port of a Verilog module); empty for
+    /// generics and ports without a mode (which are `in`).
     pub mode: String,
     /// The subtype as written, or `type`, `package`, `function`, ... for
     /// generics that are not constants.
@@ -86,7 +148,7 @@ impl Interface {
     pub fn direction(&self) -> Direction {
         match self.mode.as_str() {
             "out" | "buffer" => Direction::Out,
-            "inout" | "linkage" | "view" => Direction::InOut,
+            "inout" | "linkage" | "view" | "interface" => Direction::InOut,
             _ => Direction::In,
         }
     }
@@ -287,6 +349,8 @@ pub struct Package {
     pub components: Vec<Component>,
     pub aliases: Vec<Alias>,
     pub uses: Vec<Use>,
+    /// A SystemVerilog package.
+    pub verilog: bool,
 }
 
 /// A component declaration.
@@ -307,16 +371,18 @@ pub struct FileInput<'a> {
     pub library: String,
 }
 
-/// Builds the documentation model of `files`.
+/// Builds the documentation model of `files`, with the modules,
+/// interfaces and packages read off the Verilog files.
 pub fn build(
     files: &[FileInput],
-    verilog: Vec<Entity>,
+    verilog: (Vec<Entity>, Vec<Package>),
     config: &DocConfig,
     title: String,
 ) -> Design {
     let mut design = Design {
         title,
-        entities: verilog,
+        entities: verilog.0,
+        packages: verilog.1,
         ..Design::default()
     };
     // Enumeration types of packages, for state machines whose state type is
@@ -409,7 +475,14 @@ pub fn build(
         }
     }
     let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, e) in design.entities.iter().enumerate() {
+    // An architecture is of a VHDL entity, never of the Verilog module
+    // that has its name.
+    for (i, e) in design
+        .entities
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.verilog)
+    {
         by_name.entry(e.key()).or_default().push(i);
     }
     for (library, entity, arch) in architectures {
@@ -516,6 +589,8 @@ impl Ctx<'_> {
             architectures: Vec::new(),
             uses: Vec::new(),
             verilog: false,
+            interface: false,
+            modports: Vec::new(),
         }
     }
 
@@ -831,6 +906,7 @@ impl Ctx<'_> {
             components: declarations.components,
             aliases: declarations.aliases,
             uses: Vec::new(),
+            verilog: false,
         }
     }
 

@@ -29,6 +29,27 @@ pub(crate) trait Lang:
     const RPAREN: Self::Kind;
     const SEMI: Self::Kind;
 
+    /// Whether `elem` opens brackets: the lines inside them are indented
+    /// from the line that opens them.
+    #[inline(always)]
+    fn opens_bracket(elem: &Elem<Self>) -> bool {
+        elem.is_token(Self::LPAREN)
+    }
+
+    /// Whether `elem` closes brackets [`opens_bracket`](Lang::opens_bracket)
+    /// opens.
+    #[inline(always)]
+    fn closes_bracket(elem: &Elem<Self>) -> bool {
+        elem.is_token(Self::RPAREN)
+    }
+
+    /// Whether a list opened on the line that closes the brackets before
+    /// it (`#(...) (`) is indented from the line that opened those.
+    const REBASES_BRACKETS: bool = false;
+
+    /// Whether a line wider than `max_width` takes part in alignment.
+    const ALIGNS_LONG_LINES: bool = true;
+
     /// The tree of `text`, and its syntax errors.
     fn parse(text: &str, std: Self::Std<'_>) -> (Node<Self>, Vec<SyntaxError>);
 
@@ -92,7 +113,13 @@ pub(crate) trait Lang:
 
     /// Whether element `i` stays on the line of the element before it,
     /// whatever else says.
-    fn stays_on_line(_elems: &[Elem<Self>], _i: usize) -> bool {
+    fn stays_on_line(_elems: &[Elem<Self>], _i: usize, _config: &FormatConfig) -> bool {
+        false
+    }
+
+    /// Whether element `i` starts a line, besides what always does.
+    #[inline(always)]
+    fn breaks_before(_elems: &[Elem<Self>], _i: usize, _config: &FormatConfig) -> bool {
         false
     }
 
@@ -116,9 +143,19 @@ pub(crate) trait Lang:
     }
 
     /// Values whose continuation lines start under their first value.
-    fn is_hanging(_kind: Self::Kind) -> bool {
+    fn is_hanging(_node: &Node<Self>) -> bool {
         false
     }
+
+    /// Lists whose continuation lines start under their first element
+    /// when it is on the line of the bracket: `{a,` then `b}`.
+    fn is_hanging_list(_kind: Self::Kind) -> bool {
+        false
+    }
+
+    /// Whether the initial value of a declaration may hang, which moves
+    /// once more with the name and the `=` of the declaration.
+    const HANGS_INITIAL_VALUES: bool = false;
 
     /// Whether `token` opens a body that moves in with it when it starts a
     /// line (a VHDL `record`).
@@ -126,7 +163,7 @@ pub(crate) trait Lang:
         false
     }
 
-    /// When the `(` `token` opens a list that can be laid out one element
+    /// When the bracket `token` opens a list that can be laid out one element
     /// per line: how its elements are laid out.
     fn opens_list(
         token: &Token<Self>,
@@ -179,8 +216,31 @@ pub(crate) trait Lang:
     }
 
     /// Adds or drops the optional words after `end`.
-    fn edit_end_clauses(elems: Vec<Elem<Self>>, _config: &FormatConfig) -> Vec<Elem<Self>> {
+    fn edit_end_clauses(
+        elems: Vec<Elem<Self>>,
+        _config: &FormatConfig,
+        _std: Self::Std<'_>,
+    ) -> Vec<Elem<Self>> {
         elems
+    }
+
+    /// Moves the lines of the elements kept as written with their first
+    /// line, once the lines are laid out: those on the output lines
+    /// `spans` (first and last), or all of them. Returns whether any
+    /// changed.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn reindent_kept(
+        _elems: &mut [Elem<Self>],
+        _an: &Analysis<Self>,
+        _lines: &[Line],
+        _line_of: &[usize],
+        _pads: &[u32],
+        _spans: Option<&[(usize, usize)]>,
+        _config: &FormatConfig,
+        _std: Self::Std<'_>,
+    ) -> bool {
+        false
     }
 
     /// Adds the anchors of `node`, which begins `line`, if it is a construct
@@ -221,6 +281,20 @@ pub(crate) trait Lang:
     /// The same, from the token kind alone.
     fn lexical_end_tail(_kind: Self::Kind) -> bool {
         false
+    }
+
+    /// Whether a token of this kind, the `nth` after such an `end`, is one
+    /// of its optional words.
+    #[inline(always)]
+    fn in_end_tail(kind: Self::Kind, _nth: usize) -> bool {
+        kind != Self::SEMI
+    }
+
+    /// Whether a part of the file formatted alone can start at `token`,
+    /// which starts a line: not when it may go to the line before it.
+    #[inline(always)]
+    fn cuts_before(_token: &Token<Self>) -> bool {
+        true
     }
 
     /// Whether a part of the file can be formatted alone when it is cut

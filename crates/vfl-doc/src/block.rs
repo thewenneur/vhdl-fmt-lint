@@ -86,14 +86,34 @@ pub(crate) fn base(text: &str) -> Option<(String, String)> {
         .unwrap_or(text.len());
     let ident = &text[..end];
     let first = ident.chars().next()?;
-    if !first.is_alphabetic() {
+    if !(first.is_alphabetic() || first == '_') {
         return None;
     }
     let rest = text[end..].trim_start();
-    if !(rest.is_empty() || rest.starts_with('(') || rest.starts_with('.')) {
+    // `data[7:0]` in a Verilog module.
+    if !(rest.is_empty() || rest.starts_with(['(', '.', '['])) {
         return None;
     }
     Some((identifier_key(ident), ident.to_owned()))
+}
+
+/// The index of the port a formal names, among the `names` of the ports:
+/// the whole formal when it is the name of one (an escaped identifier of
+/// Verilog, `d-in`, which VHDL writes `\d-in\`), or else its base name
+/// (`data(7 downto 0)`).
+fn pin_of<'a>(formal: &str, names: impl Iterator<Item = &'a str> + Clone) -> Option<usize> {
+    let whole = whole_name(formal);
+    let key = base(formal).map(|(k, _)| k);
+    (names.clone().position(|n| n == whole))
+        .or_else(|| names.clone().position(|n| Some(identifier_key(n)) == key))
+}
+
+/// A formal without the backslashes of an extended identifier of VHDL.
+fn whole_name(formal: &str) -> &str {
+    let whole = formal.trim();
+    (whole.strip_prefix('\\'))
+        .and_then(|w| w.strip_suffix('\\'))
+        .unwrap_or(whole)
 }
 
 /// The ports of what an instance binds to: the entity, else a component
@@ -146,7 +166,7 @@ pub fn block(
         nodes,
         terminals,
         link,
-        &format!("Block diagram of {}({})", e.name, a.name),
+        &format!("Block diagram of {}", e.titled(&a.name)),
     ))
 }
 
@@ -194,7 +214,7 @@ pub fn dataflow(
         let title = p
             .label
             .clone()
-            .unwrap_or_else(|| format!("process @{}", p.line));
+            .unwrap_or_else(|| format!("{} @{}", e.block_word(), p.line));
         nodes.push(logic_node(
             title,
             detail.join(", "),
@@ -205,10 +225,11 @@ pub fn dataflow(
         ));
     }
     for s in &a.assignments {
+        let assign = if e.verilog { "=" } else { "<=" };
         let title = s
             .label
             .clone()
-            .unwrap_or_else(|| format!("{} <=", s.target));
+            .unwrap_or_else(|| format!("{} {assign}", s.target));
         nodes.push(logic_node(
             title,
             "assignment".into(),
@@ -242,7 +263,7 @@ pub fn dataflow(
         kept,
         kept_terminals,
         link,
-        &format!("Data flow of {}({})", e.name, a.name),
+        &format!("Data flow of {}", e.titled(&a.name)),
     ))
 }
 
@@ -347,9 +368,7 @@ fn base_nodes(design: &Design, entity: usize, arch: usize) -> (Vec<Node>, usize)
             let index = if formal.is_empty() {
                 (k < pins.len()).then_some(k)
             } else {
-                let key = base(formal).map(|(k, _)| k);
-                pins.iter()
-                    .position(|p| Some(identifier_key(&p.name)) == key)
+                pin_of(formal, pins.iter().map(|p| p.name.as_str()))
             };
             match index {
                 Some(i) => pins[i].actual = actual,
@@ -826,10 +845,7 @@ pub fn port_map(design: &Design, entity: usize, arch: usize, instance: usize) ->
         let index = if formal.is_empty() {
             (k < ports.len()).then_some(k)
         } else {
-            let key = base(formal).map(|(k, _)| k);
-            ports
-                .iter()
-                .position(|p| Some(identifier_key(&p.name)) == key)
+            pin_of(formal, ports.iter().map(|p| p.name.as_str()))
         };
         let actual = compact_actual(actual);
         match index {
@@ -837,7 +853,8 @@ pub fn port_map(design: &Design, entity: usize, arch: usize, instance: usize) ->
             Some(i)
                 if known
                     && !formal.is_empty()
-                    && base(formal).is_some_and(|(_, s)| s != formal.trim()) =>
+                    && base(formal).is_some_and(|(_, s)| s != formal.trim())
+                    && whole_name(formal) != ports[i].name =>
             {
                 let part = format!("{} => {actual}", formal.trim());
                 actuals[i] = Some(match actuals[i].take() {

@@ -251,6 +251,33 @@
           "type": "boolean",
           "default": true
         },
+        "verilog": {
+          "type": "object",
+          "description": "Settings that only Verilog and SystemVerilog files have.",
+          "properties": {
+            "begin": {
+              "description": "Where the `begin` of the body of an `if`, `else`, loop, `always`, `initial` or case item goes: `\"same-line\"` (`if (x) begin`), `\"own-line\"` (on the next line, under the `if`) or `\"preserve\"` (where it is written).",
+              "type": "string",
+              "enum": [
+                "preserve",
+                "same-line",
+                "own-line"
+              ],
+              "default": "preserve"
+            },
+            "else": {
+              "description": "Where an `else` that follows `end` goes: `\"same-line\"` (`end else`), `\"own-line\"` or `\"preserve\"`.",
+              "type": "string",
+              "enum": [
+                "preserve",
+                "same-line",
+                "own-line"
+              ],
+              "default": "preserve"
+            }
+          },
+          "additionalProperties": false
+        },
         "align": {
           "type": "object",
           "description": "Column alignment.",
@@ -3777,6 +3804,34 @@
                 }
               ]
             },
+            "verilog/mixed-assignments": {
+              "description": "A variable is assigned with `=` in one place of the `always` blocks and with `<=` in another.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "verilog/multiple-drivers": {
               "description": "A variable is assigned by more than one `always` block, or by a block and a continuous assignment.",
               "anyOf": [
@@ -3807,6 +3862,62 @@
             },
             "verilog/implicit-net": {
               "description": "A name nothing declares is connected to a port or assigned, which declares an implicit 1-bit wire.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unknown-module": {
+              "description": "An instance names a module that no file of the project declares.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unused-type": {
+              "description": "A type declared in a module is never used.",
               "anyOf": [
                 {
                   "enum": [
@@ -3889,8 +4000,176 @@
                 }
               ]
             },
+            "verilog/missing-include": {
+              "description": "An `` `include `` names a file that is not in the file's directory, in `include_dirs` or among the files of the project.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/undefined-macro": {
+              "description": "A macro is used that no `` `define `` before the use defines.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/unchecked-names": {
+              "description": "The names of a module are not checked: it imports a package or includes a file the project does not have, or uses a macro nothing defines where a declaration goes.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "verilog/case-default": {
               "description": "A `case` in a combinational block has no `default` and does not list every value.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/casex": {
+              "description": "A `casex` statement, which takes an `x` or `z` in its selector as matching anything.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/defparam": {
+              "description": "A `defparam` sets a parameter of an instance from outside the instance.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "verilog/empty-statement": {
+              "description": "A `;` on its own among the statements of a block.",
               "anyOf": [
                 {
                   "enum": [
@@ -6430,6 +6709,261 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "naming/interface": {
+              "description": "Naming convention for Verilog interfaces (`naming/module` when not set) (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/enum-member": {
+              "description": "Naming convention for Verilog names of an `enum` (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/genvar": {
+              "description": "Naming convention for Verilog genvars (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/modport": {
+              "description": "Naming convention for Verilog modports (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "naming/macro": {
+              "description": "Naming convention for Verilog macros (`` `define ``) (on when configured).",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    },
+                    "prefix": {
+                      "type": "string",
+                      "description": "The name must start with this (compared without case)."
+                    },
+                    "suffix": {
+                      "type": "string",
+                      "description": "The name must end with this (compared without case)."
+                    },
+                    "case": {
+                      "enum": [
+                        "snake",
+                        "lower",
+                        "upper",
+                        "pascal",
+                        "camel",
+                        "any"
+                      ],
+                      "description": "The case of the name between the prefix and the suffix."
+                    },
+                    "pattern": {
+                      "type": "string",
+                      "description": "A regular expression (Rust `regex` syntax) the whole name must match."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
             }
           },
           "additionalProperties": {
@@ -7115,12 +7649,25 @@
           "default": []
         },
         "defines": {
-          "description": "Macros defined before every file, as `\"NAME\"` or `\"NAME=value\"` (only whether a macro is defined matters so far).",
+          "description": "Macros defined before every file, as `\"NAME\"` or `\"NAME=value\"`.",
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": []
+        },
+        "define_files": {
+          "description": "Files, relative to the project root, whose `` `define ``s are in effect in every file, as if each file included them first.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "verilator_pragmas": {
+          "description": "Whether `// verilator lint_off CODE` ... `// verilator lint_on CODE` silence, between them, the rules that report what the Verilator message does.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

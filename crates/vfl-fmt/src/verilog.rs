@@ -4,18 +4,24 @@
 //! package, interface, function or task, the statements of a
 //! `begin`/`end` or `fork`/`join` block, the items of a `case` and the
 //! members of a struct are indented one level. `begin` stays where it is
-//! written (`if (x) begin` or on a line of its own), `end`, `endcase`,
-//! `endmodule` and the like start a line. A statement controlled by an
-//! `if`, a loop or an event without `begin` keeps its line, or is indented
-//! as a continuation.
+//! written (`if (x) begin` or on a line of its own) unless
+//! `[format.verilog]` places it, `end`, `endcase`, `endmodule` and the like
+//! start a line. A statement controlled by an `if`, a loop or an event
+//! without `begin` keeps its line, or is indented as a continuation.
 //!
 //! Port, parameter and connection lists are laid out like VHDL's interface
-//! and association lists. Directives (`` `ifdef ``, `` `define ``) are
+//! and association lists; connections by position, concatenations,
+//! assignment patterns and the sets of `inside` keep their line breaks,
+//! and the lines after a first value written after the `{` start under
+//! it. Long lines break at operators as VHDL's do, those of an index last. Directives (`` `ifdef ``, `` `define ``) are
 //! laid out like comments, and code in a branch that is not compiled is
-//! kept as written.
+//! formatted on its own or moved with the code around it (`kept.rs`).
 
 use rowan::{Language, NodeOrToken};
-use vfl_config::{AlignConfig, Case, FormatConfig, ListLayout, Separator};
+use vfl_config::{
+    AlignConfig, BlankLines, BlankLinesConfig, Case, EndLabel, FormatConfig, ListLayout, Placement,
+    Separator, VerilogFormatConfig,
+};
 use vfl_syntax::SyntaxError;
 use vfl_verilog_syntax::SyntaxKind::{self, *};
 use vfl_verilog_syntax::{Options, SyntaxNode, SyntaxToken, Verilog};
@@ -23,7 +29,7 @@ use vfl_verilog_syntax::{Options, SyntaxNode, SyntaxToken, Verilog};
 use crate::align::{Context, Kind, child_token, context_in};
 use crate::elems::Elem;
 use crate::lang::Lang;
-use crate::layout::{Analysis, Line};
+use crate::layout::{Analysis, LAST_RESORT, Line, Operator};
 
 impl Lang for Verilog {
     type Std<'a> = Options<'a>;
@@ -32,6 +38,19 @@ impl Lang for Verilog {
     const LPAREN: SyntaxKind = LPAREN;
     const RPAREN: SyntaxKind = RPAREN;
     const SEMI: SyntaxKind = SEMI;
+
+    fn opens_bracket(elem: &Elem<Verilog>) -> bool {
+        // The braces of a struct hold items.
+        elem.is_token(LPAREN) || (elem.is_token(LBRACE) && elem.parent_kind() != Some(STRUCT_TYPE))
+    }
+
+    fn closes_bracket(elem: &Elem<Verilog>) -> bool {
+        elem.is_token(RPAREN) || (elem.is_token(RBRACE) && elem.parent_kind() != Some(STRUCT_TYPE))
+    }
+
+    const REBASES_BRACKETS: bool = true;
+
+    const ALIGNS_LONG_LINES: bool = false;
 
     fn parse(text: &str, options: Options<'_>) -> (SyntaxNode, Vec<SyntaxError>) {
         let parsed = vfl_verilog_syntax::parse_with(text, &options);
@@ -208,7 +227,7 @@ impl Lang for Verilog {
         space_between(prev, cur, config)
     }
 
-    fn stays_on_line(elems: &[Elem<Verilog>], i: usize) -> bool {
+    fn stays_on_line(elems: &[Elem<Verilog>], i: usize, config: &FormatConfig) -> bool {
         let prev = &elems[i - 1];
         // Code that is not compiled holds its own line breaks, up to the
         // directive after it.
@@ -216,6 +235,12 @@ impl Lang for Verilog {
             || prev.kind == INACTIVE
             || ends_empty_branch(prev, &elems[i])
             || (prev.kind == ATTRIBUTE && elems[i].src_newlines == 0)
+            || continues_header(prev, &elems[i])
+            || placement(prev, &elems[i], &config.verilog) == Placement::SameLine
+    }
+
+    fn breaks_before(elems: &[Elem<Verilog>], i: usize, config: &FormatConfig) -> bool {
+        placement(&elems[i - 1], &elems[i], &config.verilog) == Placement::OwnLine
     }
 
     fn ends_label(elem: &Elem<Verilog>) -> bool {
@@ -249,6 +274,17 @@ impl Lang for Verilog {
             && !matches!(child, BLOCK_STMT | GENERATE_BLOCK | FORK_STMT)
     }
 
+    fn is_hanging(node: &SyntaxNode) -> bool {
+        // `a ? b : c ? d : e` hangs as one.
+        node.kind() == CONDITIONAL_EXPR && !is_else_value(node)
+    }
+
+    fn is_hanging_list(kind: SyntaxKind) -> bool {
+        matches!(kind, CONCAT_EXPR | ASSIGNMENT_PATTERN | RANGE_LIST)
+    }
+
+    const HANGS_INITIAL_VALUES: bool = true;
+
     fn is_alternative(kind: SyntaxKind) -> bool {
         kind == CASE_ITEM
     }
@@ -274,6 +310,9 @@ impl Lang for Verilog {
         parent: &SyntaxNode,
         config: &FormatConfig,
     ) -> Option<ListLayout> {
+        if !matches!(token.kind(), LPAREN | LBRACE) {
+            return None;
+        }
         let layout = match parent.kind() {
             PORT_LIST | PARAM_PORT_LIST => {
                 let routine = parent
@@ -285,15 +324,96 @@ impl Lang for Verilog {
                     config.interface_list
                 }
             }
-            INSTANCE | PARAM_VALUES => config.association_list,
-            ARG_LIST => ListLayout::Preserve,
+            // Connections by position (those of a gate, `(clk, d, q)`, a
+            // lone `.*`) read as the arguments of a call.
+            INSTANCE | PARAM_VALUES if has_named_connection(parent) => config.association_list,
+            // `x inside {a, [1:3]}`
+            INSTANCE | PARAM_VALUES | ARG_LIST | ASSIGNMENT_PATTERN | RANGE_LIST => {
+                ListLayout::Preserve
+            }
+            // `{2{a, b}}` and `{<<8{a, b}}` are one value.
+            CONCAT_EXPR
+                if !parent
+                    .parent()
+                    .is_some_and(|p| matches!(p.kind(), REPLICATION_EXPR | STREAMING_EXPR)) =>
+            {
+                ListLayout::Preserve
+            }
+            ENUM_TYPE => ListLayout::Auto,
             _ => return None,
         };
         let first = parent
             .children_with_tokens()
             .filter_map(NodeOrToken::into_token)
-            .find(|t| t.kind() == LPAREN);
+            .find(|t| matches!(t.kind(), LPAREN | LBRACE));
         (first.as_ref() == Some(token)).then_some(layout)
+    }
+
+    fn blank_line_rule(
+        elems: &[Elem<Verilog>],
+        an: &Analysis<Verilog>,
+        i: usize,
+        config: &BlankLinesConfig,
+    ) -> Option<(BlankLines, bool)> {
+        blank_line_rule(elems, an, i, config)
+    }
+
+    fn edit_end_clauses(
+        elems: Vec<Elem<Verilog>>,
+        config: &FormatConfig,
+        options: Options<'_>,
+    ) -> Vec<Elem<Verilog>> {
+        // Verilog has no names after `end`.
+        if config.end_label == EndLabel::Preserve || !options.standard.is_systemverilog() {
+            return elems;
+        }
+        edit_end_labels(elems, config.end_label)
+    }
+
+    fn starts_end_tail(token: &SyntaxToken) -> bool {
+        Self::lexical_end_tail(token.kind())
+    }
+
+    fn lexical_end_tail(kind: SyntaxKind) -> bool {
+        matches!(
+            kind,
+            END_KW
+                | ENDMODULE_KW
+                | ENDINTERFACE_KW
+                | ENDPROGRAM_KW
+                | ENDPACKAGE_KW
+                | ENDFUNCTION_KW
+                | ENDTASK_KW
+                | JOIN_KW
+                | JOIN_ANY_KW
+                | JOIN_NONE_KW
+        )
+    }
+
+    fn in_end_tail(kind: SyntaxKind, nth: usize) -> bool {
+        // `: name`
+        match nth {
+            0 => kind == COLON,
+            1 => matches!(kind, IDENT | ESC_IDENT),
+            _ => false,
+        }
+    }
+
+    fn breakable_operator(token: &SyntaxToken, parent: &SyntaxNode) -> Option<Operator<Verilog>> {
+        breakable_operator(token, parent)
+    }
+
+    fn reindent_kept(
+        elems: &mut [Elem<Verilog>],
+        an: &Analysis<Verilog>,
+        lines: &[Line],
+        line_of: &[usize],
+        pads: &[u32],
+        spans: Option<&[(usize, usize)]>,
+        config: &FormatConfig,
+        options: Options<'_>,
+    ) -> bool {
+        crate::kept::reindent(elems, an, lines, line_of, pads, spans, config, &options)
     }
 
     fn is_separator(kind: SyntaxKind) -> bool {
@@ -303,7 +423,15 @@ impl Lang for Verilog {
     fn is_list(kind: SyntaxKind) -> bool {
         matches!(
             kind,
-            PORT_LIST | PARAM_PORT_LIST | INSTANCE | PARAM_VALUES | ARG_LIST
+            PORT_LIST
+                | PARAM_PORT_LIST
+                | INSTANCE
+                | PARAM_VALUES
+                | ARG_LIST
+                | ENUM_TYPE
+                | CONCAT_EXPR
+                | ASSIGNMENT_PATTERN
+                | RANGE_LIST
         )
     }
 
@@ -345,6 +473,7 @@ impl Lang for Verilog {
                 | PARAM_PORT_LIST
                 | PORT_LIST
                 | STRUCT_TYPE
+                | ENUM_TYPE
                 | FUNCTION_DECL
                 | TASK_DECL
                 | PROCEDURE
@@ -375,9 +504,24 @@ impl Lang for Verilog {
         text.to_owned()
     }
 
+    fn cuts_before(token: &SyntaxToken) -> bool {
+        // `module m #(` and `) (`: see `continues_header`.
+        !token.parent().is_some_and(|list| {
+            (list.kind() == PARAM_PORT_LIST || is_header_ports(&list))
+                && list.first_token().as_ref() == Some(token)
+        })
+    }
+
     fn cuts_inside(node: &SyntaxNode, _starts_line: &dyn Fn(Option<SyntaxToken>) -> bool) -> bool {
         Self::is_container(node.kind()) || Self::is_flat_container(node.kind())
     }
+}
+
+/// Whether a connection of `list` names its port or parameter: `.a(b)`,
+/// `.a`.
+fn has_named_connection(list: &SyntaxNode) -> bool {
+    list.children()
+        .any(|c| c.kind() == CONNECTION && c.first_token().is_some_and(|t| t.kind() == DOT))
 }
 
 /// The tokens of `text`, with those of code that is not compiled: a part
@@ -399,6 +543,338 @@ fn lex_into(text: &str, options: &Options, tokens: &mut Vec<(SyntaxKind, usize)>
             tokens.push((token.kind, len));
         }
     }
+}
+
+/// Whether `list` is the `(...)` of the ports of a module, not of a
+/// function.
+pub(crate) fn is_header_ports(list: &SyntaxNode) -> bool {
+    list.kind() == PORT_LIST
+        && list
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), MODULE_DECL | INTERFACE_DECL | PROGRAM_DECL))
+}
+
+/// Whether `cur` goes on the line of `prev` in the header of a module or
+/// of an instance: the `#(` of its parameters, the `(` of its ports or
+/// connections, and the name of an instance after its `#(...)`. So that
+/// the header reads `module m #(`, `) (` and `sub #(`, `) u (`.
+fn continues_header(prev: &Elem<Verilog>, cur: &Elem<Verilog>) -> bool {
+    let after_values = prev.is_token(RPAREN) && prev.parent_kind() == Some(PARAM_VALUES);
+    if !(matches!(cur.kind, HASH | LPAREN) || after_values) || prev.is_comment() {
+        return false;
+    }
+    let Some(parent) = &cur.parent else {
+        return false;
+    };
+    let first = |node: &SyntaxNode| {
+        node.first_token()
+            .is_some_and(|t| Some(t.text_range()) == cur.src)
+    };
+    match parent.kind() {
+        PARAM_PORT_LIST | PARAM_VALUES => first(parent),
+        PORT_LIST => first(parent) && is_header_ports(parent),
+        INSTANCE => cur.is_token(LPAREN),
+        NAME => after_values && parent.parent().is_some_and(|i| i.kind() == INSTANCE),
+        _ => false,
+    }
+}
+
+/// Whether `elem` is the `begin` of a block that is the body of a
+/// statement: after `if (...)`, `else`, a loop, `always` or the label of a
+/// case item.
+fn begins_body(elem: &Elem<Verilog>) -> bool {
+    elem.is_token(BEGIN_KW)
+        && elem.parent.as_ref().is_some_and(|block| {
+            matches!(block.kind(), BLOCK_STMT | GENERATE_BLOCK)
+                && !crate::kinds::is_item(block)
+                && block
+                    .first_token()
+                    .is_some_and(|t| Some(t.text_range()) == elem.src)
+        })
+}
+
+/// Whether `elem` is the last word of a block: `end`, or the name after it.
+fn ends_block(elem: &Elem<Verilog>) -> bool {
+    if elem.is_token(END_KW) {
+        return true;
+    }
+    match &elem.syntax {
+        // A name added after `end`.
+        None => elem.kind != COLON,
+        Some(NodeOrToken::Token(token)) => {
+            elem.kind != COLON
+                && elem.parent_kind() == Some(END_LABEL)
+                && elem
+                    .parent
+                    .as_ref()
+                    .and_then(|label| prev_code(label.clone().into()))
+                    .is_some_and(|t| t.kind() == END_KW)
+                && token.next_sibling_or_token().is_none()
+        }
+        Some(NodeOrToken::Node(_)) => false,
+    }
+}
+
+/// The token before `element` that is not white space or a comment.
+fn prev_code(element: rowan::SyntaxElement<Verilog>) -> Option<SyntaxToken> {
+    let mut token = match element {
+        NodeOrToken::Node(n) => n.first_token()?.prev_token()?,
+        NodeOrToken::Token(t) => t.prev_token()?,
+    };
+    while token.kind() == WHITESPACE || Verilog::is_comment(token.kind()) {
+        token = token.prev_token()?;
+    }
+    Some(token)
+}
+
+/// Where `[format.verilog]` puts `cur`, which follows `prev`: a `begin`
+/// after the head of its statement, or an `else` after `end`.
+/// [`Placement::Preserve`] for everything else, and after a comment.
+fn placement(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &VerilogFormatConfig) -> Placement {
+    if config.begin != Placement::Preserve && !prev.is_comment() && begins_body(cur) {
+        config.begin
+    } else if config.else_ != Placement::Preserve
+        && cur.is_token(ELSE_KW)
+        && !prev.is_comment()
+        && ends_block(prev)
+    {
+        config.else_
+    } else {
+        Placement::Preserve
+    }
+}
+
+/// The construct `end`, a real token, ends, when a name may follow it:
+/// `endmodule : m`, `end : name`.
+fn ended_construct(end: &Elem<Verilog>) -> Option<&SyntaxNode> {
+    let construct = end.parent.as_ref()?;
+    let closes = matches!(
+        (end.kind, construct.kind()),
+        (ENDMODULE_KW, MODULE_DECL)
+            | (ENDINTERFACE_KW, INTERFACE_DECL)
+            | (ENDPROGRAM_KW, PROGRAM_DECL)
+            | (ENDPACKAGE_KW, PACKAGE_DECL)
+            | (ENDFUNCTION_KW, FUNCTION_DECL)
+            | (ENDTASK_KW, TASK_DECL)
+            | (END_KW, BLOCK_STMT | GENERATE_BLOCK)
+            | (JOIN_KW | JOIN_ANY_KW | JOIN_NONE_KW, FORK_STMT)
+    );
+    (closes && end.is_token(end.kind)).then_some(construct)
+}
+
+/// The only token of `node`, when it is a plain name.
+fn plain_name(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut tokens = node
+        .children_with_tokens()
+        .filter(|e| e.kind() != WHITESPACE && !Verilog::is_comment(e.kind()));
+    let name = tokens.next()?.into_token()?;
+    (tokens.next().is_none() && matches!(name.kind(), IDENT | ESC_IDENT)).then_some(name)
+}
+
+/// The name of `construct`, which may be repeated after its `end`: that of
+/// a module, function or the like, or of a block (`begin : name`,
+/// `name: begin`).
+fn construct_name(construct: &SyntaxNode) -> Option<SyntaxToken> {
+    let child = |kind: SyntaxKind| construct.children().find(|c| c.kind() == kind);
+    match construct.kind() {
+        BLOCK_STMT | GENERATE_BLOCK | FORK_STMT => {
+            if let Some(label) = child(LABEL) {
+                return label
+                    .first_token()
+                    .filter(|t| matches!(t.kind(), IDENT | ESC_IDENT));
+            }
+            // `begin : name`, not the name after `end`.
+            let label = child(END_LABEL)?;
+            let opens = prev_code(label.clone().into())
+                .is_some_and(|t| matches!(t.kind(), BEGIN_KW | FORK_KW));
+            let mut tokens = label
+                .children_with_tokens()
+                .filter(|e| e.kind() != WHITESPACE && !Verilog::is_comment(e.kind()))
+                .skip(1);
+            let name = tokens.next()?.into_token()?;
+            let plain = tokens.next().is_none() && matches!(name.kind(), IDENT | ESC_IDENT);
+            (opens && plain).then_some(name)
+        }
+        _ => plain_name(&child(NAME)?),
+    }
+}
+
+/// Whether `end` is compiled whenever `name`, before it, is: no
+/// `` `else ``, `` `elsif `` or `` `endif `` between them leaves the
+/// branch `name` is in. A name added after `end` would not match the one
+/// the other branch declares.
+fn same_branch(construct: &SyntaxNode, name: &SyntaxToken, end: &SyntaxToken) -> bool {
+    let from = name.text_range().end();
+    let to = end.text_range().start();
+    let mut depth = 0u32;
+    for token in construct
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .skip_while(|t| t.text_range().start() < from)
+        .take_while(|t| t.text_range().start() < to)
+        .filter(|t| t.kind() == DIRECTIVE)
+    {
+        let text = token.text();
+        if text.starts_with("`ifdef") || text.starts_with("`ifndef") {
+            depth += 1;
+        } else if text.starts_with("`endif") {
+            if depth == 0 {
+                return false;
+            }
+            depth -= 1;
+        } else if depth == 0 && (text.starts_with("`else") || text.starts_with("`elsif")) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Adds or removes the names after `end`, `endmodule` and the like.
+fn edit_end_labels(elems: Vec<Elem<Verilog>>, end_label: EndLabel) -> Vec<Elem<Verilog>> {
+    let mut out = Vec::with_capacity(elems.len());
+    let mut i = 0;
+    while i < elems.len() {
+        let elem = &elems[i];
+        out.push(elem.clone());
+        i += 1;
+        let Some(construct) = ended_construct(elem) else {
+            continue;
+        };
+        let Some(end) = elem.syntax.as_ref().and_then(|s| s.as_token()) else {
+            continue;
+        };
+        // The name there already, past comments.
+        let mut after = end.next_sibling_or_token();
+        while after
+            .as_ref()
+            .is_some_and(|e| e.kind() == WHITESPACE || Verilog::is_comment(e.kind()))
+        {
+            after = after.and_then(|e| e.next_sibling_or_token());
+        }
+        let label = after
+            .and_then(NodeOrToken::into_node)
+            .filter(|n| n.kind() == END_LABEL);
+        match (end_label, label) {
+            (EndLabel::Remove, Some(label)) => {
+                // `: name` right after `end`, and nothing else.
+                let is = |k: usize, kind: &[SyntaxKind]| {
+                    elems.get(k).is_some_and(|e| {
+                        kind.contains(&e.kind) && e.parent.as_ref() == Some(&label)
+                    })
+                };
+                let whole = elems
+                    .get(i + 1)
+                    .and_then(|e| e.src)
+                    .is_some_and(|r| r.end() == label.text_range().end());
+                if is(i, &[COLON]) && is(i + 1, &[IDENT, ESC_IDENT]) && whole {
+                    i += 2;
+                }
+            }
+            (EndLabel::Add, None) => {
+                let Some(name) =
+                    construct_name(construct).filter(|n| same_branch(construct, n, end))
+                else {
+                    continue;
+                };
+                let synthetic = |kind: SyntaxKind, text: &str| Elem {
+                    kind,
+                    text: text.to_owned(),
+                    syntax: None,
+                    parent: Some(construct.clone()),
+                    src: None,
+                    src_newlines: 0,
+                    src_col: 0,
+                };
+                out.push(synthetic(COLON, ":"));
+                out.push(synthetic(name.kind(), name.text()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The outermost item starting at `elem`.
+fn item_at(elem: &Elem<Verilog>) -> Option<SyntaxNode> {
+    let syntax = elem.syntax.as_ref()?;
+    let start = syntax.text_range().start();
+    let first = match syntax {
+        NodeOrToken::Node(n) => n.clone(),
+        NodeOrToken::Token(t) => t.parent()?,
+    };
+    first
+        .ancestors()
+        .take_while(|n| n.text_range().start() == start)
+        .filter(crate::kinds::is_item::<Verilog>)
+        .last()
+}
+
+/// Declarations that `between_declaration_groups` keeps apart when they
+/// follow one another.
+fn declaration_group(kind: SyntaxKind) -> Option<u8> {
+    Some(match kind {
+        PACKAGE_IMPORT => 0,
+        PARAM_DECL => 1,
+        PORT_DECL => 2,
+        TYPEDEF_DECL => 3,
+        NET_DECL | DATA_DECL => 4,
+        GENVAR_DECL => 5,
+        FUNCTION_DECL | TASK_DECL => 6,
+        _ => return None,
+    })
+}
+
+fn blank_line_rule(
+    elems: &[Elem<Verilog>],
+    an: &Analysis<Verilog>,
+    i: usize,
+    config: &BlankLinesConfig,
+) -> Option<(BlankLines, bool)> {
+    let begins = |e: &Elem<Verilog>| {
+        e.is_token(BEGIN_KW) && matches!(e.parent_kind(), Some(BLOCK_STMT | GENERATE_BLOCK))
+    };
+    let prev = &elems[i - 1];
+    // After `begin`, or `begin : name`.
+    let named = i >= 3
+        && prev.kind != COLON
+        && prev.parent_kind() == Some(END_LABEL)
+        && begins(&elems[i - 3]);
+    if begins(prev) || named {
+        return config.after_begin.map(|r| (r, false));
+    }
+    if begins(&elems[i]) {
+        return config.before_begin.map(|r| (r, false));
+    }
+    if an.section[i] {
+        return config.before_end.map(|r| (r, false));
+    }
+    if !an.item_start[i] {
+        return None;
+    }
+    let item = item_at(&elems[i])?;
+    // The item just before, in the same construct: none for the first one.
+    let prev = (0..i).rev().find(|&k| !elems[k].is_comment())?;
+    let parent = item.parent()?;
+    let last = match &elems[prev].syntax {
+        Some(NodeOrToken::Node(n)) => n.clone(),
+        Some(NodeOrToken::Token(t)) => t.parent()?,
+        // A name added after `end`.
+        None => elems[prev].parent.clone()?,
+    };
+    let before = last
+        .ancestors()
+        .find(|n| n.parent().as_ref() == Some(&parent))
+        .filter(crate::kinds::is_item::<Verilog>)?;
+    if matches!(
+        item.kind(),
+        PROCEDURE | GENERATE_REGION | GENERATE_FOR | GENERATE_IF | GENERATE_CASE
+    ) {
+        return config.before_process.map(|r| (r, true));
+    }
+    let rule = config.between_declaration_groups?;
+    let group = declaration_group(item.kind())?;
+    let other = declaration_group(before.kind())?;
+    (other != group).then_some((rule, true))
 }
 
 /// Whether `cur` is a directive right after `prev`, one that opens a
@@ -449,16 +925,19 @@ fn is_prefix_operator(elem: &Elem<Verilog>) -> bool {
 /// Whether `elem` is a token of an expression between brackets: an index,
 /// a range or a dimension.
 fn in_brackets(elem: &Elem<Verilog>) -> bool {
-    let Some(parent) = &elem.parent else {
-        return false;
-    };
+    elem.parent.as_ref().is_some_and(node_in_brackets)
+}
+
+/// Whether the tokens of `parent` are between brackets.
+fn node_in_brackets(parent: &SyntaxNode) -> bool {
     let mut child: Option<SyntaxNode> = None;
     for n in parent.ancestors() {
         match n.kind() {
-            ARG_LIST | PAREN_EXPR | CONCAT_EXPR => return false,
+            ARG_LIST | PAREN_EXPR | CONCAT_EXPR | RANGE_LIST => return false,
             DIMENSION | VALUE_RANGE => return true,
             // `x.y[i]`: the indexed name is not between the brackets.
             INDEX_EXPR if child.is_some() && child != n.first_child() => return true,
+            kind if Verilog::is_item_kind(kind) => return false,
             _ => {}
         }
         child = Some(n);
@@ -494,9 +973,24 @@ fn space_between(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &FormatConfi
     if prev.kind == ESC_IDENT {
         return true;
     }
+    // A macro written apart from what follows or precedes it, which would
+    // read as another macro or as a call once joined: `` `OP x ``.
+    if (matches!(prev.kind, MACRO_REF | MACRO_CALL) || matches!(cur.kind, MACRO_REF | MACRO_CALL))
+        && spaced_in_source(prev, cur)
+        && joined_lexes_differently(prev, cur)
+    {
+        return true;
+    }
     // Operators written apart that would read as one: `- -a`, `~ &b`.
     if spaced_in_source(prev, cur) && would_join(prev, cur) {
         return true;
+    }
+    // A number whose size or digits are a macro is kept as written:
+    // `` `W'd1 ``, `` 8'h`VALUE ``.
+    if (cur.kind == BASED_NUMBER && cur.parent_kind() == Some(MACRO_EXPR))
+        || (matches!(cur.kind, MACRO_REF | MACRO_CALL) && cur.parent_kind() == Some(LITERAL))
+    {
+        return spaced_in_source(prev, cur);
     }
     // `'1b` lexes as `'`, `1` and `b`: a space after the `1` would make
     // `'1` one token.
@@ -551,7 +1045,12 @@ fn space_between(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &FormatConfi
         _ if prev.kind == TICK => {
             spaced_in_source(prev, cur) && joined_lexes_differently(prev, cur)
         }
-        COLON => matches!(cur.parent_kind(), Some(CONDITIONAL_EXPR | END_LABEL)),
+        COLON => match cur.parent_kind() {
+            Some(CONDITIONAL_EXPR) => true,
+            // `begin : name`, `end : name`, and the `:` added after `end`.
+            Some(END_LABEL) => config.space_before_label_colon,
+            _ => cur.syntax.is_none() && config.space_before_label_colon,
+        },
         PLUS2 | MINUS2 if cur.parent_kind() == Some(POSTFIX_EXPR) => false,
         LBRACKET => {
             if cur.parent_kind() == Some(INDEX_EXPR) || prev.kind == RBRACKET {
@@ -613,6 +1112,94 @@ fn space_between(prev: &Elem<Verilog>, cur: &Elem<Verilog>, config: &FormatConfi
             spaced_in_source(prev, cur)
         }
         _ => true,
+    }
+}
+
+/// Whether `node` is the value after the `:` of a conditional expression.
+fn is_else_value(node: &SyntaxNode) -> bool {
+    node.parent()
+        .is_some_and(|p| p.kind() == CONDITIONAL_EXPR && p.last_child().as_ref() == Some(node))
+}
+
+/// How loosely a binary operator binds: the lower, the earlier an
+/// expression breaks at it. `**` never breaks.
+fn operator_class(kind: SyntaxKind) -> Option<u8> {
+    Some(match kind {
+        PIPE2 | ARROW | EQUIV => 1,
+        AMP2 => 2,
+        PIPE => 3,
+        CARET | TILDE_CARET => 4,
+        AMP => 5,
+        EQ2 | NEQ | EQ3 | NEQ2 | EQ2_Q | NEQ_Q => 6,
+        LT | LTE | GT | GTE => 7,
+        SHL | SHR | ASHL | ASHR => 8,
+        PLUS | MINUS => 9,
+        STAR | SLASH | PERCENT => 10,
+        _ => return None,
+    })
+}
+
+/// The class of the operator of a binary expression.
+fn binary_class(node: &SyntaxNode) -> Option<u8> {
+    node.children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .find_map(|t| operator_class(t.kind()))
+}
+
+/// Where a long line may break: binary operators (those between brackets
+/// last), the `:` of conditional values (`c ? a : b`), the `or` and `,`
+/// of a list of events and the `,` between the names of a declaration.
+fn breakable_operator(token: &SyntaxToken, parent: &SyntaxNode) -> Option<Operator<Verilog>> {
+    let kind = token.kind();
+    match parent.kind() {
+        CONDITIONAL_EXPR if kind == COLON => {
+            let mut chain = parent.clone();
+            while is_else_value(&chain) {
+                chain = chain.parent()?;
+            }
+            Some(Operator {
+                class: 0,
+                after_only: true,
+                chain,
+            })
+        }
+        NET_DECL | DATA_DECL | PORT_DECL | PARAM_DECL | GENVAR_DECL | STRUCT_MEMBER
+            if kind == COMMA =>
+        {
+            Some(Operator {
+                class: 0,
+                after_only: true,
+                chain: parent.clone(),
+            })
+        }
+        EVENT_CONTROL if matches!(kind, OR_KW | COMMA) => Some(Operator {
+            class: 0,
+            after_only: false,
+            chain: parent.clone(),
+        }),
+        BINARY_EXPR => {
+            let class = operator_class(kind)?;
+            // `a + b - c` nests as `(a + b) - c`: one chain.
+            let mut chain = parent.clone();
+            while let Some(up) = chain
+                .parent()
+                .filter(|p| p.kind() == BINARY_EXPR && binary_class(p) == Some(class))
+            {
+                chain = up;
+            }
+            // An index or a range reads better whole.
+            let last = if node_in_brackets(parent) {
+                LAST_RESORT
+            } else {
+                0
+            };
+            Some(Operator {
+                class: class | last,
+                after_only: false,
+                chain,
+            })
+        }
+        _ => None,
     }
 }
 
@@ -706,6 +1293,14 @@ fn anchors_of(
             let ctx = (ctx.0, ctx.1, Verilog::kind_to_raw(class).0);
             let d = config.declaration;
             declaration_anchors(node, an, ctx, (d, d, d), add);
+            true
+        }
+        ENUM_MEMBER => {
+            if config.declaration
+                && let Some(eq) = child_token(node, an, &[EQ])
+            {
+                add(Kind::DeclDefault, ctx, eq);
+            }
             true
         }
         CONTINUOUS_ASSIGN => {

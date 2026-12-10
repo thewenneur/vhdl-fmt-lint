@@ -2,22 +2,429 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-10
+
 ### Added
 
 - Quick fix for `sema/unread-signal`: removes the signal and every assignment to it, and
   leaves `open` where it was the actual of an output port.
+- **Verilog macros are expanded** (with `[verilog]` `mode = "full"`): `vfl check`, `vfl lint`
+  and the language server check the code a macro makes, with arguments, default arguments,
+  `` `` `` and `` `" ``, and report what they find at the macro use. Macros that stand for a
+  keyword, a dimension, a type, a parameter list, a case item or the size or digits of a
+  number (`` `W'd1 ``) now parse. `vfl fmt` still formats the text as written.
+- **`define_files` under `[verilog]`**: files whose `` `define ``s are in effect in every
+  file, for projects that compile a `defines.vh` first. The values of `defines`
+  (`"NAME=value"`) are now used, and `` `include `MACRO `` is followed.
+- **Three Verilog rules**: [`verilog/missing-include`](docs/lints.md#verilogmissing-include)
+  (an `` `include `` that is not found), [`verilog/undefined-macro`](docs/lints.md#verilogundefined-macro)
+  (a macro nothing defines) and [`verilog/unchecked-names`](docs/lints.md#verilogunchecked-names)
+  (says when and why the names of a module are not checked; `vfl lint` ends with the number
+  of such modules). An undefined macro used in the body of another macro is reported at the
+  use of that macro, and the message names the file of the project that defines the macro
+  when one does. A `define_files` entry that is not a file is reported.
+- **More SystemVerilog parses**: `bind`, DPI `import`/`export`, `extern` modules and
+  subroutines, `alias`, `let`, `timeunit`/`timeprecision`, `primitive` (UDP) declarations,
+  `matches ... &&&` conditions, and `` `begin_keywords "1364-2001-noconfig" ``. A module
+  bound into another one shows in the hierarchy, also when the `bind` is in another file.
+- **`[format.verilog]`** places `begin` and `else` in Verilog and SystemVerilog files:
+  `begin = "same-line"` writes `if (x) begin`, `"own-line"` puts `begin` on the next line,
+  and `else` does the same for an `else` after `end`. Both keep what is written by default.
+- **More `[format]` settings apply to Verilog and SystemVerilog files**: `end_label` adds or
+  removes the name after `endmodule`, `endfunction`, `end` and the like (SystemVerilog
+  only), `space_before_label_colon` spaces it, `case_alternative = "break"` puts the
+  statement of each case item on its own line, and `[format.blank_lines]` sets the blank
+  lines around `begin`, `end`, `always` blocks and groups of declarations.
+- **`vfl order` orders SystemVerilog files**: a package comes before the files that import
+  it or name what it declares (`pkg::name`), an interface before the modules with a port of
+  it, and `--top` keeps the packages and interfaces a module needs. A file that another one
+  includes and that declares no module, package or interface is no longer listed as a file to
+  compile. A package or module is found in the other libraries too, and the Questa script
+  has `-L` for them. The Questa and Vivado scripts pass the include directories and macros
+  (`+incdir+`, `+define+`, `set_property include_dirs` and `verilog_define`), and the JSON
+  output has them as `include_dirs` and `defines`, for the project and for each file.
+- **Tool files place Verilog files and give them include directories and macros**: `.f`
+  lists (`+incdir+`, `+define+`, `-incdir`, `-define`, `-I`, `-D`), FuseSoC `.core` and EDAM
+  files (`is_include_file`, and the `vlogdefine` of an EDAM file), Vivado projects and Tcl scripts
+  (`read_verilog -library`, `include_dirs`, `verilog_define`), Quartus settings
+  (`VERILOG_FILE`, `SYSTEMVERILOG_FILE`, `SEARCH_PATH`, `VERILOG_MACRO`), VUnit `run.py`
+  (`include_dirs`, `defines`), hdlmake `Manifest.py` and Questa projects (`vlog_options`).
+  Those of a tool file are for the files it lists: they are added to `[verilog]`
+  `include_dirs` and `defines`, whose macros win, and `vfl project` lists them
+  (`vfl config show` too, with `mode = "full"`). A file without a type is Verilog by the
+  `[verilog]` `extensions` and `sv_extensions`.
+- **Verilog names after `.` and `::` are checked**: `sema/unresolved-name` reports a name a
+  package does not declare (`pkg::WIDHT`, `import pkg::nope;`), a field a `struct` or
+  `union` does not have, a name an interface or the modport of a port does not have, and a
+  name a labelled generate block does not declare. `sema/no-matching-overload` reports a
+  call of a function or task with too few or too many arguments. The type of a value is
+  followed through `import pkg::type_t;`, the packages a package exports (`export *::*;`)
+  and the files the unit includes.
+- **Verilog instances are checked against the whole project**: `verilog/unknown-module`
+  (`info`, `warn` in `strict`) reports an instance of a module no file declares,
+  `sema/duplicate-unit` two modules or packages with one name, and `sema/unresolved-name`
+  more ports or parameter values connected by position than the module has. A Verilog
+  instance of a VHDL entity is checked against the entity's ports and generics; one that
+  names none of them is taken to be of another module of the name, and reported as such.
+  The usual Xilinx, Intel and Lattice primitives are known by name.
+- **More Verilog driver checks**: `verilog/multiple-drivers` also reports a `wire` or
+  output port with two continuous drivers, and drivers of overlapping bit ranges;
+  `sema/read-only-target` reports an assignment to an input port, a parameter, or a net in
+  a procedure; the new `verilog/mixed-assignments` (`warn`) reports a variable assigned
+  with both `=` and `<=`.
+- **Unused Verilog declarations of every kind**: `sema/unused-constant` (`localparam`, with
+  a fix), `sema/unused-variable` (genvars), `sema/unused-subprogram` (functions and tasks,
+  those of packages with its `public` option), `sema/unused-use` (imports) and the new
+  `verilog/unused-type` (`typedef`s; off, `warn` in `strict`).
+- **`vfl rules` says which rules apply to Verilog files**, in a `verilog` column, and
+  `vfl rules --explain` prints what a shared rule reports there.
+- **`/* vfl-ignore rule */`** silences findings in Verilog files like the `//` form. With
+  the new `[verilog] verilator_pragmas = true`, `// verilator lint_off CODE` ...
+  `lint_on CODE` silence the matching vfl rules between them, and `lint_save` and
+  `lint_restore` are followed.
+- **Naming conventions for more Verilog declarations**: `naming/interface`,
+  `naming/enum-member`, `naming/genvar`, `naming/modport` and `naming/macro`.
+- **More rules check Verilog and SystemVerilog files** with `[verilog]` `mode = "full"`, at
+  the levels they have for VHDL (the table in [docs/lints.md](docs/lints.md#verilog-and-systemverilog)
+  says what each reports there):
+  - widths and values: `sema/comparison-width`, `sema/index-range` (a bit or part select
+    outside the declared range), `sema/value-range` (`4'hFF`) and `sema/constant-condition`
+    (`if (1'b0)`, an unsigned value compared with zero);
+  - `case` statements: `sema/duplicate-choice` (an item written twice, a `casez`,
+    `casex` or `case ... inside` pattern that the patterns before it leave nothing to, and
+    two items of a `unique` case that match one value), `sema/dont-care-compare` (an `x`
+    or `z` in an item of a plain `case` or compared with `==`) and `style/case-others`;
+  - clocks and resets: `sema/clock-domain-crossing`, `sema/multi-bit-synchronizer`,
+    `sema/gated-clock`, `sema/clock-as-data`, `sema/mixed-clock-edges`, `sema/reset-source`,
+    `sema/init-reset-mismatch`, `sema/combinational-loop` (through `assign`s and
+    combinational blocks, a bit selected with a constant being followed on its own) and
+    `sema/internal-tristate`;
+  - synthesis: `sema/synthesis-delay`, `sema/synthesis-initial-value`,
+    `sema/synthesis-loop` and `sema/infinite-loop`;
+  - structure and style: `sema/hidden-declaration`, `style/one-unit-per-file`,
+    `style/file-header`, `style/magic-number`, `style/process-all` (`always_comb` instead
+    of a list of signals), `style/nesting-depth`, `style/multiple-declarations`,
+    `style/nested-comment`, `style/range-direction`, `style/prohibited` and
+    `style/missing-label` (generate blocks).
+- **`verilog/casex`**, **`verilog/defparam`** and **`verilog/empty-statement`** (a stray
+  `;`, with a fix): off by default, `warn` in the strict preset.
+- **`sema/width-mismatch` checks the ports sized by a parameter** in Verilog instances:
+  the width of `input [W-1:0] d` is computed with the values the instance gives. An
+  instance a `defparam` names is left alone.
+- **More Verilator codes are read with `verilator_pragmas`**: `CASEX`, `CASEOVERLAP`,
+  `CASEWITHX`, `CMPCONST`, `UNSIGNED`, `SELRANGE`, `UNOPTFLAT`, `DEFPARAM`, `STMTDLY`,
+  `ASSIGNDLY`, `INFINITELOOP`, `GENUNNAMED`, `VARHIDDEN` and `ASCRANGE` silence the rules
+  that report the same, and `WIDTH` also silences `sema/comparison-width`.
+- **`vfl doc` documents the inside of Verilog and SystemVerilog modules**: their signals,
+  constants, types, functions and tasks, their `always` blocks with the clock, the reset
+  and what each drives, their continuous assignments and their state machines (a state
+  of an `enum` type or compared with constants in a `case`), with the data flow,
+  combinational logic, clock domain and reset diagrams VHDL architectures have.
+  `vfl schema fsm`, `dataflow`, `combinational`, `clocks` and `resets` draw them for a
+  module.
+- **SystemVerilog packages and interfaces get a documentation page**: a package with its
+  parameters, types and functions; an interface with its parameters, ports, signals and
+  modports. The modules that import a package or have a port of an interface are in the
+  dependencies diagram and the hierarchy, and the size of a port follows `typedef`,
+  `enum` and packed `struct` and `union` types, also those of a package.
+- **`vfl spec` reads Verilog and SystemVerilog**: `// @spec`, `// @req` and
+  `// @verifies` comments apply to the module, parameter, port, declaration, `always`
+  block or instance they are written at, and a module or interface gets a specification
+  page with its interface, clocks and resets, behavior, state machines, registers and
+  requirements. Spec comments are left out of the documentation of a module.
+- **Spec comments are read on every line of a block comment**: a `@spec`, `@req` or
+  `@verifies` tag in a `/* */` comment of several lines is found on any of its lines,
+  also after the `*` that starts each line, in Verilog and in VHDL-2008. Before, only a
+  tag right after the `/*` was read.
+- **An instance in a Verilog `generate` block is shown with the labels of its blocks**
+  (`g_stage.u_reg`) in the documentation.
+- **`vfl new` and the editors' generate commands take a Verilog module as they take an
+  entity.** `vfl new component fifo` and `component-instance` write what a VHDL architecture
+  needs to instantiate the module `fifo`; `vfl new instance fifo` writes its Verilog
+  instantiation, with every parameter and port connected by name; `vfl new tb fifo` writes
+  a Verilog or SystemVerilog testbench next to it (`fifo_tb.v`, `fifo_tb.sv`), with the
+  clock, the reset and the design under test. Bits become `std_logic`, packed vectors
+  `std_logic_vector` and parameters `integer` generics; what VHDL cannot say (an interface
+  port, a width it cannot compute, a default above the range of `integer`) is marked with
+  a `TODO` or left open, and the second of two names that differ by their case only is an
+  extended identifier. A Verilog testbench declares the `localparam`s of the module body
+  that its parameters and port types use, and an escaped name stays escaped.
+- **`vfl new --lang vhdl|verilog|sv`** chooses the language of an instantiation or a
+  testbench: `vfl new instance alu --lang verilog` instantiates the VHDL entity `alu` in a
+  Verilog module, `vfl new tb alu --lang sv` writes its SystemVerilog testbench, and
+  `--lang vhdl` gives a module a VHDL instantiation or testbench. With `--lang verilog`,
+  the testbench of a SystemVerilog module is Verilog: `int` becomes `integer`, and a type
+  parameter, an import, a named type or a value such as `'0` is left out or replaced, with
+  a `TODO`.
+- **"Generate testbench" is offered on a Verilog module header** in the editors, as on an
+  entity declaration (with `[verilog]` `mode = "full"`). The `vfl/generate` request of the
+  language server takes a `language`, and `vfl/entities` lists the modules with theirs.
+- **Hover, go to definition, find references, highlights and rename work in Verilog and
+  SystemVerilog files** (with `[verilog]` `mode = "full"`): for the signals, parameters,
+  types, functions and blocks of a module, interface or package, for what is imported
+  from a package or named as `pkg::name`, for the module, ports and parameters of an
+  instance, for the signals and modports of an interface port, for the members of a
+  `struct` or `union` (`s.field`, and the keys of an assignment pattern whose type is
+  known), for what is named through an instance or a block (`u_sub.sig`, `gen_a[0].t`),
+  for the arguments a call names (`f(.n(1))`), for what a package exports and what
+  another file declares outside its units, and for an included file. The code that an
+  `` `ifdef `` leaves out is read too: its names are found, listed and renamed with the
+  rest, except those it declares itself in a routine, a block or a module of its own,
+  which are other things than what the file declares under the same name. Go to declaration, type definition and implementation, selection ranges and
+  linked editing of the name after `end` work there too.
+- **Macros are names too**: hover shows the `` `define ``, go to definition goes to it
+  from a use or from an `` `ifdef ``, find references lists every use and test of the
+  macro, and rename changes them all when every file that names it is one of the
+  project. A place where a macro expands to a name is listed among the references of
+  that name.
+- **Navigation crosses between VHDL and Verilog in both directions**: from a Verilog
+  instance to the VHDL entity and its ports, and find references on a module, entity,
+  port or parameter lists the instances of both languages.
+- **Rename works for what Verilog declares**, from a Verilog file or from the VHDL that
+  instantiates a module: the new name must be an identifier of the file's standard and
+  not a keyword, and the rename is refused, with the reason, when the name is taken,
+  when a `.name` or `.*` connection names it, when a macro expands to that very name,
+  or, for a member of a `struct`, when it is selected from something whose type vfl
+  cannot tell.
+- **Workspace symbols list the Verilog units** with the functions, tasks, types and
+  parameters of packages.
+- **The outline of a Verilog file lists more**: labelled and `always` blocks, the names
+  of an `enum`, the fields of a `struct`, modports, genvars and imports.
+- **VS Code and Zed have snippets for Verilog and SystemVerilog**: `module`,
+  `always-ff-async`, `always-ff-sync`, `always-comb`, `case`, `fsm`, `for-generate` and
+  `function`, written in Verilog-2001 in a `.v` file and with `always_ff`, `always_comb` and
+  a `typedef enum` in a `.sv` file, where `package` and `interface` are offered too.
+- **The editors have a setting for `[verilog]` `mode`**, over the project's `vfl.toml` and
+  not set by default: `vfl.verilog.mode` in VS Code (with `vfl.verilog.include_dirs` and
+  `vfl.verilog.defines`) and **My Verilog mode (over vfl.toml)...** in Notepad++. With
+  `full`, a Verilog file opened on its own is checked, formatted and outlined without a
+  `vfl.toml` that says so.
+- **VS Code shows the diagrams, the documentation and the specification of a Verilog
+  file**: **vfl: Show Diagrams**, **Generate Documentation** and **Generate Specification**
+  are offered on Verilog and SystemVerilog files, and the diagrams are drawn again when one
+  is saved.
+- **Completion in Verilog and SystemVerilog files** (with `[verilog]` `mode = "full"`):
+  after the `.` of a named connection, the ports or parameters of the module that are not
+  connected yet, VHDL entities included; after the `.` of a struct, an interface port or an
+  instance, its members; after `::`, what the package declares; after a backtick, the
+  macros and the directives; after `$`, the system tasks; elsewhere, what is visible at
+  the cursor, the keywords of the file's standard and, where an item of a module goes, the
+  modules and entities of the project, which insert a whole instantiation.
+- **Signature help and inlay hints in Verilog files**: the ports or parameters of the
+  module being instantiated, and the arguments of the function or task being called, with
+  the one being typed highlighted; the formal name before each positional connection or
+  argument, as `[lsp.inlay_hints]` has it for VHDL.
+- **The design hierarchy crosses the languages**: `vfl/hierarchy` starts from the Verilog
+  modules nothing instantiates as well, shows the instances of a module (with its named
+  generate blocks as groups) under it, whichever language instantiates which, and takes a
+  module as `top`, by its name as written where two differ only in case. Its `entities`
+  list has the modules too.
+- **Instance counts and call hierarchy in Verilog files**: the "N instances" code lens is
+  on each module and counts its instances in both languages, the call hierarchy of a
+  module lists what instantiates it and what it instantiates, and that of a function or
+  task its callers and callees.
+- **A mixed-language example**, [examples/mixed](examples/mixed/README.md): a VHDL design
+  that instantiates a SystemVerilog module, with `[verilog]` `mode = "full"`, `include_dirs`
+  and `defines`, and the documentation and specification vfl generates from it. The
+  configuration guide has a Verilog lint lesson,
+  [examples/config/lint/07-verilog](examples/config/lint/07-verilog), and
+  [docs/ai.md](docs/ai.md) a recipe and the `[verilog]` keys for assistants that write
+  `vfl.toml`.
 - Quick fix for `sema/unbounded-wait`: adds `for 5 us` to the `wait` and an `assert` of
   its condition on the next line. Options `timeout` and `message` (`{condition}` stands
   for what is awaited): `"sema/unbounded-wait" = { timeout = "1 ms", message = "..." }`.
+- **Rename works for what Verilog declares** (with `[verilog]` `mode = "full"`), from a
+  Verilog file or from the VHDL that instantiates a module: the new name must be an
+  identifier of the file's standard and not a keyword, nor a VHDL extended identifier
+  (`\x\`) when both languages name it, and the rename is refused, with the reason, when
+  the name is taken,
+  when a `.name` or `.*` connection names it, when a macro expands to that very name,
+  or, for a member of a `struct`, when it is selected from something whose type vfl
+  cannot tell.
+
+### Changed
+
+- **A Verilog file that is a piece of another is checked as that piece**: a list of ports,
+  the items of a `case`, the statements of a block, the names of an `enum` or the items of a
+  class kept in an include file no longer report syntax errors, and a real error in such a
+  file is still reported. `vfl fmt` leaves these files as they are.
+- **An included file is also looked for among the files of the project**: `` `include
+  "common_cells/registers.svh" `` finds `include/common_cells/registers.svh` without an
+  `include_dirs` entry.
+- **An end label that does not match is an error** (`endmodule : other`,
+  `end : other`), as the standard has it. The rest of the file is still linted, as the
+  code means the same with it.
+- **A SystemVerilog keyword in a `.v` file says so**: the syntax error names the keyword and
+  how to have the file read as SystemVerilog.
+- **Long Verilog lines are broken at their operators**, as VHDL ones are, when breaking
+  their lists is not enough: `?:` first (the continuation lines start under the first
+  value), then `||`, `&&` and so on, following `break_expressions` and `operator_position`.
+  The operators of an index or a range (`mem[base + offset]`) break last, when nothing
+  else on the line can.
+- **Verilog code in an `` `ifdef `` branch that is not compiled is formatted** when it reads
+  as whole items, statements, ports, connections, arguments or values in braces. Half a
+  statement is moved to where the branch compiled instead of it is, its lines keeping
+  their indentation relative to one another. It was kept as written, at whatever
+  indentation it had. Formatting a selection or the line just typed formats such a branch
+  only when a selected line is in it.
+- **Verilog concatenations, assignment patterns, the sets of `inside` and connections by
+  position are laid out as lists**: they keep the line breaks written in them, and are
+  broken one element per line only when too long. When the first value is written after
+  the `{`, the lines after it start under that value (`{a,` then `b}`), unless
+  `[format.align] conditional_continuation` is off. An instance with connections by
+  position, or a gate, is no longer spread one connection per line.
+- **Verilog module headers are joined**: `(` after `#(...)`, and the name of an instance
+  after its parameter values, go on the line of the `)` before them. With
+  `close_paren = "attached"` the ports are indented one level, not two.
+- **A Verilog line longer than `max_width` no longer pushes the `;` and `=` of the lines
+  around it out to its width**, and a line that lining up with the others would make longer
+  than `max_width` stays as it is: the others line up without it.
+- **Verilog constructs kept as written, such as `specify` blocks, move as one piece** when
+  their first line is indented.
+- **The arguments of a Verilog function or task follow `naming/variable`**, not the
+  conventions for the ports of a module (`naming/port`, `naming/input-port`).
+- **`project/constant-port` counts the instances in Verilog modules**: a port of a VHDL
+  entity that a Verilog instance connects to something else is no longer reported.
+- **Linting a Verilog file walks its tree fewer times**: the `` `default_nettype ``
+  directives are read once for a file, not for each of its modules, and the rules share one
+  walk for assignments, calls and selected names.
+- **Renaming a VHDL entity, port or generic renames it in the Verilog modules that
+  instantiate it.** The rename is refused, with the place, where it cannot be written:
+  a `.name` or `.*` connection, a name a macro makes, or a new name that is not a plain
+  Verilog identifier.
+- **A signal connected to a port of a VHDL entity in a Verilog instance is read or driven
+  by it**, following the port's mode, instead of being taken as both.
+- **The pages of `vfl doc` name Verilog units as they are**: `Module`, `Interface`,
+  `Parameters` and `Always blocks` instead of the VHDL words, the index counts modules
+  and interfaces apart from entities, and a port of a named type has a *Type* column.
+- **Editing a Verilog header updates the files that include it**: they are read again
+  with the header as it is in the editor, saved or not, once typing pauses and without
+  holding up the editor: those the change leaves as they were are not checked again, and
+  the others a few at a time, with the requests of the editor answered in between.
+  Formatting a file reads the unsaved header too, and the headers
+  of the include directories, those of `include_dirs` and those the tool files give, are
+  watched for changes on disk.
+- **Names from packages are colored in Verilog files**: a name that is imported, named
+  as `pkg::name` or declared in an enclosing scope gets the color of its declaration,
+  also on the `import` line itself. Asking for the colors of a part of a file that has
+  not changed costs nothing more.
+- **Notepad++: Insert component instantiation and Insert component declaration**, which
+  write VHDL, say so in a Verilog file instead of inserting it.
+- **VS Code: Show Diagrams says why it shows the index** for a file that has no page, such
+  as a Verilog file of a project whose `[verilog]` `mode` is `"off"`.
+- **Notepad++: every command works in a Verilog file** but the three that write or read
+  VHDL (Insert component instantiation, Insert component declaration, Generate fixture
+  values): go to definition, implementation and type definition, find references, rename,
+  highlight uses, expand selection, the type on hover, parameter hints, completion (also
+  after `::`, a backtick and `$`), the call hierarchy and the design hierarchy, with
+  `[verilog]` `mode = "full"`.
+- **VS Code: the VHDL Hierarchy view is the Design Hierarchy view**: it shows Verilog
+  modules, which can be picked or set as the top, opened (**Open Module**) and given a
+  testbench from their context menu.
+- **Verilog and SystemVerilog support is no longer "in progress".** With `[verilog]`
+  `mode = "full"`, `vfl` no longer warns on standard error that it is, and VS Code and
+  Notepad++ no longer show the message. The default is still `mode = "names"`: without a
+  `vfl.toml` that sets it, Verilog files are read only for the modules VHDL instantiates,
+  and `vfl check`, `vfl fmt` and `vfl lint` say that they skip them. What only
+  verification uses (classes, covergroups, properties, sequences and constraints) is read
+  and not checked.
+- **`vfl --help` and the packages describe vfl as a VHDL, Verilog and SystemVerilog tool.**
 
 ### Fixed
 
+- **An expression of thousands of terms no longer crashes vfl**: a long chain of binary
+  operators (a few nested macros can make one) overflowed the stack in `vfl lint` and the
+  language server. One macro use now expands to 64 KiB of code at most and is left as written
+  beyond that.
+- **`extern` followed by anything but a module, interface, program, primitive, function or
+  task is a syntax error.**
+- **Formatting a selection with `[format.blank_lines]` rules** gives the lines the blank
+  lines that formatting the file does: a process, or an `always` block, after a comment
+  set apart by a blank line kept its single blank line.
+- Notepad++: **My lint preset** and **My format style** open the settings window (on
+  their row) instead of a list at the caret, which could show nowhere.
+- **`vfl check`, `vfl fmt` and `vfl config show` with a relative path find the `vfl.toml`
+  above the current directory**: run inside a repository nested in the project (a clone, an
+  IP with its own `.git`), they used the defaults, and so skipped every Verilog file.
+- **`vfl fmt -` given Verilog without `--stdin-filename` says to pass it**, instead of the
+  syntax errors of reading it as VHDL.
+- Notepad++ and `scripts/pre-commit` take a file for Verilog by the `[verilog]`
+  `extensions` and `sv_extensions` of its project, not only by `.v`, `.vh`, `.sv` and `.svh`.
+- **`sema/width-mismatch` on an array of Verilog instances**: `sub u [3:0] (.d(bus))`
+  with a `bus` that has the bits of the four `d` ports is no longer reported.
+- **`sema/undriven-signal` on a queue or an array filled by its methods**: a variable
+  that `q.push_back(x)`, `q.delete` or another method changes is no longer reported as
+  never assigned. The built-in methods that only read (`size`, `exists`, `find`, `xor`,
+  `unique`, the `next` of an enumeration, ...) still leave it undriven.
+- **`sema/unresolved-name` on the iterator of an array method**: the name a call gives
+  its iterator, `x` in `q.find(x) with (x > 3)`, is no longer reported as not declared.
+- **`vfl doc` on two instances of one label**: the port maps of instances that two
+  branches of a generate give the same label were written to one file, the second over
+  the first. Each has its own file now.
+- **`sema/unused-constant` on a value given to a class**: a `localparam` used in
+  `pkg::driver #(.TA(TA))` is no longer reported.
+- **`verilog/nonblocking-in-combinational` on a delayed assignment**: `y <= #5 a;` in an
+  `always @(a)` block, which models a wire with a delay, is no longer reported.
+- **`doc/stale-reference` on a requirement a Verilog module defines**: a VHDL testbench
+  whose `@verifies` comment names a requirement written in a `// @req` comment is no
+  longer told that nothing defines it. The editor reads a file for its requirements once,
+  not each time it lints a file with a `@verifies` comment.
+- **`vfl doc` on a Verilog module and a VHDL entity of one name**: the architecture of the
+  entity was written on the page of the module. It is on the page of the entity, and what
+  it instantiates names it (`top(rtl)`).
+- **`sema/inferred-latch` on a `default` that is never taken**: `default: ;` after items
+  that list every value of the selector, which is what the fix of `style/case-others`
+  writes, was reported as a path that assigns nothing.
+- **A request sent right after a file was saved could wait for the next message**: when
+  the editor reported a change of a file whose content was the same, the language server
+  answered the request that followed only once something else arrived.
+- **Code actions on a file with thousands of fixable findings** took seconds, on every
+  move of the cursor: the fixes that "Fix all safe vfl problems" can make together are
+  now found by comparing their ranges.
+- **`sema/unresolved-name` on what a wildcard import gives**: a DPI import, a `let`, a
+  class or a covergroup of a package is declared in the modules that `import pkg::*;`, as
+  it was for `import pkg::name;` and `pkg::name`. `sema/unused-use` no longer reports such
+  an import as giving nothing when only one of these is used.
+- **`for (int i = 0, j = 7; ...)` declares both variables**: the second one was reported as
+  not declared.
+- **A range of enumeration names declares its names**: `S0`, `S1` and `S2` for `S[3]`, `T2`
+  and `T3` for `T[2:3]`. They were reported as not declared, and a `case` that lists them
+  all is complete.
+- **A name that starts with an instance of the project is not reported as not declared**:
+  `u_dut.q` in a checker bound into a module is looked up through the modules above it
+  (IEEE 1800-2017 23.8).
+- **Long `else if` chains and `? :` chains parse**: 125 branches or more (an address
+  decoder, a priority mux) were the syntax error `nesting too deep`, in statements, in
+  generate constructs and in expressions. The branches of a chain are no longer nesting,
+  up to 250 of them around one place.
+- **`vfl lint --fix` no longer leaves a latch behind**: the `default: ;` that the fix of
+  `style/case-others` adds to a `case` that lists every value made `sema/inferred-latch`
+  report an error. A `default` that assigns less than the items do is not a path of a `case`
+  that lists every value or has a `full_case` directive.
+- **`vfl fmt` leaves a piece of code another file includes as it is**, as documented: it
+  failed with the syntax errors of reading the piece as a whole file, so that
+  `vfl fmt --check` could not pass in a project with such a file. Formatting it in an editor
+  changes nothing either.
+- **Ports with escaped names** (`\d-in `, `\bus$out `): the VHDL instantiation and
+  testbench that `vfl new --lang vhdl` writes for such a module (`\d-in\ => ...`) are
+  accepted by `vfl lint`, which reported that the module has no such port and that the port
+  is not associated; a Verilog instance that connects one (`.\d-in (d)`) is no longer told
+  that the module has no port `d-in`; and the diagrams of `vfl doc` show each of these ports
+  once, not once connected and once open.
+- **A module whose port or parameter list holds a macro that is not expanded** may have
+  more ports than those written: a VHDL port map or a Verilog instance that names another
+  one is no longer reported, also in the default `mode = "names"`.
+- **A UTF-8 byte order mark at the start of a file is not a syntax error**, in VHDL and in
+  Verilog files: `vfl check`, `vfl lint` and the language server reported `unexpected
+  character` on files that Windows editors and Vivado write, which `vfl fmt` formatted.
+- **Linting a Verilog module with thousands of `always` blocks** took time that grew with
+  the square of their number (8 s for 32768 blocks, now under 1 s), and so did formatting a
+  Verilog line of thousands of operands and `vfl spec` on a design unit with thousands of
+  registers, in both languages.
 - The **Ignore in this file** quick fix no longer writes above the file header: it adds the
   rule to the header's `vfl-ignore-file` comment if there is one, else goes just after the
   header. `[lint] ignore_file_zone`, a pattern, names a zone of the header for these
   comments: they go on their own line below it.
-- Notepad++: **My lint preset** and **My format style** open the settings window (on
-  their row) instead of a list at the caret, which could show nowhere.
 
 ## [0.19.0] - 2026-12-09
 

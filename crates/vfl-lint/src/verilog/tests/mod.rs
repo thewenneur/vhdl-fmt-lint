@@ -5,10 +5,14 @@
 //! the line reported; [`check`] fails on a finding not marked and on a mark
 //! not found, so each test covers both what is reported and what is not.
 
+mod clocks;
 mod fsm;
 mod instances;
+mod macros;
+mod members;
 mod names;
 mod procedures;
+mod statements;
 mod style;
 mod width;
 
@@ -33,10 +37,24 @@ pub struct Found {
 }
 
 /// Lints `files` (name, text) together, with the rules `rules` on and the
-/// naming conventions of `lint` (a `[lint]` table).
+/// naming conventions of `lint` (a `[lint]` table). A `.vhd` file is
+/// analyzed with them and not linted.
 pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Found, Finding)> {
     let root = Path::new("/project");
-    let config = Config::default();
+    // The files a rule checks are read whole, as with `mode = "full"`.
+    let mut config = Config::default();
+    config.verilog.mode = vfl_config::VerilogMode::Full;
+    let (vhdl, files): (Vec<_>, Vec<_>) = files.iter().partition(|(n, _)| n.ends_with(".vhd"));
+    let files = files.as_slice();
+    let vhdl = vhdl
+        .iter()
+        .map(|(name, text)| vfl_sema::FileInput {
+            path: root.join(name),
+            text: (*text).into(),
+            green: (vfl_syntax::parse(text, vfl_syntax::Standard::Vhdl2008).green()).clone(),
+            libraries: vec!["work".into()],
+        })
+        .collect();
     let parsed: Vec<VerilogFile> = files
         .iter()
         .map(|(name, text)| {
@@ -59,11 +77,11 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
             modules: f.foreign.clone(),
         })
         .collect();
-    let analysis = Analysis::with_foreign(Vec::new(), foreign);
+    let analysis = Analysis::with_foreign(vhdl, foreign);
     let exports: Vec<(PathBuf, Arc<Exports>)> = parsed
         .iter()
         .map(|f| {
-            let exports = Exports::new(&f.parse.syntax(), f.parse.includes());
+            let exports = Exports::new(&f.parse);
             (f.path.clone(), Arc::new(exports))
         })
         .collect();
@@ -71,19 +89,34 @@ pub fn lint_with(files: &[(&str, &str)], rules: &[&str], lint: &str) -> Vec<(Fou
     let lint: LintConfig = toml::from_str(lint).unwrap();
     let (conventions, errors) = crate::naming::conventions(&lint);
     assert!(errors.is_empty(), "{errors:?}");
+    let enabled = |rule: &str| rules.contains(&rule);
+    let mut errors = Vec::new();
+    let styled = Config {
+        lint: lint.clone(),
+        ..Config::default()
+    };
+    let options = crate::StyleOptions::new(&styled, &enabled, &mut errors);
+    let structure = crate::structure_options(&lint, &enabled, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
     let mut out = Vec::new();
     for (file, (name, _)) in parsed.iter().zip(files) {
         let root = file.parse.syntax();
         let ctx = Context {
             text: &file.text,
             root: &root,
+            parse: &file.parse,
             path: &file.path,
             includes: file.parse.includes(),
             project: &project,
             max_line_length: 100,
             indent: 4,
             conventions: &conventions,
-            parses: file.parse.errors().is_empty(),
+            lint: &lint,
+            parses: (file.parse.errors().iter()).all(vfl_verilog_syntax::is_label_mismatch),
+            systemverilog: !name.ends_with(".v"),
+            magic_allow: &options.magic_allow,
+            header: options.header.as_ref(),
+            structure: &structure,
         };
         let mut findings = Vec::new();
         super::check(&ctx, |rule| rules.contains(&rule), &mut findings);

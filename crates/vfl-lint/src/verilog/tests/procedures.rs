@@ -83,6 +83,9 @@ fn nonblocking_assignments_in_combinational_blocks() {
     always @(a or b) w <= a | b; // expect: verilog/nonblocking-in-combinational
     always @(posedge a) w <= b;
     always_latch if (a) y <= b;
+    // A transport delay.
+    always @(a) y <= #5 a;
+    always @(a) z <= @(posedge b) a;
 endmodule
 ";
     check(text, NONBLOCKING);
@@ -132,6 +135,35 @@ fn latches_from_paths_that_do_not_assign() {
     end
 endmodule
 ",
+        LATCH,
+    );
+}
+
+#[test]
+fn a_default_that_is_never_taken_makes_no_latch() {
+    // What the fix of `style/case-others` writes must not be an error.
+    let text = "module m (input logic [1:0] sel, input logic [7:0] d, output logic [7:0] f);
+    always_comb begin
+        case (sel)
+            2'd0: f = d;
+            2'd1: f = ~d;
+            2'd2: f = d + 1;
+            2'd3: f = d - 1;
+        endcase
+    end
+endmodule
+";
+    check(text, LATCH);
+    let found = super::lint(text, &["style/case-others"]);
+    let fixed = crate::apply_fixes(text, [found[0].1.fix.as_ref().unwrap()]).0;
+    assert!(fixed.contains("default: ;"));
+    check(&fixed, LATCH);
+    // A `default` that some value takes still must assign.
+    check(
+        &fixed.replace("            2'd3: f = d - 1;\n", "").replace(
+            "2'd0: f = d;",
+            "2'd0: f = d; // expect: sema/inferred-latch",
+        ),
         LATCH,
     );
 }
@@ -482,6 +514,24 @@ endmodule
 }
 
 #[test]
+fn an_edge_of_a_name_in_parentheses() {
+    // As a register macro writes it: the reset is asynchronous in both.
+    check(
+        "`define FF(q, d, clk, rst_n) always_ff @(posedge (clk) or negedge (rst_n)) \\
+    if (!rst_n) q <= '0; else q <= (d);
+module m (input logic clk, input logic rst_ni, input logic d, output logic a, output logic b);
+    always_ff @(posedge clk or negedge rst_ni) begin
+        if (!rst_ni) a <= 0;
+        else a <= d;
+    end
+    `FF(b, d, clk, rst_ni)
+endmodule
+",
+        RESETS,
+    );
+}
+
+#[test]
 fn a_reset_used_two_ways_in_a_unit() {
     let text = "module m (input logic clk, input logic rst, input logic [7:0] d, output logic [7:0] a, output logic [7:0] b, output logic [7:0] c);
     always_ff @(posedge clk or posedge rst) begin
@@ -571,12 +621,22 @@ endmodule
 }
 
 #[test]
-fn nets_and_generate_alternatives_may_have_several_drivers() {
+fn resolved_nets_and_generate_alternatives_may_have_several_drivers() {
     check(
-        "module m #(parameter bit A = 1) (input logic a, input logic b, output logic q);
-    wire w;
-    assign w = a;
-    assign w = b;
+        "module m #(parameter bit A = 1) (
+    input logic a, input logic b, input logic en, output logic q, inout wire io, output wire bus
+);
+    // Nets made to have several drivers, and a bus driven with `z`.
+    tri t;
+    assign t = a;
+    assign t = b;
+    wor o;
+    assign o = a;
+    assign o = b;
+    assign io = en ? a : 1'bz;
+    assign io = b;
+    assign bus = en ? a : 'z;
+    assign bus = !en ? b : 'z;
     logic y;
     if (A) begin : g_a
         always_comb y = a;
@@ -599,5 +659,294 @@ endmodule
     assert_eq!(
         messages(text, DRIVERS),
         ["`x` is also assigned by the block at line 3; a variable must have one driver"]
+    );
+}
+
+#[test]
+fn wires_with_more_than_one_driver() {
+    check(
+        "module m (input logic a, input logic b, output wire o, output wire [3:0] v);
+    wire w;
+    assign w = a;
+    assign w = b; // expect: verilog/multiple-drivers
+    wire init = a;
+    assign init = b; // expect: verilog/multiple-drivers
+    assign o = a;
+    assign o = b, v[0] = a; // expect: verilog/multiple-drivers
+    assign v[3:1] = {a, b, a};
+endmodule
+",
+        DRIVERS,
+    );
+    let text = "module m (input logic a, input logic b);
+    wire w;
+    assign w = a;
+    assign w = b;
+endmodule
+";
+    assert_eq!(
+        messages(text, DRIVERS),
+        [
+            "`w` is also driven by the assignment at line 3; the drivers of a `wire` conflict when they differ"
+        ]
+    );
+}
+
+#[test]
+fn drivers_of_the_same_bits() {
+    check(
+        "module m #(parameter int W = 4) (
+    input logic clk, input logic a, input logic b, input logic [1:0] i,
+    output logic [7:0] v, output logic [7:0] u, output logic [7:0] p
+);
+    localparam int TOP = 7;
+    always_comb v[3:0] = {4{a}};
+    always_comb v[TOP:4] = {4{b}};
+    always_comb v[4] = a; // expect: verilog/multiple-drivers
+    always_comb v[2:1] = {2{b}}; // expect: verilog/multiple-drivers
+    // The whole of it and a part.
+    always_ff @(posedge clk) u <= '0;
+    always_comb u[0] = a; // expect: verilog/multiple-drivers
+    // Bits that are not known are not compared.
+    always_comb p[i] = a;
+    always_comb p[W-1:0] = '0;
+    always_comb p[i +: 2] = '0;
+endmodule
+",
+        DRIVERS,
+    );
+}
+
+/// One driver for each bit, as a register block writes them: none is
+/// reported, and one more for a bit already driven is.
+#[test]
+fn a_driver_for_each_bit() {
+    let assigns: String = (0..200)
+        .map(|i| format!("    assign o[{i}] = a;\n"))
+        .collect();
+    let text = format!(
+        "module m (input logic a, output wire [255:0] o, output logic [3:0] q);
+{assigns}    assign o[255:200] = '0;
+    assign o[100] = ~a; // expect: verilog/multiple-drivers
+    always_comb begin
+        q[3] = a;
+        q[0] = a;
+    end
+    always_comb q[2:1] = '0;
+    always_comb q[3:3] = ~a; // expect: verilog/multiple-drivers
+endmodule
+"
+    );
+    check(&text, DRIVERS);
+}
+
+#[test]
+fn a_local_of_the_name_of_a_signal_is_not_a_driver() {
+    check(
+        "module m (input logic clk, input logic [7:0] a, output logic [7:0] cnt);
+    always_ff @(posedge clk) cnt <= a;
+    always_comb begin
+        for (int i = 0; i < 8; i++) begin
+            automatic logic cnt;
+            cnt = a[i];
+        end
+    end
+endmodule
+",
+        &[
+            "verilog/multiple-drivers",
+            "verilog/mixed-assignments",
+            "sema/read-only-target",
+        ],
+    );
+}
+
+#[test]
+fn assignments_to_what_cannot_be_assigned() {
+    check(
+        "module m #(parameter int P = 1) (
+    input wire clk, input logic rst, input logic [7:0] d,
+    output wire o, output o2, output logic q, output reg r, bus_if.master bus, inout wire io,
+    input logic last, bus_if.master many [2]
+);
+    localparam int L = 1;
+    wire w;
+    wire [7:0] wide;
+    tri t;
+    logic v;
+    genvar g;
+    struct packed { logic f; } s;
+    assign rst = 1'b0; // expect: sema/read-only-target
+    assign o = d[0];
+    assign w = d[1];
+    assign io = d[2];
+    always_comb begin
+        w = d[0]; // expect: sema/read-only-target
+        wide[0] = d[0]; // expect: sema/read-only-target
+        t = d[0]; // expect: sema/read-only-target
+        o2 = d[0]; // expect: sema/read-only-target
+        v = d[0];
+        q = d[0];
+        r = d[0];
+        s.f = d[0];
+        bus.valid = d[0];
+        many[0].valid = d[0];
+    end
+    always_ff @(posedge clk) begin
+        clk <= 1'b0; // expect: sema/read-only-target
+        L = 2; // expect: sema/read-only-target
+        P += 1; // expect: sema/read-only-target
+        g = 0; // expect: sema/read-only-target
+    end
+    // An argument of a function is a variable of its own.
+    function automatic logic f(input logic rst);
+        rst = 1'b0;
+        return rst;
+    endfunction
+    function old;
+        input d;
+        begin
+            d = 1'b0;
+            old = d;
+        end
+    endfunction
+endmodule
+",
+        &["sema/read-only-target"],
+    );
+}
+
+#[test]
+fn a_port_declared_again_as_a_variable_is_assigned_in_blocks() {
+    check(
+        "module m (clk, d, q, n);
+    input clk;
+    input d;
+    output q;
+    output n;
+    reg q;
+    always @(posedge clk) q <= d;
+    always @(posedge clk) n <= d; // expect: sema/read-only-target
+endmodule
+",
+        &["sema/read-only-target"],
+    );
+}
+
+#[test]
+fn read_only_messages() {
+    let text = "module m #(parameter int P = 1) (input logic a, output wire o);
+    localparam int L = 1;
+    tri t;
+    genvar g;
+    assign a = 1'b0;
+    always_comb begin
+        P = 1;
+        L = 2;
+        g = 0;
+        o = a;
+        t = a;
+    end
+endmodule
+";
+    assert_eq!(
+        messages(text, &["sema/read-only-target"]),
+        [
+            "`a` is an input port and cannot be assigned",
+            "`P` is a parameter and cannot be assigned",
+            "`L` is a `localparam` and cannot be assigned",
+            "`g` is a genvar and cannot be assigned in a procedure",
+            "`o` is a net (`wire`) and cannot be assigned in a procedure: use `assign`, or declare it as a variable",
+            "`t` is a net (`tri`) and cannot be assigned in a procedure: use `assign`, or declare it as a variable",
+        ]
+    );
+}
+
+#[test]
+fn both_kinds_of_assignment_to_one_variable() {
+    check(
+        "module m (input logic clk, input logic a, output logic q, output logic r, output logic [1:0] v);
+    logic t;
+    always @(posedge clk) begin
+        q <= a;
+        q = !a; // expect: verilog/mixed-assignments
+    end
+    // In two blocks, and to parts.
+    always_comb r = a;
+    always_ff @(posedge clk) r <= a; // expect: verilog/mixed-assignments
+    always_comb v[0] = a;
+    always_ff @(posedge clk) v[1] <= a; // expect: verilog/mixed-assignments
+    // One kind each, a local and an `initial` block.
+    always_comb t = a;
+    logic alt;
+    if (1) begin : g_registered
+        always_ff @(posedge clk) alt <= a;
+    end else begin : g_direct
+        always_comb alt = a;
+    end
+    initial q = 0;
+    always_ff @(posedge clk) begin : p_local
+        logic tmp;
+        tmp = a;
+        tmp <= a;
+    end
+endmodule
+",
+        &["verilog/mixed-assignments"],
+    );
+    let text = "module m (input logic clk, input logic a, output logic q);
+    always @(posedge clk) begin
+        q = a;
+        q <= !a;
+    end
+endmodule
+";
+    assert_eq!(
+        messages(text, &["verilog/mixed-assignments"]),
+        ["`q` is assigned with `<=` here and with `=` at line 3; use one kind for a variable"]
+    );
+}
+
+/// A `default` that assigns nothing is never taken when the items list
+/// every value, as the fix of `style/case-others` writes it.
+#[test]
+fn an_empty_default_of_a_case_that_lists_every_value() {
+    check(
+        "module m (input logic [1:0] sel, input logic d, output logic a, b, c, e);
+    always_comb begin
+        case (sel)
+            2'd0: a = d;
+            2'd1: a = ~d;
+            2'd2: a = 1'b0;
+            2'd3: a = 1'b1;
+            default: ;
+        endcase
+    end
+    always_comb begin
+        (* full_case *)
+        case (sel)
+            2'd0: b = d;
+            2'd1: b = ~d;
+            default: ;
+        endcase
+    end
+    // Not every value: the `default` is a path.
+    always_comb begin
+        case (sel)
+            2'd0: c = d; // expect: sema/inferred-latch
+            2'd1: c = ~d;
+            2'd2: c = 1'b0;
+            default: ;
+        endcase
+    end
+    always_comb begin
+        case (sel)
+            2'd0: e = d;
+            default: e = 1'b0;
+        endcase
+    end
+endmodule
+",
+        LATCH,
     );
 }

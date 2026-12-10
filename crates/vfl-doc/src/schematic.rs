@@ -314,7 +314,7 @@ pub fn combinational(design: &Design, entity: usize, arch: usize) -> Option<Stri
         }
     }
     Some(c.finish(
-        &format!("Combinational logic of {}({})", e.name, a.name),
+        &format!("Combinational logic of {}", e.titled(&a.name)),
         10.0,
     ))
 }

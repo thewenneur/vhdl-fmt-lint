@@ -1,4 +1,4 @@
-// The "VHDL Hierarchy" view in the Explorer: the instantiation tree of the
+// The "Design Hierarchy" view in the Explorer: the instantiation tree of the
 // project, from the `vfl/hierarchy` request of the language server.
 //
 // The server builds the tree from its analysis only when asked: when the
@@ -6,7 +6,7 @@
 // once the server has analyzed an edit), debounced and only while the view
 // is visible. The top is `vfl.hierarchy.top`, chosen with a quick pick and
 // remembered in the workspace settings; without one, the tree starts from
-// every entity no other entity instantiates.
+// every entity or Verilog module nothing else instantiates.
 //
 // The extension hands this file a function giving the language client to
 // ask (see `registerHierarchy`), so that it does not depend on how clients
@@ -116,6 +116,9 @@ export function description(node: HierarchyNode): string {
       if (node.library && node.library !== "work") {
         parts.unshift(node.library);
       }
+      if (node.unitKind === "module") {
+        parts.push("module");
+      }
       if (node.testbench) {
         parts.push("testbench");
       }
@@ -165,12 +168,15 @@ function icon(node: HierarchyNode): vscode.ThemeIcon {
   }
 }
 
-/** The context value menus match: `entity` when the node has an entity to open. */
+/** The context value menus match: `entity` or `module` when the node has one to open. */
 export function contextValue(node: HierarchyNode): string {
   if (node.kind === "generate" || node.kind === "block") {
     return node.kind;
   }
-  return node.entityLocation && node.unitKind !== "module" ? "entity" : "unit";
+  if (!node.entityLocation) {
+    return "unit";
+  }
+  return node.unitKind === "module" ? "module" : "entity";
 }
 
 export function toRange(place: Place): vscode.Range {
@@ -222,7 +228,7 @@ export class HierarchyProvider implements vscode.TreeDataProvider<HierarchyNode>
       try {
         tree = await client.sendRequest<Hierarchy>("vfl/hierarchy", this.params());
         assignIds(tree.roots);
-        message = tree.message ?? (tree.roots.length === 0 ? "No entity in this project." : undefined);
+        message = tree.message ?? (tree.roots.length === 0 ? "No entity or module in this project." : undefined);
         this.last = tree;
       } catch (err) {
         message = `vfl: ${err instanceof Error ? err.message : err}`;
@@ -297,7 +303,7 @@ export function topItems(
     {
       label: "Automatic",
       description: current ? undefined : "current",
-      detail: "Every entity no other entity instantiates",
+      detail: "Every entity or module nothing else instantiates",
       top: undefined,
     },
   ];
@@ -388,7 +394,7 @@ export function registerHierarchy(client: () => HierarchyClient | undefined): vs
         return;
       }
       const picked = await vscode.window.showQuickPick(topItems(tree.entities, settings().top), {
-        placeHolder: "Top of the VHDL hierarchy",
+        placeHolder: "Top of the design hierarchy",
         matchOnDetail: true,
       });
       if (picked) {
@@ -399,6 +405,9 @@ export function registerHierarchy(client: () => HierarchyClient | undefined): vs
       node ? setTop(qualified(node)) : undefined,
     ),
     vscode.commands.registerCommand("vfl.hierarchy.openEntity", (node?: HierarchyNode) =>
+      openPlace(node?.entityLocation),
+    ),
+    vscode.commands.registerCommand("vfl.hierarchy.openModule", (node?: HierarchyNode) =>
       openPlace(node?.entityLocation),
     ),
     vscode.commands.registerCommand("vfl.hierarchy.openArchitecture", (node?: HierarchyNode) =>

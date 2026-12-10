@@ -47,6 +47,7 @@
 mod align;
 mod elems;
 mod escape;
+mod kept;
 mod kinds;
 mod lang;
 mod layout;
@@ -108,13 +109,24 @@ pub fn format(text: &str, config: &FormatConfig, std: Standard) -> Result<String
 /// decide how macro uses parse.
 ///
 /// Verilog is case sensitive: `keyword_case` and `identifier_case` do not
-/// apply, nor do `end_label` and `end_keyword`.
+/// apply, nor does `end_keyword`. `end_label` applies to SystemVerilog.
 pub fn format_verilog(
     text: &str,
     config: &FormatConfig,
     options: &vfl_verilog_syntax::Options,
 ) -> Result<String, FormatError> {
-    format_with::<Verilog>(text, config, *options)
+    match format_with::<Verilog>(text, config, *options) {
+        Err(FormatError::Syntax(_)) if is_piece(text, options) => Ok(text.to_owned()),
+        result => result,
+    }
+}
+
+/// Whether a Verilog file that does not parse is a piece of the code of
+/// the file that includes it (the names of an `enum`, the items of a
+/// `case`): it is left as it is, as how it is laid out depends on where
+/// it goes.
+pub(crate) fn is_piece(text: &str, options: &vfl_verilog_syntax::Options) -> bool {
+    vfl_verilog_syntax::is_piece(&Source::new(text).text, options)
 }
 
 pub(crate) fn format_with<L: Lang>(
@@ -124,7 +136,7 @@ pub(crate) fn format_with<L: Lang>(
 ) -> Result<String, FormatError> {
     let source = Source::new(text);
     let root = parse_valid::<L>(&source.text, std)?;
-    let Some(laid) = lay_out(&source.text, &root, config, std, None)? else {
+    let Some(laid) = lay_out(&source.text, &root, config, std, None, true)? else {
         return Ok(String::new());
     };
     let use_crlf = match config.line_ending {
@@ -179,10 +191,39 @@ pub(crate) struct Laid<L: Lang> {
     pub positions: Vec<(usize, usize)>,
     /// That output.
     pub raw: String,
+    an: layout::Analysis<L>,
+    /// The padding before each element.
+    pads: Vec<u32>,
     /// The lines of each run of aligned anchors.
     pub runs: Vec<align::Run>,
     /// The formatted file, checked. Empty unless asked for.
     pub out: String,
+}
+
+impl<L: Lang> Laid<L> {
+    /// Moves or formats the elements kept as written on the output lines
+    /// `spans` (first and last), which a part of the file laid out leaves
+    /// as they are: only the lines that are replaced need them.
+    pub fn reindent_kept(
+        &mut self,
+        spans: &[(usize, usize)],
+        config: &FormatConfig,
+        std: L::Std<'_>,
+    ) {
+        let (an, lines) = (&self.an, &self.lines);
+        if L::reindent_kept(
+            &mut self.elems,
+            an,
+            lines,
+            &self.line_of,
+            &self.pads,
+            Some(spans),
+            config,
+            std,
+        ) {
+            (self.raw, self.positions) = layout::render(&self.elems, an, lines, &self.pads, config);
+        }
+    }
 }
 
 /// The syntax tree of `source`, which must have no syntax errors.
@@ -200,17 +241,19 @@ pub(crate) fn parse_valid<L: Lang>(source: &str, std: L::Std<'_>) -> Result<Node
 /// Without `window`, the formatted file is put together and checked:
 /// parsed again, it must hold the same tokens and comments. With it, only
 /// the bytes `window` of the source are laid out, and the output is not
-/// put together.
+/// put together. `kept` tells whether the elements kept as written are
+/// moved with their lines now, or left to [`Laid::reindent_kept`].
 pub(crate) fn lay_out<L: Lang>(
     source: &str,
     root: &Node<L>,
     config: &FormatConfig,
     std: L::Std<'_>,
     window: Option<Range<usize>>,
+    kept: bool,
 ) -> Result<Option<Laid<L>>, FormatError> {
     let whole = window.is_none();
     let elems = elems::collect(root, config, window);
-    let mut elems = L::edit_end_clauses(elems, config);
+    let mut elems = L::edit_end_clauses(elems, config, std);
     if !config.declaration_case.is_empty() {
         L::apply_declaration_case(&mut elems, root, config);
     }
@@ -233,7 +276,17 @@ pub(crate) fn lay_out<L: Lang>(
         line.verbatim = protected[line.start..line.end].iter().any(|&p| p);
     }
     layout::indent_before_verbatim(&elems, &an, &mut lines, &line_of, config);
-    let (pads, runs) = align::align(&elems, &an, &mut lines, &line_of, &config.align);
+    let (pads, runs) = align::align(
+        &elems,
+        &an,
+        &mut lines,
+        &line_of,
+        &config.align,
+        config.max_width as usize,
+    );
+    if kept {
+        L::reindent_kept(&mut elems, &an, &lines, &line_of, &pads, None, config, std);
+    }
     let (raw, positions) = layout::render(&elems, &an, &lines, &pads, config);
     let mut out = String::new();
     if whole {
@@ -245,8 +298,8 @@ pub(crate) fn lay_out<L: Lang>(
                 error.message
             )));
         }
-        let before = verify::fingerprint(root);
-        let after = verify::fingerprint(&reparsed);
+        let before = verify::fingerprint(root, std);
+        let after = verify::fingerprint(&reparsed, std);
         if before != after {
             return Err(FormatError::Internal(verify::first_difference(
                 &before, &after,
@@ -259,6 +312,8 @@ pub(crate) fn lay_out<L: Lang>(
         line_of,
         positions,
         raw,
+        an,
+        pads,
         runs,
         out,
     }))

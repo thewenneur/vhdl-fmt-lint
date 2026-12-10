@@ -7,15 +7,19 @@
 //! differ by a constant: a value wider than its target is truncated, and
 //! a narrower one is extended, which is reported only when no arithmetic
 //! could make the extension intended (`sum = a + b` keeps the carry).
+//! Comparisons of two widths, constant indexes outside a declared range,
+//! sized literals too big for their size and comparisons an unsigned value
+//! always passes or fails are found in the same walk.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use vfl_sema::codes;
+use rustc_hash::{FxHashMap, FxHashSet};
+use vfl_sema::{ForeignModule, codes};
 use vfl_verilog_syntax::{SyntaxKind as K, SyntaxNode};
 
-use super::Unit;
-use super::scope::{self, Kind, ident, tokens};
+use super::scope::{self, Kind, Scope, ident, tokens};
+use super::{Context, Unit};
 use crate::Finding;
 
 /// `constant + Σ factor × name`.
@@ -57,7 +61,7 @@ impl Linear {
         out
     }
 
-    fn scale(&self, by: i64) -> Linear {
+    pub fn scale(&self, by: i64) -> Linear {
         let mut out = self.clone();
         out.constant = out.constant.saturating_mul(by);
         for f in out.terms.values_mut() {
@@ -159,17 +163,17 @@ pub fn constant(unit: &Unit, expr: &SyntaxNode, depth: u32) -> Option<Linear> {
                 .scope
                 .named(&name)
                 .find(|d| matches!(d.kind, Kind::Param | Kind::LocalParam | Kind::Genvar))?;
-            match decl.kind {
-                Kind::LocalParam => {
-                    let value = decl
-                        .node
-                        .children()
-                        .filter(|n| n.kind() != K::NAME)
-                        .last()?;
-                    constant(unit, &value, depth + 1).or(Some(Linear::symbol(name)))
-                }
-                Kind::Genvar => None,
-                _ => Some(Linear::symbol(name)),
+            let value = || decl.node.children().filter(|n| n.kind() != K::NAME).last();
+            match (decl.kind, &unit.given) {
+                (Kind::LocalParam, given) => constant(unit, &value()?, depth + 1)
+                    .or_else(|| given.is_none().then(|| Linear::symbol(name))),
+                (Kind::Genvar, _) => None,
+                (_, None) => Some(Linear::symbol(name)),
+                // In an instance: the value it gives, or else the default.
+                (_, Some(given)) => match given.get(&name) {
+                    Some(value) => value.clone(),
+                    None => constant(unit, &value()?, depth + 1),
+                },
             }
         }
         K::UNARY_EXPR => {
@@ -217,6 +221,8 @@ pub fn constant(unit: &Unit, expr: &SyntaxNode, depth: u32) -> Option<Linear> {
                     Some(Linear::constant(64 - (v as u64 - 1).leading_zeros() as i64))
                 }
                 Some(_) => Some(Linear::constant(0)),
+                // The argument is written in the instantiated module.
+                None if unit.given.is_some() => None,
                 None => {
                     let text: String = argument.text().to_string().split_whitespace().collect();
                     Some(Linear::symbol(format!("$clog2({text})")))
@@ -248,6 +254,11 @@ fn dimension(unit: &Unit, dimension: &SyntaxNode) -> Option<Linear> {
         [size] => constant(unit, size, 0),
         _ => None,
     }
+}
+
+/// The number of elements of `[msb:lsb]`, when it is a number.
+pub fn elements(unit: &Unit, node: &SyntaxNode) -> Option<i64> {
+    dimension(unit, node)?.as_constant()
 }
 
 /// The number of bits of a data type's packed part: `logic [7:0]` is 8,
@@ -413,10 +424,14 @@ fn width(unit: &Unit, expr: &SyntaxNode, shape: &mut Shape, depth: u32) -> Optio
                     _ => None,
                 };
             }
+            // An element of a vector of a named type is what the type is.
+            let named = (decl.data_type.iter())
+                .flat_map(|t| t.children())
+                .any(|n| n.kind() != K::DIMENSION);
             let packed = decl.data_type.as_ref().map_or(0, |t| {
                 t.children().filter(|n| n.kind() == K::DIMENSION).count()
             });
-            if packed > 1 {
+            if packed > 1 || named {
                 return None;
             }
             let colon = tokens(expr)
@@ -587,61 +602,509 @@ fn plural(width: &str) -> &'static str {
 }
 
 pub fn check(unit: &Unit, enabled: &impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
-    if !enabled(codes::WIDTH_MISMATCH) {
+    let assignments = enabled(codes::WIDTH_MISMATCH);
+    let comparisons = enabled(codes::COMPARISON_WIDTH);
+    let indexes = enabled(codes::INDEX_RANGE);
+    let literals = enabled(codes::VALUE_RANGE);
+    let conditions = enabled(codes::CONSTANT_CONDITION);
+    if !(assignments || comparisons || indexes || literals || conditions) {
         return;
     }
+    let constants = conditions
+        && crate::rules::bool_option(unit.ctx.lint, codes::CONSTANT_CONDITION, "constants", false)
+            .unwrap_or(false);
     for node in unit.node.descendants() {
-        let (target, value) = match node.kind() {
-            K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN => {
-                let mut children = node.children();
-                match (children.next(), children.next()) {
-                    (Some(t), Some(v)) => (t, v),
-                    _ => continue,
-                }
+        match node.kind() {
+            K::BLOCKING_ASSIGN | K::NONBLOCKING_ASSIGN if assignments => {
+                assignment(unit, &node, out);
             }
             K::ASSIGN_EXPR
-                if node
-                    .parent()
-                    .is_some_and(|p| p.kind() == K::CONTINUOUS_ASSIGN) =>
+                if assignments
+                    && node
+                        .parent()
+                        .is_some_and(|p| p.kind() == K::CONTINUOUS_ASSIGN) =>
             {
-                let mut children = node.children();
-                match (children.next(), children.next()) {
-                    (Some(t), Some(v)) => (t, v),
-                    _ => continue,
+                assignment(unit, &node, out);
+            }
+            K::BINARY_EXPR if comparisons || conditions => {
+                comparison(unit, &node, comparisons, conditions, out);
+            }
+            K::INDEX_EXPR if indexes => index_range(unit, &node, out),
+            K::LITERAL if literals => literal_fits(&node, out),
+            K::IF_STMT | K::CONDITIONAL_EXPR if conditions => {
+                constant_condition(unit, &node, constants, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An assignment whose two sides differ in width.
+fn assignment(unit: &Unit, node: &SyntaxNode, out: &mut Vec<Finding>) {
+    let mut children = node.children();
+    let (Some(target), Some(value)) = (children.next(), children.next()) else {
+        return;
+    };
+    // A macro may expand to anything; `{q, d}` into `q` shifts.
+    if has_macro(node) || shifts_into(&target, &value) || integer(unit, &value) {
+        return;
+    }
+    let mut shape = Shape::default();
+    let Some(target_width) = width(unit, &target, &mut Shape::default(), 0) else {
+        return;
+    };
+    if literals_only(&value) && fits(&value, &target_width) {
+        // A constant is reported only when it does not fit.
+        return;
+    }
+    let Some(value_width) = width(unit, &value, &mut shape, 0) else {
+        return;
+    };
+    if let Some((t, v)) = mismatch(&target_width, &value_width, shape.arithmetic) {
+        let name = one_line(&target);
+        out.push(Finding::new(
+            codes::WIDTH_MISMATCH,
+            node.text_range(),
+            format!("`{name}` has {t} {} but the value has {v}", plural(&t)),
+        ));
+    }
+}
+
+/// Whether the value of a literal fits in `width` bits, as far as known.
+fn fits(literal: &SyntaxNode, width: &Linear) -> bool {
+    match (width.as_constant(), literal_value(literal)) {
+        (Some(bits), Some(v)) => bits >= 64 || v < 1u64 << bits.max(0),
+        _ => true,
+    }
+}
+
+/// The text of a node on one line.
+fn one_line(node: &SyntaxNode) -> String {
+    let text = node.text().to_string();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a literal is zero: `0`, `8'd0`, `'0`.
+fn is_zero(expr: &SyntaxNode) -> bool {
+    match expr.kind() {
+        K::PAREN_EXPR => expr.first_child().is_some_and(|e| is_zero(&e)),
+        K::LITERAL => literal_value(expr) == Some(0) || expr.text() == "'0",
+        _ => false,
+    }
+}
+
+/// Whether a value is surely unsigned: a net or variable declared without
+/// `signed` and not of an integer type, or a bit or part of one.
+fn unsigned(unit: &Unit, expr: &SyntaxNode) -> bool {
+    let (base, select) = match expr.kind() {
+        K::NAME_REF => (expr.clone(), false),
+        K::INDEX_EXPR => match expr.first_child() {
+            Some(base) if base.kind() == K::NAME_REF => (base, true),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let Some(name) = scope::ref_name(&base).filter(|_| scope::is_simple_ref(&base)) else {
+        return false;
+    };
+    let decls = unit.scope.visible(&ident(&name), expr);
+    let plain = |data_type: &SyntaxNode| {
+        let explicit = scope::has_token(data_type, K::UNSIGNED_KW);
+        // A type the unit names may be anything.
+        data_type.children().all(|c| c.kind() == K::DIMENSION)
+            && tokens(data_type).all(|t| match t.kind() {
+                K::SIGNED_KW => false,
+                K::INT_KW | K::INTEGER_KW | K::BYTE_KW | K::SHORTINT_KW | K::LONGINT_KW => explicit,
+                K::LOGIC_KW | K::REG_KW | K::BIT_KW | K::TIME_KW | K::UNSIGNED_KW => true,
+                k => scope::is_net_keyword(k),
+            })
+    };
+    // A select of a vector is unsigned; an element of a memory is what
+    // the memory holds.
+    !decls.is_empty()
+        && decls.iter().all(|d| {
+            d.is_signal() && d.data_type.as_ref().is_none_or(plain) && (select || !d.unpacked)
+        })
+}
+
+const COMPARISONS: &[K] = &[
+    K::EQ2,
+    K::NEQ,
+    K::EQ3,
+    K::NEQ2,
+    K::EQ2_Q,
+    K::NEQ_Q,
+    K::LT,
+    K::GT,
+    K::LTE,
+    K::GTE,
+];
+
+/// A comparison of two widths, or one an unsigned value always passes or
+/// fails: `u >= 0`, `u < 0`.
+fn comparison(unit: &Unit, node: &SyntaxNode, widths: bool, signs: bool, out: &mut Vec<Finding>) {
+    let Some(operator) = tokens(node)
+        .next()
+        .filter(|t| COMPARISONS.contains(&t.kind()))
+    else {
+        return;
+    };
+    let mut children = node.children();
+    let (Some(a), Some(b)) = (children.next(), children.next()) else {
+        return;
+    };
+    if signs {
+        // `u >= 0` and `0 <= u` hold for every `u`; `u < 0` and `0 > u`
+        // for none.
+        let always = match operator.kind() {
+            K::GTE if is_zero(&b) => Some((&a, true)),
+            K::LT if is_zero(&b) => Some((&a, false)),
+            K::LTE if is_zero(&a) => Some((&b, true)),
+            K::GT if is_zero(&a) => Some((&b, false)),
+            _ => None,
+        };
+        if let Some((value, holds)) = always
+            && unsigned(unit, value)
+        {
+            out.push(Finding::new(
+                codes::CONSTANT_CONDITION,
+                node.text_range(),
+                format!(
+                    "`{}` is always {holds}: `{}` is unsigned",
+                    one_line(node),
+                    one_line(value)
+                ),
+            ));
+            return;
+        }
+    }
+    if !widths || has_macro(node) {
+        return;
+    }
+    let (mut shape_a, mut shape_b) = (Shape::default(), Shape::default());
+    let (Some(wa), Some(wb)) = (
+        width(unit, &a, &mut shape_a, 0),
+        width(unit, &b, &mut shape_b, 0),
+    ) else {
+        return;
+    };
+    let Some(difference) = wa.add(&wb, -1).as_constant().filter(|d| *d != 0) else {
+        return;
+    };
+    // Arithmetic may be meant to grow, and a constant that fits the other
+    // side is extended to it.
+    if shape_a.arithmetic
+        || shape_b.arithmetic
+        || (literals_only(&a) && fits(&a, &wb))
+        || (literals_only(&b) && fits(&b, &wa))
+    {
+        return;
+    }
+    let narrower = if difference < 0 { &a } else { &b };
+    out.push(Finding::new(
+        codes::COMPARISON_WIDTH,
+        node.text_range(),
+        format!(
+            "`{}` compares {wa} {} with {wb} {}: `{}` is extended to the wider side",
+            operator.text(),
+            plural(&wa.to_string()),
+            plural(&wb.to_string()),
+            one_line(narrower)
+        ),
+    ));
+}
+
+/// The bounds of a dimension as written, then its lowest and highest
+/// index: `[7:0]` is 7, 0, 0, 7 and `[4]` is 0, 3, 0, 3.
+fn bounds(unit: &Unit, dimension: &SyntaxNode) -> Option<[Linear; 4]> {
+    let parts: Vec<SyntaxNode> = dimension.children().collect();
+    let brackets =
+        |t: vfl_verilog_syntax::SyntaxToken| matches!(t.kind(), K::LBRACKET | K::RBRACKET);
+    let (left, right) = match parts.as_slice() {
+        [left, right] if scope::has_token(dimension, K::COLON) => {
+            (constant(unit, left, 0)?, constant(unit, right, 0)?)
+        }
+        [size] if tokens(dimension).all(brackets) => (
+            Linear::constant(0),
+            constant(unit, size, 0)?.add(&Linear::constant(1), -1),
+        ),
+        _ => return None,
+    };
+    let descending = match left.add(&right, -1).as_constant() {
+        Some(d) => d >= 0,
+        // `[W-1:0]` counts down, `[0:W-1]` up.
+        None if right.as_constant() == Some(0) => true,
+        None if left.as_constant() == Some(0) => false,
+        None => return None,
+    };
+    let (low, high) = if descending {
+        (right.clone(), left.clone())
+    } else {
+        (left.clone(), right.clone())
+    };
+    Some([left, right, low, high])
+}
+
+/// Whether a dimension counts down (`[7:0]`) or up (`[0:7]`), when it has
+/// more than one element and that is known.
+pub fn counts_down(unit: &Unit, dimension: &SyntaxNode) -> Option<bool> {
+    let [left, right, low, _] = bounds(unit, dimension)?;
+    let single = left.add(&right, -1).as_constant() == Some(0);
+    (!single && scope::has_token(dimension, K::COLON)).then(|| low == right)
+}
+
+/// The dimensions of a declared signal in the order selects index them:
+/// the unpacked ones, then the packed ones.
+fn dimensions(decl: &scope::Decl) -> Vec<SyntaxNode> {
+    let dimension = |n: &SyntaxNode| n.kind() == K::DIMENSION;
+    let unpacked = decl.node.children().filter(dimension);
+    let packed = decl.data_type.iter().flat_map(|t| t.children());
+    unpacked.chain(packed.filter(dimension)).collect()
+}
+
+/// A constant index or part select outside the range the signal is
+/// declared with, or a part select that goes the other way.
+fn index_range(unit: &Unit, node: &SyntaxNode, out: &mut Vec<Finding>) {
+    // From the innermost select: `mem[5][6:0]` is checked at `mem[5]`.
+    let Some(base) = node.first_child().filter(|b| b.kind() == K::NAME_REF) else {
+        return;
+    };
+    let Some(name) = scope::ref_name(&base).filter(|_| scope::is_simple_ref(&base)) else {
+        return;
+    };
+    let name = ident(&name);
+    let decls = unit.scope.visible(&name, node);
+    if decls.iter().any(|d| !d.is_signal()) || has_macro(node) {
+        return;
+    }
+    // `output [7:0] q; reg [7:0] q;`: the declaration with dimensions.
+    let Some(dimensions) = (decls.iter().map(|d| dimensions(d))).max_by_key(Vec::len) else {
+        return;
+    };
+    let mut select = node.clone();
+    for dimension in &dimensions {
+        let Some([left, right, low, high]) = bounds(unit, dimension) else {
+            return;
+        };
+        let parts: Vec<SyntaxNode> = select.children().skip(1).collect();
+        let colon = tokens(&select)
+            .map(|t| t.kind())
+            .find(|k| matches!(k, K::COLON | K::PLUS_COLON | K::MINUS_COLON));
+        let value = |e: &SyntaxNode| constant(unit, e, 0);
+        // The lowest and highest index selected, and whether a part
+        // select counts down.
+        let selected = match (colon, parts.as_slice()) {
+            (None, [index]) => value(index).map(|i| (i.clone(), i, None)),
+            (Some(K::COLON), [a, b]) => value(a).zip(value(b)).and_then(|(a, b)| {
+                let d = a.add(&b, -1).as_constant()?;
+                let (low, high) = if d >= 0 { (b, a) } else { (a, b) };
+                Some((low, high, (d != 0).then_some(d > 0)))
+            }),
+            (Some(sign), [start, size]) => value(start).zip(value(size)).map(|(start, size)| {
+                let rest = size.add(&Linear::constant(1), -1);
+                if sign == K::PLUS_COLON {
+                    (start.clone(), start.add(&rest, 1), None)
+                } else {
+                    (start.add(&rest, -1), start, None)
+                }
+            }),
+            _ => None,
+        };
+        if let Some((lowest, highest, descending)) = selected {
+            let above = |i: &Linear| i.add(&high, -1).as_constant().is_some_and(|d| d > 0);
+            let below = |i: &Linear| low.add(i, -1).as_constant().is_some_and(|d| d > 0);
+            let declared = left.add(&right, -1).as_constant().filter(|d| *d != 0);
+            let written = one_line(&select);
+            let written = &written[written.rfind('[').unwrap_or(0)..];
+            let outside = above(&highest) || below(&lowest) || above(&lowest) || below(&highest);
+            let message = match (descending, declared) {
+                _ if outside && colon.is_some() => Some(format!(
+                    "the part select `{written}` is outside the range of `{name}` \
+                     (`[{left}:{right}]`)"
+                )),
+                _ if outside => Some(format!(
+                    "index {lowest} is outside the range of `{name}` (`[{left}:{right}]`)"
+                )),
+                (Some(down), Some(d)) if down != (d > 0) => Some(format!(
+                    "the part select `{written}` goes the other way than `{name}` is declared \
+                     (`[{left}:{right}]`)"
+                )),
+                _ => None,
+            };
+            // An `if` or `case` generate may leave the select out.
+            let conditional = |n: &SyntaxNode| {
+                n.ancestors()
+                    .any(|a| matches!(a.kind(), K::GENERATE_IF | K::GENERATE_CASE))
+            };
+            if let Some(message) = message.filter(|_| !conditional(&select)) {
+                let range = super::trimmed_range(&select);
+                out.push(Finding::new(codes::INDEX_RANGE, range, message));
+            }
+        }
+        // The next dimension is selected in what this select gives.
+        let outer = select.parent().filter(|p| {
+            colon.is_none()
+                && p.kind() == K::INDEX_EXPR
+                && p.first_child().as_ref() == Some(&select)
+        });
+        match outer {
+            Some(outer) => select = outer,
+            None => return,
+        }
+    }
+}
+
+/// The bits the digits of a sized literal need and its size, when it has
+/// more than its size: `4'hFF` needs 8.
+fn oversized(text: &str) -> Option<(u32, u32)> {
+    let text: String = text.chars().filter(|c| *c != '_').collect();
+    let (size, rest) = text.split_once('\'')?;
+    let size: u32 = size.trim().parse().ok()?;
+    let rest = rest.trim_start_matches(['s', 'S']);
+    let mut chars = rest.chars();
+    let base = chars.next()?.to_ascii_lowercase();
+    let digits = chars.as_str().trim().trim_start_matches('0');
+    let needed = match base {
+        'd' if digits.is_empty() => 0,
+        'd' => 128 - digits.parse::<u128>().ok()?.leading_zeros(),
+        'b' | 'o' | 'h' => {
+            let per = match base {
+                'b' => 1,
+                'o' => 3,
+                _ => 4,
+            };
+            match digits.chars().next() {
+                None => 0,
+                // `x`, `z` and `?` fill what is left of the size.
+                Some(first) => {
+                    let top = first.to_digit(16).map_or(1, |d| 32 - d.leading_zeros());
+                    (digits.len() as u32 - 1) * per + top
                 }
             }
-            _ => continue,
-        };
-        // A macro may expand to anything; `{q, d}` into `q` shifts.
-        if has_macro(&node) || shifts_into(&target, &value) || integer(unit, &value) {
-            continue;
         }
-        let mut shape = Shape::default();
-        let Some(target_width) = width(unit, &target, &mut Shape::default(), 0) else {
-            continue;
-        };
-        if literals_only(&value) {
-            // A constant is reported only when it does not fit.
-            let fits = match (target_width.as_constant(), literal_value(&value)) {
-                (Some(bits), Some(v)) => bits >= 64 || v < 1u64 << bits.max(0),
-                _ => true,
+        _ => return None,
+    };
+    (size > 0 && needed > size).then_some((needed, size))
+}
+
+/// A sized literal with more digits than its size holds.
+fn literal_fits(node: &SyntaxNode, out: &mut Vec<Finding>) {
+    let Some(token) = tokens(node).next().filter(|t| t.kind() == K::BASED_NUMBER) else {
+        return;
+    };
+    if let Some((needed, size)) = oversized(token.text()) {
+        out.push(Finding::new(
+            codes::VALUE_RANGE,
+            token.text_range(),
+            format!(
+                "`{}` needs {needed} bits but its size is {size}: the bits above are dropped",
+                token.text()
+            ),
+        ));
+    }
+}
+
+/// The value of a condition that is a literal, or with `constants` a
+/// `localparam` whose value is one, possibly negated.
+fn condition_value(unit: &Unit, expr: &SyntaxNode, constants: bool) -> Option<bool> {
+    match expr.kind() {
+        K::PAREN_EXPR => condition_value(unit, &expr.first_child()?, constants),
+        K::UNARY_EXPR if scope::has_token(expr, K::BANG) => {
+            condition_value(unit, &expr.first_child()?, constants).map(|v| !v)
+        }
+        K::LITERAL => match expr.text().to_string().as_str() {
+            "'0" => Some(false),
+            "'1" => Some(true),
+            _ => literal_value(expr).map(|v| v != 0),
+        },
+        K::NAME_REF if constants => {
+            let name = scope::ref_name(expr).filter(|_| scope::is_simple_ref(expr))?;
+            let decls = unit.scope.visible(&ident(&name), expr);
+            let [decl] = decls.as_slice() else {
+                return None;
             };
-            if fits {
-                continue;
+            let literal = decl.node.children().find(|n| n.kind() != K::NAME)?;
+            if decl.kind != Kind::LocalParam {
+                return None;
             }
+            literal_value(&literal).map(|v| v != 0)
         }
-        let Some(value_width) = width(unit, &value, &mut shape, 0) else {
-            continue;
+        _ => None,
+    }
+}
+
+/// A condition of an `if` or of `?:` that is constant.
+fn constant_condition(unit: &Unit, node: &SyntaxNode, constants: bool, out: &mut Vec<Finding>) {
+    let Some(condition) = node.children().find(|n| n.kind() != K::LABEL) else {
+        return;
+    };
+    let Some(holds) = condition_value(unit, &condition, constants) else {
+        return;
+    };
+    let branch = match (node.kind(), holds) {
+        (K::IF_STMT, false) => "its branch never runs",
+        (K::IF_STMT, true) => "what comes after `else` never runs",
+        (_, false) => "the first value is never taken",
+        (_, true) => "the second value is never taken",
+    };
+    out.push(Finding::new(
+        codes::CONSTANT_CONDITION,
+        super::trimmed_range(&condition),
+        format!("this condition is always {holds}: {branch}"),
+    ));
+}
+
+/// The header of an instantiated module, parsed again from what the
+/// project keeps of it: the widths of its ports that depend on its
+/// parameters are worked out for the values an instance gives them.
+pub struct Header<'a> {
+    unit: Unit<'a>,
+}
+
+impl<'a> Header<'a> {
+    pub fn new(ctx: &'a Context<'a>, module: &ForeignModule) -> Option<Header<'a>> {
+        let list = |objects: &[vfl_sema::ForeignObject]| {
+            let declarations: Vec<&str> = objects.iter().map(|o| o.declaration.as_str()).collect();
+            declarations.join(", ")
         };
-        if let Some((t, v)) = mismatch(&target_width, &value_width, shape.arithmetic) {
-            let name = target.text().to_string();
-            let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
-            out.push(Finding::new(
-                codes::WIDTH_MISMATCH,
-                node.text_range(),
-                format!("`{name}` has {t} {} but the value has {v}", plural(&t)),
-            ));
+        let text = format!(
+            "module m #({}) ({});\nendmodule\n",
+            list(&module.generics),
+            list(&module.ports)
+        );
+        let parse = vfl_verilog_syntax::parse(&text, vfl_verilog_syntax::Standard::Sv2023);
+        if !parse.errors().is_empty() {
+            return None;
         }
+        let node = parse.syntax().first_child()?;
+        Some(Header {
+            unit: Unit {
+                ctx,
+                scope: Scope::collect(&node),
+                node,
+                uses: Vec::new(),
+                sites: Vec::new(),
+                nettype_none: false,
+                implicit: FxHashSet::default(),
+                given: Some(FxHashMap::default()),
+                off: Default::default(),
+            },
+        })
+    }
+
+    /// Takes the parameter values of an instance, by parameter name.
+    pub fn give(&mut self, given: FxHashMap<String, Option<Linear>>) {
+        self.unit.given = Some(given);
+    }
+
+    /// The width of the port `name` in the instance whose parameter
+    /// values were last given.
+    pub fn port_width(&self, name: &str) -> Option<Linear> {
+        let decl = self.unit.scope.named(name).find(|d| d.is_signal())?;
+        if decl.unpacked {
+            return None;
+        }
+        type_width(&self.unit, decl.data_type.as_ref(), 0)
     }
 }
 

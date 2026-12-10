@@ -1,6 +1,8 @@
 //! The pages of the documentation: an index, one page per entity and one
 //! per package.
 
+use std::collections::HashSet;
+
 use vfl_config::DocConfig;
 use vfl_syntax::identifier_key;
 
@@ -138,28 +140,91 @@ fn generics_table(generics: &[Interface]) -> Block {
     }
 }
 
+/// Whether a Verilog type as written is a net or variable with no type
+/// of its own: `wire`, `logic [7:0]`, `reg signed [W-1:0]`.
+fn plain_type(ty: &str) -> bool {
+    let words = ty.split('[').next().unwrap_or_default();
+    words.split_whitespace().all(|word| {
+        matches!(
+            word,
+            "wire"
+                | "logic"
+                | "reg"
+                | "bit"
+                | "var"
+                | "tri"
+                | "tri0"
+                | "tri1"
+                | "wand"
+                | "wor"
+                | "triand"
+                | "trior"
+                | "uwire"
+                | "supply0"
+                | "supply1"
+                | "signed"
+                | "unsigned"
+        )
+    })
+}
+
+/// Whether the ports table of a Verilog module has a Type column: when a
+/// port has a type that says more than its size (a `typedef`, a struct,
+/// an interface).
+pub(crate) fn typed_ports(ports: &[Interface], verilog: bool) -> bool {
+    verilog && ports.iter().any(|p| !plain_type(&p.ty))
+}
+
+/// The cells of a port before its description: name, direction, type
+/// (with `typed`) and size.
+pub(crate) fn port_cells(
+    packages: &crate::fields::Scope,
+    generics: &[Interface],
+    p: &Interface,
+    verilog: bool,
+    typed: bool,
+) -> Vec<Cell> {
+    let mode = if p.mode.is_empty() {
+        "in"
+    } else {
+        p.mode.as_str()
+    };
+    let mut cells = vec![vec![code(p.name.clone())], vec![text(mode)]];
+    if typed {
+        cells.push(if plain_type(&p.ty) {
+            Vec::new()
+        } else {
+            type_cell(&p.ty)
+        });
+    }
+    // An interface has no size of its own.
+    cells.push(if p.mode == "interface" {
+        Vec::new()
+    } else {
+        crate::fields::port_size(packages, generics, &p.ty, verilog)
+    });
+    cells
+}
+
 fn ports_table(
     packages: &crate::fields::Scope,
     generics: &[Interface],
     ports: &[Interface],
     verilog: bool,
 ) -> Block {
+    let typed = typed_ports(ports, verilog);
     Block::Table {
-        head: vec!["Name", "Direction", "Size", "Description"],
+        head: if typed {
+            vec!["Name", "Direction", "Type", "Size", "Description"]
+        } else {
+            vec!["Name", "Direction", "Size", "Description"]
+        },
         rows: ports
             .iter()
             .map(|p| {
-                let mode = if p.mode.is_empty() {
-                    "in"
-                } else {
-                    p.mode.as_str()
-                };
-                vec![
-                    vec![code(p.name.clone())],
-                    vec![text(mode)],
-                    crate::fields::port_size(packages, generics, &p.ty, verilog),
-                    vec![text(p.description.clone())],
-                ]
+                let mut cells = port_cells(packages, generics, p, verilog, typed);
+                cells.push(vec![text(p.description.clone())]);
+                cells
             })
             .collect(),
     }
@@ -286,6 +351,7 @@ fn port_maps(
         return;
     };
     let mut first = true;
+    let mut taken = HashSet::new();
     for (i, instance) in arch.instances.iter().enumerate() {
         let Some(svg) = crate::block::port_map(design, index, a, i) else {
             continue;
@@ -295,9 +361,17 @@ fn port_maps(
             first = false;
         }
         let path = instance.path();
+        // Two branches of a generate may give their instance the same
+        // label: each keeps its own file.
+        let mut file = file_safe(&path);
+        let mut n = 2;
+        while !taken.insert(file.clone()) {
+            file = format!("{}-{n}", file_safe(&path));
+            n += 1;
+        }
         blocks.push(heading(4, vec![code(path.clone())], None));
         blocks.push(Block::Diagram {
-            file: format!("{page}.{arch_key}.map-{}", file_safe(&path)),
+            file: format!("{page}.{arch_key}.map-{file}"),
             alt: format!("Port map of {path}"),
             svg,
             mermaid: None,
@@ -368,7 +442,7 @@ fn top_level(design: &Design, roots: &[Node], config: &DocConfig, blocks: &mut V
             None => continue,
         };
         let mut title = vec![link(&entity.name, page.clone(), None)];
-        if let Some(a) = arch {
+        if let Some(a) = arch.filter(|_| !entity.verilog) {
             title.push(text(format!(" ({})", entity.architectures[a].name)));
         }
         diagrams.push((
@@ -500,10 +574,11 @@ fn index(design: &Design, roots: &[Node], config: &DocConfig) -> Page {
         l.dedup();
         l
     };
+    let mut counts = design.counts();
+    let last = counts.pop().unwrap_or_default();
     blocks.push(Block::Para(vec![text(format!(
-        "{} entities and {} packages in {} {}.",
-        design.entities.len(),
-        design.packages.len(),
+        "{} and {last} in {} {}.",
+        counts.join(", "),
         libraries.len(),
         if libraries.len() == 1 {
             "library"
@@ -554,9 +629,19 @@ fn index(design: &Design, roots: &[Node], config: &DocConfig) -> Page {
         }
     }
     if !design.entities.is_empty() {
-        blocks.push(heading(2, vec![text("Entities")], Some("entities".into())));
+        // With Verilog in the design, each unit says what it is.
+        let mixed = design.entities.iter().any(|e| e.verilog);
+        blocks.push(heading(
+            2,
+            vec![text(if mixed { "Units" } else { "Entities" })],
+            Some("entities".into()),
+        ));
         blocks.push(Block::Table {
-            head: vec!["Entity", "Library", "Description"],
+            head: if mixed {
+                vec!["Unit", "Kind", "Library", "Description"]
+            } else {
+                vec!["Entity", "Library", "Description"]
+            },
             rows: design
                 .entities
                 .iter()
@@ -565,11 +650,13 @@ fn index(design: &Design, roots: &[Node], config: &DocConfig) -> Page {
                     if e.is_testbench() && description.is_empty() {
                         description = "Testbench.".into();
                     }
-                    vec![
-                        vec![link(&e.name, e.page.clone(), None)],
-                        vec![code(e.library.clone())],
-                        vec![text(description)],
-                    ]
+                    let mut row = vec![vec![link(&e.name, e.page.clone(), None)]];
+                    if mixed {
+                        row.push(vec![text(e.kind())]);
+                    }
+                    row.push(vec![code(e.library.clone())]);
+                    row.push(vec![text(description)]);
+                    row
                 })
                 .collect(),
         });
@@ -614,7 +701,11 @@ fn entity(
 ) -> Page {
     let e: &Entity = &design.entities[index];
     let id = e.page.clone();
-    let what = if e.verilog { "Module " } else { "Entity " };
+    let what = match e.kind() {
+        "interface" => "Interface ",
+        "module" => "Module ",
+        _ => "Entity ",
+    };
     let mut blocks = vec![heading(1, vec![text(what), code(e.name.clone())], None)];
     let mut meta = vec![
         text("Library "),
@@ -640,12 +731,33 @@ fn entity(
         });
     }
     if !e.generics.is_empty() {
-        blocks.push(heading(2, vec![text("Generics")], Some("generics".into())));
+        blocks.push(if e.verilog {
+            heading(2, vec![text("Parameters")], Some("parameters".into()))
+        } else {
+            heading(2, vec![text("Generics")], Some("generics".into()))
+        });
         blocks.push(generics_table(&e.generics));
     }
     if !e.ports.is_empty() {
         blocks.push(heading(2, vec![text("Ports")], Some("ports".into())));
         blocks.push(ports_table(packages, &e.generics, &e.ports, e.verilog));
+    }
+    if !e.modports.is_empty() {
+        blocks.push(heading(2, vec![text("Modports")], Some("modports".into())));
+        blocks.push(Block::Table {
+            head: vec!["Modport", "Ports", "Description"],
+            rows: e
+                .modports
+                .iter()
+                .map(|m| {
+                    vec![
+                        vec![code(m.name.clone())],
+                        vec![code(m.ports.clone())],
+                        vec![text(m.description.clone())],
+                    ]
+                })
+                .collect(),
+        });
     }
     if !users.is_empty() {
         blocks.push(heading(
@@ -660,9 +772,10 @@ fn entity(
                     let p = &design.entities[*parent];
                     vec![
                         link(
-                            &format!("{}({arch})", p.name),
+                            &p.titled(arch),
                             entity_page(design, *parent),
-                            Some(format!("arch-{}", identifier_key(arch))),
+                            // The body of a Verilog module has no heading.
+                            (!p.verilog).then(|| format!("arch-{}", identifier_key(arch))),
                         ),
                         text(" as "),
                         code(path.clone()),
@@ -722,7 +835,7 @@ fn architecture(
         if let Some(svg) = wired {
             blocks.push(Block::Diagram {
                 file: format!("{page}.{arch_key}.block"),
-                alt: format!("Block diagram of {}({})", entity.name, arch.name),
+                alt: format!("Block diagram of {}", entity.titled(&arch.name)),
                 svg,
                 mermaid: None,
             });
@@ -745,7 +858,7 @@ fn architecture(
             if roots.iter().any(|r| !r.children.is_empty()) {
                 blocks.push(Block::Diagram {
                     file: format!("{page}.{arch_key}.hierarchy"),
-                    alt: format!("Instances of {}({})", entity.name, arch.name),
+                    alt: format!("Instances of {}", entity.titled(&arch.name)),
                     svg: svg::hierarchy(&roots, Some(&page_link)),
                     mermaid: Some(diagram_text::hierarchy_mermaid(&roots)),
                 });
@@ -757,7 +870,8 @@ fn architecture(
                 .instances
                 .iter()
                 .map(|instance| {
-                    let unit = match hierarchy::resolve(design, instance, &entity.library) {
+                    let target = hierarchy::resolve(design, instance, &entity.library);
+                    let unit = match target {
                         Some(target) => {
                             vec![link(&instance.unit, entity_page(design, target), None)]
                         }
@@ -771,7 +885,11 @@ fn architecture(
                         InstanceKind::Component => "component",
                         InstanceKind::Entity => "entity",
                         InstanceKind::Configuration => "configuration",
-                        InstanceKind::Module => "module",
+                        // What a Verilog module instantiates says what
+                        // it is: a VHDL entity, an interface.
+                        InstanceKind::Module => {
+                            target.map_or("module", |t| design.entities[t].kind())
+                        }
                     };
                     vec![
                         vec![code(instance.path())],
@@ -801,7 +919,7 @@ fn architecture(
         blocks.push(heading(3, vec![text("Data flow")], None));
         blocks.push(Block::Diagram {
             file: format!("{page}.{arch_key}.dataflow"),
-            alt: format!("Data flow of {}({})", entity.name, arch.name),
+            alt: format!("Data flow of {}", entity.titled(&arch.name)),
             svg,
             mermaid: None,
         });
@@ -816,7 +934,7 @@ fn architecture(
         blocks.push(heading(3, vec![text("Combinational logic")], None));
         blocks.push(Block::Diagram {
             file: format!("{page}.{arch_key}.combinational"),
-            alt: format!("Combinational logic of {}({})", entity.name, arch.name),
+            alt: format!("Combinational logic of {}", entity.titled(&arch.name)),
             svg,
             mermaid: None,
         });
@@ -831,7 +949,7 @@ fn architecture(
         blocks.push(heading(3, vec![text("Clock domains")], None));
         blocks.push(Block::Diagram {
             file: format!("{page}.{arch_key}.clocks"),
-            alt: format!("Clock domains of {}({})", entity.name, arch.name),
+            alt: format!("Clock domains of {}", entity.titled(&arch.name)),
             svg,
             mermaid: None,
         });
@@ -854,9 +972,14 @@ fn architecture(
         }
     }
     if !arch.processes.is_empty() {
-        blocks.push(heading(3, vec![text("Processes")], None));
+        let (title, column) = if entity.verilog {
+            ("Always blocks", "Block")
+        } else {
+            ("Processes", "Process")
+        };
+        blocks.push(heading(3, vec![text(title)], None));
         blocks.push(Block::Table {
-            head: vec!["Process", "Sensitivity", "Clock", "Drives", "Description"],
+            head: vec![column, "Sensitivity", "Clock", "Drives", "Description"],
             rows: arch
                 .processes
                 .iter()
@@ -903,7 +1026,11 @@ fn architecture(
             meta.push(code(next.clone()));
         }
         if let Some(process) = &fsm.process {
-            meta.push(text(" · process "));
+            meta.push(text(if entity.verilog {
+                " · block "
+            } else {
+                " · process "
+            }));
             meta.push(code(process.clone()));
         }
         if let Some(initial) = &fsm.initial {
@@ -973,14 +1100,18 @@ fn package_page(
     config: &DocConfig,
 ) -> Page {
     let id = p.page.clone();
+    let mut meta = vec![
+        text("Library "),
+        code(p.library.clone()),
+        text(" · "),
+        location(&p.file, p.line),
+    ];
+    if p.verilog {
+        meta.push(text(" · Verilog"));
+    }
     let mut blocks = vec![
         heading(1, vec![text("Package "), code(p.name.clone())], None),
-        Block::Para(vec![
-            text("Library "),
-            code(p.library.clone()),
-            text(" · "),
-            location(&p.file, p.line),
-        ]),
+        Block::Para(meta),
     ];
     blocks.extend(uses_para(design, &p.uses));
     doc(&p.description, &mut blocks, config);

@@ -27,8 +27,8 @@ use vfl_lsp::generate::Kind;
 
 use crate::engine::{
     BufferText, Engine, FormatFailure, NameColor, Severity, buffer_edits, completes_after_dot,
-    completion_list, editor_config, is_library_copy, is_project_file, is_vendor_path,
-    is_verilog_path, is_vhdl_path, plain_text, signature_tip,
+    completes_in_verilog, completion_list, editor_config, is_library_copy, is_project_file,
+    is_vendor_path, is_verilog_path, is_vhdl_path, plain_text, signature_tip,
 };
 use crate::menu;
 use crate::tools;
@@ -105,6 +105,7 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
         Some(cmd_format_settings),
     ),
     ("My settings file (over vfl.toml)", Some(cmd_settings_file)),
+    ("My Verilog mode (over vfl.toml)...", Some(cmd_verilog_mode)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -921,6 +922,10 @@ extern "C" fn cmd_format_settings() {
     guard(|| tools::my_settings(tools::Row::Format));
 }
 
+extern "C" fn cmd_verilog_mode() {
+    guard(|| tools::my_settings(tools::Row::Verilog));
+}
+
 extern "C" fn cmd_settings_file() {
     guard(tools::open_settings_file);
 }
@@ -1120,7 +1125,8 @@ extern "C" fn cmd_about() {
             npp(),
             &format!(
                 "vfl {} for Notepad++\n\
-                 VHDL formatter, linter, navigation and code assistance.\n\n\
+                 VHDL, Verilog and SystemVerilog formatter, linter, navigation \
+                 and code assistance.\n\n\
                  Settings come from vfl.toml, found like the vfl command does; \
                  without one, from the lint preset and format style in this menu.\n\n\
                  https://github.com/thewenneur/vhdl-fmt-lint",
@@ -1200,7 +1206,14 @@ pub(crate) fn buffer_path(id: usize) -> Option<PathBuf> {
 pub(crate) fn is_hdl(id: usize) -> bool {
     is_vhdl(id)
         || send(npp(), NPPM_GETBUFFERLANGTYPE, id, 0) == L_VERILOG
-        || buffer_path(id).is_some_and(|p| is_verilog_path(&p))
+        || buffer_path(id).is_some_and(|p| {
+            // By the extensions of the file's project, which the
+            // formatter has the configuration of.
+            with(|s| match s.formatter.try_borrow_mut() {
+                Ok(mut engine) => engine.is_verilog(&p),
+                Err(_) => is_verilog_path(&p),
+            })
+        })
 }
 
 /// Whether a buffer is an FPGA vendor file vfl lints: Quartus settings,
@@ -1393,7 +1406,6 @@ struct Linted {
     /// Ranges to color, with the index of their color in [`NameColor::ALL`].
     names: Vec<(usize, usize, usize)>,
     config_errors: Vec<String>,
-    notices: Vec<String>,
     delay: u32,
 }
 
@@ -1439,7 +1451,6 @@ fn lint(engine: &mut Engine, path: Option<&Path>, buffer: &BufferText, colors: b
         problems,
         names,
         config_errors: output.config_errors,
-        notices: output.notices,
         delay: engine.lint_delay_ms(path).unwrap_or(LINT_DELAY_MS),
     }
 }
@@ -1460,25 +1471,12 @@ fn show_lint(here: Here, trigger: Trigger, linted: Linted) {
         problems,
         names,
         config_errors,
-        notices,
         ..
     } = linted;
     quietly(sci, || show_problems(sci, view, id, &problems));
     show_name_colors(sci, id, here.edits, names);
     let count = problems.len();
     with(|s| s.problems.borrow_mut().insert(id, problems));
-
-    // Each notice once, like the language server.
-    let new: Vec<String> = with(|s| {
-        let mut shown = s.shown_errors.borrow_mut();
-        notices
-            .into_iter()
-            .filter(|n| shown.insert(n.clone()))
-            .collect()
-    });
-    if !new.is_empty() {
-        message_box(npp(), &new.join("\n\n"), MB_ICONWARNING);
-    }
 
     if trigger != Trigger::Command {
         // Show each configuration error once, like the language server.
@@ -1920,7 +1918,7 @@ fn show_info_at(sci: Hwnd, position: usize, trigger: Trigger) {
     if show_tip(sci, position, &parts) && trigger == Trigger::Auto {
         watch_tip_mouse();
     }
-    if !(with(|s| s.settings.get().assist) && is_vhdl(id)) {
+    if !(with(|s| s.settings.get().assist) && is_hdl(id)) {
         if parts.is_empty() && trigger == Trigger::Command {
             message_box(npp(), "Nothing to show here.", MB_ICONINFORMATION);
         }
@@ -2031,6 +2029,8 @@ fn on_char(ch: i32) {
     }
     match ch {
         '.' => complete(Trigger::Auto),
+        // In a Verilog buffer: `pkg::`, a macro, a system task.
+        ':' | '`' | '$' if !is_vhdl(current_buffer()) => complete(Trigger::Auto),
         '(' | ',' => show_parameters(Trigger::Auto),
         // Typing in a call moves between parameters (`name =>`) and out
         // of it (`)`).
@@ -2041,11 +2041,11 @@ fn on_char(ch: i32) {
     }
 }
 
-/// Shows the parameters of the call or port map around the caret, the
-/// one being typed highlighted. Closes the hints when there is none.
+/// Shows the parameters of the call, port map or Verilog instance around
+/// the caret, the one being typed highlighted. Closes the hints when there is none.
 fn show_parameters(trigger: Trigger) {
     let id = current_buffer();
-    if trigger == Trigger::Auto && !is_vhdl(id) {
+    if trigger == Trigger::Auto && !is_hdl(id) {
         return;
     }
     with(|s| s.parameters_pending.set(true));
@@ -2101,15 +2101,24 @@ struct CompletionList {
 }
 
 /// Lists what can be typed at the caret: after `name.`, what `name`
-/// contains; elsewhere, what is visible and keywords.
+/// contains; elsewhere, what is visible and keywords. In a Verilog buffer
+/// also the ports of an instance after `.`, what a package gives after
+/// `::`, the macros after a backtick and the system tasks after `$`.
 fn complete(trigger: Trigger) {
     let id = current_buffer();
-    if trigger == Trigger::Auto && !is_vhdl(id) {
+    if trigger == Trigger::Auto && !is_hdl(id) {
         return;
     }
     let here = here();
-    if trigger == Trigger::Auto && !completes_after_dot(&here.buffer.text, here.offset()) {
-        return;
+    if trigger == Trigger::Auto {
+        let (text, offset) = (&here.buffer.text, here.offset());
+        let asks = match is_vhdl(id) {
+            true => completes_after_dot(text, offset),
+            false => completes_in_verilog(text, offset),
+        };
+        if !asks {
+            return;
+        }
     }
     here.ask(
         Key::Completion,

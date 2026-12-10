@@ -36,10 +36,11 @@ language server:
   page of the current file's entity, with its symbol, block diagram, port maps, state
   machines and hierarchy, in a view beside the editor (the diagram button in the editor
   title bar).
-- **VHDL Hierarchy** view in the Explorer: the instantiation tree of the project from a top
-  you pick, or from every entity no other instantiates, with generate statements as groups
+- **Design Hierarchy** view in the Explorer: the instantiation tree of the project from a top
+  you pick, or from every entity or Verilog module nothing else instantiates, across the two
+  languages, with generate statements as groups
   and the instances that bind to nothing flagged. Click an instance to open it; its context
-  menu opens the entity or architecture, makes it the top, or generates its testbench.
+  menu opens the entity, architecture or module, makes it the top, or generates its testbench.
 - **Rename** and **find references** treat a package and its body, a subprogram and its
   body, and an entity and the components named after it (with their ports and generics) as
   one thing, work on record elements, and refuse a new name that would clash with another.
@@ -56,10 +57,14 @@ language server:
 The rest is set by `mode` under `[verilog]` in `vfl.toml` (see
 [configuration](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/docs/configuration.md#verilog)):
 by default (`mode = "names"`), VHDL that instantiates their modules resolves their ports and
-parameters, with hover and go to definition; with `mode = "full"`, which is in progress and
-says so once in a message, they also get syntax errors and lint findings as you type,
+parameters, with hover and go to definition; with `mode = "full"`, they also get syntax errors and lint findings as you type,
 formatting (whole file, selection and on type), semantic highlighting, an outline of their
-modules, parameters, ports, declarations and instances, and folding. vfl is their default
+modules, parameters, ports, declarations, blocks and instances, folding, and hover, go to
+definition, find references and rename, also across to VHDL, completion (the ports and
+parameters of an instance after `.`, what a package declares after `::`, macros after a
+backtick, system tasks after `$`, and what is visible elsewhere), signature help and inlay
+hints for instances and function and task calls, the instance count above each module and
+the call hierarchy of modules, functions and tasks. vfl is their default
 formatter, as for VHDL; set another `editor.defaultFormatter` under `"[verilog]"` and
 `"[systemverilog]"` to keep using another extension's.
 
@@ -106,6 +111,14 @@ with a state machine), `fsm-process`, `testbench`, `for-generate`, `if-generate`
 `keyword_case` of `vfl.toml`. **vfl: Generate Testbench...** and the instantiation
 commands write code for a given entity.
 
+In Verilog and SystemVerilog files: `module` (with a parameter, a clock and a reset),
+`always-ff-async` and `always-ff-sync` (a clocked block with an asynchronous or synchronous
+reset; `ff-async`, `ff-sync`), `always-comb`, `case`, `fsm` (a state register and the case
+that gives the next state), `for-generate` and `function`, and in SystemVerilog files
+`package` and `interface` too. In a `.v` file they are written in Verilog-2001
+(`always @(posedge clk or negedge rst_n)`, `always @*`, `localparam` states), in a `.sv`
+file with `always_ff`, `always_comb` and a `typedef enum`.
+
 With [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml)
 installed, `vfl.toml` gets completion, hover documentation and checking of its keys and
 values, from the schema in [schemas/vfl.schema.json](schemas/vfl.schema.json) (fetched
@@ -120,11 +133,13 @@ from the release of the extension's version).
 | `vfl.lint.preset` | `""` (not set) | Your own lint preset, over the project's `vfl.toml`: `none`, `recommended` or `strict`. |
 | `vfl.format.style` | `""` (not set) | Your own format style, over the project's `vfl.toml`: `default`, `leading-comma`, `compact` or `classic`. |
 | `vfl.format.<key>` | not set | Your own value of each `[format]` key of `vfl.toml`, over the project's: `vfl.format.keyword_case`, `vfl.format.align.assignment`, `vfl.format.declaration_case.signal`, `vfl.format.blank_lines.before_begin` (a number or `{ "min": 0, "max": 1 }`), ... Search `vfl.format` in the Settings editor for all of them. |
-| `vfl.config` | `{}` | Any other `vfl.toml` key of your own, over the project's, as JSON: `{ "lint": { "rules": { "style/line-length": { "level": "warning", "max": 100 } } } }`. The settings above win over it. |
+| `vfl.verilog.mode` | `""` (not set) | Your own `mode` of `[verilog]`, over the project's `vfl.toml`: `off`, `names` or `full`. With `full`, Verilog and SystemVerilog files get everything without a `vfl.toml` that says so. |
+| `vfl.verilog.include_dirs`, `vfl.verilog.defines` | not set | Your own `` `include `` directories (relative to the project root) and macros (`"NAME"` or `"NAME=value"`), over the project's `[verilog]` keys. |
+| `vfl.config` | `{}` | Any other `vfl.toml` key of your own, over the project's, as JSON: `{ "lint": { "rules": { "style/line-length": { "level": "warn", "max": 100 } } } }`. The settings above win over it. |
 | `vfl.format.onType` | `false` | Format the line you just finished as you type (`;` or Enter). |
 | `vfl.inlayHints.ports`, `.generics`, `.parameters` | `true` | Inlay hints with the formal name before positional port map, generic map and call actuals. |
 | `vfl.inlayHints.portTypes` | `false` | Inlay hints with the mode and type of the port after each port map actual. |
-| `vfl.hierarchy.top` | `""` | Top entity of the **VHDL Hierarchy** view (`name` or `library.name`); empty for every entity no other instantiates. |
+| `vfl.hierarchy.top` | `""` | Top entity or Verilog module of the **Design Hierarchy** view (`name` or `library.name`); empty for every entity or module nothing else instantiates. |
 | `vfl.hierarchy.testbenches` | `true` | Without a top, start the hierarchy from testbenches (entities without ports) too. |
 | `vfl.trace.server` | `"off"` | Log LSP traffic (`messages` or `verbose`). |
 
@@ -132,7 +147,7 @@ The `vfl.inlayHints.*` settings you set win over `[lsp.inlay_hints]` in a projec
 `vfl.toml`; those you leave alone follow it. `editor.inlayHints.enabled` turns all inlay
 hints off, or shows them only while Ctrl+Alt is held.
 
-`vfl.lint.preset`, `vfl.format.*` and `vfl.config` are not set by default, so the project's
+`vfl.lint.preset`, `vfl.format.*`, `vfl.verilog.*` and `vfl.config` are not set by default, so the project's
 `vfl.toml` decides. Set one and it wins over `vfl.toml` for that key, in your editor only:
 the command line, CI and git hooks keep checking the team's `vfl.toml` (see
 [Team work](../../docs/configuration.md#team-work)). To share the settings in effect with
@@ -161,9 +176,11 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   is set there, else in the user settings.
 - `vfl: Show Language Server Output`.
 - `vfl: Insert Entity Instantiation...`, `vfl: Insert Component Instantiation...` and
-  `vfl: Insert Component Declaration...` ask for an entity of the project and insert the code
-  at the cursor.
-- `vfl: Generate Testbench...` writes `<entity>_tb.vhd` next to the entity and opens it.
+  `vfl: Insert Component Declaration...` ask for an entity or a Verilog module of the
+  project and insert the code at the cursor. The instantiation is written in the language
+  of the file: a Verilog one (`m u_m (.clk(clk), ...);`) in a Verilog or SystemVerilog file.
+- `vfl: Generate Testbench...` writes `<entity>_tb.vhd` next to the entity (`<module>_tb.v`
+  or `<module>_tb.sv` next to a module) and opens it.
 - `vfl: Generate Project Config (vfl.toml)` writes the settings in effect to `vfl.toml` at
   the project root and opens it, with the keys at their default value as comments: the preset and style settings above when
   the project has no `vfl.toml`. It asks before replacing one.
@@ -173,23 +190,30 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   Markdown or AsciiDoc one in the editor. Where and how it is written comes from `[doc]`
   in `vfl.toml`.
 - `vfl: Generate Specification` (also in the explorer context menu) runs `vfl spec` on
-  the project and offers to open the specification of the file's first entity, else the
+  the project and offers to open the specification of the file's first entity or module, else the
   index: the interface with the clock of each port, clocks and resets, behavior, state
   machines, registers, sub-blocks and requirements, from the code and its `@spec`, `@req`
   and `@verifies` comments. Where and how it is written comes from `[doc.spec]` in `vfl.toml`.
-- `vfl: Show Diagrams`, the diagram button in the title bar of a VHDL editor, shows the
-  documentation page of the first entity (else package) of the file, with its diagrams, in
+- `vfl: Show Diagrams`, the diagram button in the title bar of a VHDL, Verilog or
+  SystemVerilog editor, shows the
+  documentation page of the first entity or module (else package) of the file, with its diagrams, in
   a view beside the editor. Diagrams zoom with the buttons over them, Ctrl or Cmd + wheel,
   or `+` `-` `0`, and pan by dragging. Links to other entities open their pages in the view. The page
-  is drawn again when a VHDL file is saved, and follows the light or dark color theme. Its
-  HTML is written to the extension's storage, not to the project.
+  is drawn again when a VHDL or Verilog file is saved, and follows the light or dark color theme. Its
+  HTML is written to the extension's storage, not to the project. A file with no page (it
+  declares no entity, module or package, or it is a Verilog file of a project whose
+  `[verilog]` `mode` is `"off"`) gets the index, with a message that says so.
+  The diagrams, the documentation and the specification are written by the `vfl` command,
+  which reads the project's `vfl.toml`: `vfl.verilog.*` and the other settings of the editor
+  over `vfl.toml` do not apply to them.
 
-- `vfl: Select Hierarchy Top...` (the target button of the **VHDL Hierarchy** view) lists
-  the entities of the project, the tops first, and keeps the one picked in the workspace's
+- `vfl: Select Hierarchy Top...` (the target button of the **Design Hierarchy** view) lists
+  the entities and Verilog modules of the project, the tops first, and keeps the one picked in the workspace's
   `vfl.hierarchy.top`; **Automatic** clears it. `vfl: Refresh Hierarchy` asks the server
   again; the view also refreshes itself after a save and after the server analyzed an edit,
   while it is visible. Its items have **Open Entity**, **Open Architecture**, **Set as
-  Top** and **Generate Testbench** in their context menu.
+  Top** and **Generate Testbench** in their context menu; a Verilog module has **Open
+  Module** in place of the first two.
 
 The generated code follows `[format]` and `[generate]` in `vfl.toml`. Documentation is
 only generated by these commands, never while you type.
@@ -261,4 +285,4 @@ npm run test:e2e     # runs VS Code against target/debug/vfl (build it first)
 npm run package      # builds vfl-<version>.vsix
 ```
 
-Install the package with `code --install-extension vfl-0.19.0.vsix`.
+Install the package with `code --install-extension vfl-0.20.0.vsix`.

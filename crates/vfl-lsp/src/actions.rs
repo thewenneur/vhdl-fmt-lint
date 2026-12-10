@@ -268,7 +268,7 @@ fn silence(
     let marker = if world.is_vhdl(file) { "--" } else { "//" };
     let path = &world.analysis.files()[file as usize].path;
     // An invalid pattern is reported by the lint.
-    let zone = world.config_seen(path).lint.ignore_file_zone.as_deref();
+    let zone = world.config_of(path).lint.ignore_file_zone.as_deref();
     let zone = zone.and_then(|z| Regex::new(z).ok());
     let zone = zone.as_ref();
     let start = usize::from(range.start());

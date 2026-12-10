@@ -1,10 +1,11 @@
-//! Documentation and diagram generation for VHDL designs, with the
-//! Verilog and SystemVerilog modules they instantiate.
+//! Documentation and diagram generation for VHDL, Verilog and
+//! SystemVerilog designs.
 //!
 //! [`load`] reads a documentation model ([`Design`]) off the syntax trees of
 //! a project: entities with their generics, ports and architectures,
 //! packages, processes, instances and state machines, each with its doc
-//! comments. [`generate`] turns it into Markdown or HTML pages with SVG
+//! comments. A Verilog module or interface is an entity whose body is its
+//! one architecture. [`generate`] turns it into Markdown or HTML pages with SVG
 //! diagrams: a block symbol per entity, the instantiation tree and a state
 //! diagram per state machine. The diagrams are also available alone, as
 //! SVG, Mermaid or DOT ([`svg`], [`text`]).
@@ -104,14 +105,25 @@ fn load_inner(
             continue;
         }
         let library = libraries.first().map_or("work", |(l, _)| l.as_str());
-        verilog.extend(verilog::entities(&file.modules, &file.text, &path, library));
+        verilog.push(verilog::File::new(file, path, library, config));
     }
-    let items = if with_spec {
+    let mut items = if with_spec {
         spec::collect(&inputs, config)
     } else {
         Vec::new()
     };
-    let design = model::build(&inputs, verilog, config, title(project, config));
+    let mut units = (Vec::new(), Vec::new());
+    if !verilog.is_empty() {
+        let known = verilog::Known::new(&verilog);
+        for file in &verilog {
+            verilog::read(file, &known, config, &mut units.0, &mut units.1);
+            if with_spec {
+                verilog::spec::collect(file, config, &mut items);
+            }
+        }
+        verilog::bind(&mut units.0, &verilog);
+    }
+    let design = model::build(&inputs, units, config, title(project, config));
     Ok((design, items))
 }
 

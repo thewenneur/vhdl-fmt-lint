@@ -8,9 +8,13 @@
 //! The preprocessor is not run as a separate pass. Compiler directives stay
 //! in the tree as trivia tokens, and code in a conditional branch that is
 //! not compiled (`` `ifdef `` of an undefined macro) becomes one `INACTIVE`
-//! trivia token. Macro uses are not expanded: a macro is parsed as an
-//! expression where an expression goes, and as an item or a statement where
-//! those go, which covers how macros are used in practice.
+//! trivia token. Macro uses stay in the tree as they are written: a macro
+//! is parsed as an expression where an expression goes, as an item or a
+//! statement where those go, and as what its definition stands for when
+//! that is a type, a dimension, a keyword or an operator.
+//!
+//! [`parse_expanded`] also parses the text with its macros expanded, for
+//! what the code means: see [`Expanded`].
 //!
 //! The grammar covers Verilog (IEEE 1364) and the synthesizable part of
 //! SystemVerilog (IEEE 1800): modules, interfaces, packages, programs,
@@ -38,7 +42,7 @@ mod syntax_kind;
 use std::fmt;
 use std::str::FromStr;
 
-pub use lexer::{Token, lex};
+pub use lexer::{Predefined, Token, lex, predefine};
 pub use parser::TokenSet;
 pub use rowan::{GreenNode, TextRange, TextSize};
 pub use syntax_kind::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, Verilog};
@@ -157,14 +161,93 @@ pub struct Options<'a> {
     /// macros that take arguments from those that don't. Without it,
     /// included files are not read.
     pub include: Option<IncludeReader<'a>>,
+    /// The macros of the headers that are in effect in every file.
+    pub predefined: Option<&'a Predefined>,
 }
 
 /// The result of parsing a file: a syntax tree and the errors found.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Parse {
     green: GreenNode,
     errors: Vec<SyntaxError>,
     includes: Vec<String>,
+    missing_includes: Vec<(String, TextRange)>,
+    undefined_macros: Vec<(String, TextRange)>,
+    defined: Vec<String>,
+    expanded: Option<std::sync::Arc<Expanded>>,
+}
+
+/// A file with its macro uses replaced by what they stand for: the code
+/// the compiler sees. Its tree is not the file's text; [`Expanded::range`]
+/// gives where in the file a range of it comes from. Each line of the
+/// file is one line of it, so line numbers are the same in both.
+#[derive(Debug, PartialEq)]
+pub struct Expanded {
+    green: GreenNode,
+    text: String,
+    map: Vec<lexer::Segment>,
+}
+
+impl Expanded {
+    /// The root `SOURCE_FILE` node of the expanded text.
+    pub fn syntax(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// The expanded text.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The segment that holds `offset`.
+    fn segment(&self, offset: u32) -> lexer::Segment {
+        let after = self.map.partition_point(|s| s.expanded <= offset);
+        self.map[after.saturating_sub(1)]
+    }
+
+    /// Where `range` of the expanded text is in the file. What a macro
+    /// expands to is at the use of the macro, as a whole.
+    pub fn range(&self, range: TextRange) -> TextRange {
+        let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+        let first = self.segment(start);
+        let start = match first.use_end {
+            0 => first.original + (start - first.expanded),
+            _ => first.original,
+        };
+        if range.is_empty() {
+            // A place in an expansion is after the use, unless it is
+            // where the expansion starts.
+            let after = first.use_end != 0 && u32::from(range.start()) > first.expanded;
+            let at = if after { first.use_end } else { start };
+            return TextRange::empty(at.into());
+        }
+        let last = self.segment(end - 1);
+        let end = match last.use_end {
+            0 => last.original + (end - last.expanded),
+            use_end => use_end,
+        };
+        TextRange::new(start.into(), end.max(start).into())
+    }
+
+    /// Whether `range` of the expanded text is the file's text as
+    /// written: no part of it comes from a macro.
+    pub fn written(&self, range: TextRange) -> bool {
+        self.macro_use(range).is_none()
+    }
+
+    /// The first macro use of the file that `range` of the expanded text
+    /// holds a part of the expansion of.
+    pub fn macro_use(&self, range: TextRange) -> Option<TextRange> {
+        let (start, end) = (u32::from(range.start()), u32::from(range.end()));
+        let first = self.map.partition_point(|s| s.expanded <= start);
+        let last = self
+            .map
+            .partition_point(|s| s.expanded < end.max(start + 1));
+        self.map[first.saturating_sub(1)..last]
+            .iter()
+            .find(|s| s.use_end != 0)
+            .map(|s| TextRange::new(s.original.into(), s.use_end.into()))
+    }
 }
 
 impl Parse {
@@ -177,9 +260,43 @@ impl Parse {
         &self.green
     }
 
-    /// Lexer and parser errors, sorted by position.
+    /// Lexer and parser errors, sorted by position. With
+    /// [`parse_expanded`], the parser errors are those of the code with
+    /// its macros expanded.
     pub fn errors(&self) -> &[SyntaxError] {
         &self.errors
+    }
+
+    /// The code with its macros expanded, when [`parse_expanded`] found
+    /// macro uses to expand.
+    pub fn expanded(&self) -> Option<&Expanded> {
+        self.expanded.as_deref()
+    }
+
+    /// The tree to read the meaning of the code from: with macros
+    /// expanded when there is one, as written otherwise.
+    pub fn expanded_syntax(&self) -> SyntaxNode {
+        self.expanded()
+            .map_or_else(|| self.syntax(), Expanded::syntax)
+    }
+
+    /// The included files that were not found, each with the range of the
+    /// `` `include `` of the file that leads to it. Empty when included
+    /// files are not read.
+    pub fn missing_includes(&self) -> &[(String, TextRange)] {
+        &self.missing_includes
+    }
+
+    /// The macros used that no `` `define `` before the use defines, in
+    /// the file or in the files it includes: the name of each, and its
+    /// use in the file or that of the macro whose expansion uses it.
+    pub fn undefined_macros(&self) -> &[(String, TextRange)] {
+        &self.undefined_macros
+    }
+
+    /// The names the `` `define ``s of the file define, in order.
+    pub fn defined_macros(&self) -> &[String] {
+        &self.defined
     }
 
     /// The names written after `` `include `` in the file, and in the files
@@ -192,6 +309,13 @@ impl Parse {
     pub fn debug_tree(&self) -> String {
         debug_tree(&self.syntax())
     }
+}
+
+/// Whether a syntax error is an end label that names another construct
+/// (`begin : a ... end : b`): the one error that leaves the tree whole,
+/// so that the rules that need the meaning of the code still run.
+pub fn is_label_mismatch(error: &SyntaxError) -> bool {
+    error.message.starts_with(grammar::LABEL_MISMATCH)
 }
 
 /// Parses a whole file with no predefined macros, without reading included
@@ -208,10 +332,58 @@ pub fn parse(text: &str, standard: Standard) -> Parse {
 
 /// Parses a whole file.
 pub fn parse_with(text: &str, options: &Options) -> Parse {
+    parse_lexed(text, options, lex(text, options), false)
+}
+
+/// Parses a whole file, and the file with its macros expanded when it
+/// uses macros: see [`Parse::expanded`]. The tree of [`Parse::syntax`] is
+/// the one [`parse_with`] gives, unless the file is a piece of code that
+/// another file includes where it goes (the statements of a block, the
+/// items of a `case`, the names of an `enum`, the ports of a module, the
+/// items of a class): one that has no error as such a piece is parsed as
+/// that piece, under the `SOURCE_FILE` node.
+pub fn parse_expanded(text: &str, options: &Options) -> Parse {
+    parse_lexed(text, options, lexer::lex_expanded(text, options), true)
+}
+
+/// Whether `text`, which does not parse as a file, is as written a piece
+/// of code that another file includes where it goes: see
+/// [`parse_expanded`].
+pub fn is_piece(text: &str, options: &Options) -> bool {
     let lexed = lex(text, options);
-    let mut parser = parser::Parser::new(text, &lexed.tokens);
-    parser.source_file();
-    let (green, parse_errors) = parser.finish();
+    let parse = || parse_tokens(text, &lexed.tokens, &lexed.shapes, options.standard, true);
+    lexed.errors.is_empty() && parse().1.is_empty()
+}
+
+fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed, pieces: bool) -> Parse {
+    let standard = options.standard;
+    let (green, mut parse_errors) =
+        parse_tokens(text, &lexed.tokens, &lexed.shapes, standard, pieces);
+    let expanded = lexed.expanded.map(|expansion| {
+        let (green, errors) =
+            parse_tokens(&expansion.text, &expansion.tokens, &[], standard, pieces);
+        let expanded = Expanded {
+            green,
+            text: expansion.text,
+            map: expansion.map,
+        };
+        // The errors of the code that is compiled, where the file has it.
+        parse_errors = errors;
+        for error in &mut parse_errors {
+            if let Some(macro_use) = expanded.macro_use(error.range) {
+                let name = text[macro_use]
+                    .split(|c: char| {
+                        !(c == '`' || c == '$' || c == '_' || c.is_ascii_alphanumeric())
+                    })
+                    .next()
+                    .unwrap_or_default();
+                error.message = format!("{} (in the expansion of `` {name} ``)", error.message);
+            }
+            error.range = expanded.range(error.range);
+        }
+        parse_errors.dedup();
+        std::sync::Arc::new(expanded)
+    });
     let mut errors = lexed.errors;
     errors.extend(parse_errors);
     errors.sort_by_key(|e| (e.range.start(), e.range.end()));
@@ -219,7 +391,74 @@ pub fn parse_with(text: &str, options: &Options) -> Parse {
         green,
         errors,
         includes: lexed.includes,
+        missing_includes: lexed.missing_includes,
+        undefined_macros: lexed.undefined_macros,
+        defined: lexed.defined,
+        expanded,
     }
+}
+
+/// Parses the tokens of a whole text. With `pieces`, one that is not a
+/// file of design units and has no error as a piece of one (the
+/// statements of a block, the items of a `case`, the names of an `enum`,
+/// the ports of a module, the items of a class, in a file that another
+/// includes there) is parsed as that piece.
+fn parse_tokens(
+    text: &str,
+    tokens: &[Token],
+    shapes: &[(u32, lexer::Shape)],
+    standard: Standard,
+    pieces: bool,
+) -> (GreenNode, Vec<SyntaxError>) {
+    use grammar::Entry;
+    let parse = |entry| {
+        let mut parser = parser::Parser::new(text, tokens, shapes, standard);
+        parser.file(entry);
+        parser.finish()
+    };
+    let (green, errors) = parse(Entry::File);
+    if errors.is_empty() || !pieces {
+        return (green, errors);
+    }
+    // A file with a design unit is no piece of one: its errors are
+    // errors, and it is parsed once, as most files with errors are.
+    let unit = |kind| {
+        matches!(
+            kind,
+            SyntaxKind::MODULE_DECL
+                | SyntaxKind::INTERFACE_DECL
+                | SyntaxKind::PROGRAM_DECL
+                | SyntaxKind::PACKAGE_DECL
+                | SyntaxKind::CLASS_DECL
+                | SyntaxKind::PRIMITIVE_DECL
+        )
+    };
+    let root = SyntaxNode::new_root(green.clone());
+    if root.children().any(|n| unit(n.kind())) {
+        return (green, errors);
+    }
+    // "expected item, found `rand`".
+    let found = |e: &SyntaxError, word: &str| {
+        let message = e.message.strip_suffix('`');
+        message.is_some_and(|m| m.strip_suffix(word).is_some_and(|m| m.ends_with("found `")))
+    };
+    let class_words = grammar::CLASS_ITEM_WORDS;
+    if (errors.iter()).any(|e| class_words.iter().any(|word| found(e, word))) {
+        return parse(Entry::ClassItems);
+    }
+    let pieces = [
+        Entry::Statements,
+        Entry::CaseItems,
+        Entry::List,
+        Entry::Ports,
+    ];
+    for entry in pieces {
+        let (green, piece_errors) = parse(entry);
+        if piece_errors.is_empty() {
+            return (green, piece_errors);
+        }
+    }
+    (green, errors)
 }
 
 /// An indented dump of a subtree: one line per node or token.
