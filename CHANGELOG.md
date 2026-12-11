@@ -9,6 +9,11 @@
   of the file. It takes a justification after `:` like `vfl-ignore`, and works with `//`
   and `/* */` in Verilog and `#` in vendor files.
 
+### Changed
+
+- Hover no longer lists the values of `std` and `ieee` enumerations (`std_ulogic`,
+  `boolean`, `bit`, `character`...). Enumerations of the design still show theirs.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added
