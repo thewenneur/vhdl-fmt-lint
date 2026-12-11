@@ -229,6 +229,44 @@ end architecture;
     );
 }
 
+#[test]
+fn altera_mf_stubs_resolve_megafunctions() {
+    let text = "\
+library ieee;
+use ieee.std_logic_1164.all;
+library altera_mf;
+use altera_mf.altera_mf_components.all;
+
+entity top is
+  port (clk, d : in std_logic; v : in std_logic_vector(7 downto 0); q : out std_logic);
+end entity;
+
+architecture rtl of top is
+begin
+  u0 : altshift_taps generic map (number_of_taps => 1, tap_distance => 4, width => 8)
+    port map (clock => clk, shiftin => v, shiftout => open, taps => open);
+  u1 : altera_std_synchronizer generic map (depth => 2)
+    port map (clk => clk, reset_n => '1', din => d, dout => q);
+  u2 : dcfifo_mixed_widths generic map (lpm_width => 8, lpm_width_r => 4)
+    port map (data => v, rdclk => clk, rdreq => '0', wrclk => clk, wrreq => '0', q => open);
+  -- What they declare is checked.
+  u3 : altsqrt generic map (width => 8) port map (radical => v, clk => v);
+end architecture;
+";
+    let analysis = Analysis::with_stubs(
+        vec![input("top.vhd", "work", text)],
+        Vec::new(),
+        &["altera_mf"],
+    );
+    let messages: Vec<String> = (analysis.diagnostics().iter())
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    assert_eq!(
+        messages,
+        ["sema/type-mismatch: expected `STD_LOGIC`, found `STD_LOGIC_VECTOR`"]
+    );
+}
+
 /// With a placeholder, the default-value fix assigns it instead of a guess.
 #[test]
 fn branch_default_fix_uses_the_placeholder() {

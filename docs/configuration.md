@@ -249,7 +249,7 @@ is in it:
 |---------|---------|------------|
 | `unisim` | `vcomponents` | Xilinx 7 series and later: clock buffers (`BUFG`, `BUFGCE`, `BUFGMUX`, `BUFR`, ...), I/O buffers (`IBUF`, `OBUF`, `IOBUF`, `IBUFDS`, `OBUFDS`, ...), flip-flops (`FDRE`, `FDSE`, `FDCE`, `FDPE`), `LUT1`-`LUT6`, `SRL16E`, `SRLC32E`, `CARRY4`, `MUXF7/8`, `ODDR`, `IDDR`, `IDELAYE2`, `ODELAYE2`, `IDELAYCTRL`, `ISERDESE2`, `OSERDESE2`, `MMCME2_BASE/ADV`, `PLLE2_BASE/ADV`, `RAMB18E1`, `RAMB36E1`, `FIFO36E1`, `DSP48E1`, `STARTUPE2`, `DNA_PORT` |
 | `xpm` | `vcomponents` | `xpm_cdc_*`, `xpm_fifo_sync`, `xpm_fifo_async`, `xpm_memory_spram/sdpram/tdpram/sprom/dprom` |
-| `altera_mf` | `altera_mf_components` | `altsyncram`, `scfifo`, `dcfifo`, `altpll`, `altddio_in`, `altddio_out` |
+| `altera_mf` | `altera_mf_components` | Intel (Altera) megafunctions: RAM (`altsyncram`, `altdpram`, `altshift_taps`), FIFOs (`scfifo`, `dcfifo`, `dcfifo_mixed_widths`), `altpll`, DDR I/O (`altddio_in/out/bidir`), I/O buffers (`altiobuf_in/out/bidir`), LVDS (`altlvds_rx/tx`), arithmetic (`altmult_add`, `altmult_accum`, `altaccumulate`, `altsqrt`), `altera_std_synchronizer(_bundle)`, debug (`altsource_probe`, `sld_virtual_jtag`) |
 | `ecp5u`, `machxo2` | `components` | Lattice I/O buffers, flip-flops, `DCCA`, `GSR`, `PUR`, PLLs (`EHXPLLL`, `EHXPLLJ`), oscillators, DDR registers, block RAM (`DP16KD`, `DP8KC`) |
 | `sb_ice40_components_syn` | `components` | Lattice iCE40: `SB_IO`, `SB_GB`, `SB_PLL40_CORE`, `SB_RAM40_4K`, oscillators, `SB_LUT4`, `SB_CARRY`, flip-flops |
 

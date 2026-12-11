@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- The bundled `altera_mf` declarations cover 17 more Intel megafunctions: `altdpram`,
+  `altshift_taps`, `dcfifo_mixed_widths`, `altddio_bidir`, `altiobuf_in/out/bidir`,
+  `altlvds_rx/tx`, `altmult_add`, `altmult_accum`, `altaccumulate`, `altsqrt`,
+  `altera_std_synchronizer`, `altera_std_synchronizer_bundle`, `altsource_probe` and
+  `sld_virtual_jtag`. Hover, go to definition and completion now work on them, and an
+  actual of the wrong type is reported.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added
