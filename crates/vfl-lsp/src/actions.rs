@@ -366,24 +366,15 @@ fn silence(
     let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
     let line = text[line_start..line_end].trim_end_matches('\r');
-    let indent = &line[..line.len() - line.trim_start().len()];
     let mut out = Vec::new();
-    let on_line = match ignore_comment(line, marker) {
-        // Add the rule to the comment that is there.
-        Some(after_rules) => (line_start + after_rules, format!(", {rule}")),
-        None if !line.contains(marker) => (
-            line_start + line.trim_end().len(),
-            format!("  {marker} vfl-ignore {rule}"),
-        ),
-        // A comment ends the line: silence it from the line above.
-        None => (line_start, format!("{indent}{marker} vfl-ignore {rule}\n")),
-    };
+    let (at, len, comment) = line_ignore(line, marker, rule);
+    let at = line_start + at;
     out.push((
         format!("Ignore `{rule}` on this line"),
         (
             file,
-            TextRange::empty(TextSize::from(on_line.0 as u32)),
-            on_line.1,
+            TextRange::at(TextSize::from(at as u32), TextSize::from(len as u32)),
+            comment,
         ),
     ));
     let (at, comment) = file_ignore(text, marker, rule, zone);
@@ -392,6 +383,41 @@ fn silence(
         (file, TextRange::empty(TextSize::from(at as u32)), comment),
     ));
     out
+}
+
+/// The edit, within `line`, that silences `rule` on it: start, length
+/// replaced and text.
+fn line_ignore(line: &str, marker: &str, rule: &str) -> (usize, usize, String) {
+    let indent = &line[..line.len() - line.trim_start().len()];
+    let comment = line.find(marker);
+    match (ignore_comment(line, marker), comment) {
+        // Add the rule to the comment that is there.
+        (Some(after_rules), _) => (after_rules, 0, format!(", {rule}")),
+        (None, None) => (
+            line.trim_end().len(),
+            0,
+            format!("  {marker} vfl-ignore {rule}"),
+        ),
+        // A comment after code becomes the justification:
+        // `-- vfl-ignore rule : comment`.
+        (None, Some(c))
+            if !line[..c].trim().is_empty()
+                && !line[c + marker.len()..]
+                    .trim_start()
+                    .starts_with("vfl-ignore") =>
+        {
+            let body = &line[c + marker.len()..];
+            let space = body.len() - body.trim_start().len();
+            let text = if body.trim().is_empty() {
+                format!(" vfl-ignore {rule}")
+            } else {
+                format!(" vfl-ignore {rule} : ")
+            };
+            (c + marker.len(), space, text)
+        }
+        // Silence the line from the line above.
+        (None, Some(_)) => (0, 0, format!("{indent}{marker} vfl-ignore {rule}\n")),
+    }
 }
 
 /// Where a `vfl-ignore-file rule` comment goes, and its text. In the file
@@ -476,7 +502,12 @@ fn ignore_comment(line: &str, marker: &str) -> Option<usize> {
     }
     let rules_start = comment + start.len();
     let rest = &line[rules_start..];
-    let rules = rest.find(marker).map_or(rest, |i| &rest[..i]).trim_end();
+    // The rules end at a nested comment or at the `:` of a justification.
+    let end = [rest.find(marker), rest.find(':')]
+        .into_iter()
+        .flatten()
+        .min();
+    let rules = end.map_or(rest, |i| &rest[..i]).trim_end();
     (!rules.is_empty()).then_some(rules_start + rules.len())
 }
 
@@ -560,5 +591,38 @@ mod tests {
         let line = "  wire x;  // vfl-ignore sema/unused-signal // legacy";
         let at = ignore_comment(line, "//").unwrap();
         assert_eq!(&line[..at], "  wire x;  // vfl-ignore sema/unused-signal");
+        let line = "  x <= y; -- vfl-ignore a/b : legacy, see c/d";
+        assert_eq!(
+            &line[..ignore_comment(line, "--").unwrap()],
+            "  x <= y; -- vfl-ignore a/b"
+        );
+    }
+
+    #[test]
+    fn line_comments_become_justifications() {
+        let fix = |line: &str, marker| {
+            let (at, len, text) = line_ignore(line, marker, "a/b");
+            format!("{}{text}{}", &line[..at], &line[at + len..])
+        };
+        assert_eq!(fix("  x <= y;", "--"), "  x <= y;  -- vfl-ignore a/b");
+        assert_eq!(
+            fix("  x <= y; --   kept on purpose", "--"),
+            "  x <= y; -- vfl-ignore a/b : kept on purpose"
+        );
+        assert_eq!(fix("  x <= y; --", "--"), "  x <= y; -- vfl-ignore a/b");
+        assert_eq!(
+            fix("  wire x; // spare", "//"),
+            "  wire x; // vfl-ignore a/b : spare"
+        );
+        assert_eq!(
+            fix("  x <= y; -- vfl-ignore c/d : why", "--"),
+            "  x <= y; -- vfl-ignore c/d, a/b : why"
+        );
+        // A comment alone on its line, or a whole-file one, stays as it is.
+        assert_eq!(fix("  -- note", "--"), "  -- vfl-ignore a/b\n  -- note");
+        assert_eq!(
+            fix("  x <= y; -- vfl-ignore-file c/d", "--"),
+            "  -- vfl-ignore a/b\n  x <= y; -- vfl-ignore-file c/d"
+        );
     }
 }

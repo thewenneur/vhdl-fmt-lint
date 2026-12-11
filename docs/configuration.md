@@ -1277,9 +1277,13 @@ Lint suppression:
 
 Without rule ids, every rule is silenced. A category (`naming`, `style`, `sema`, `verilog`)
 silences all its rules. Ids may be separated by commas or spaces, and the list may be followed
-by another `--` comment explaining why. Verilog and SystemVerilog files write the same
+by a justification after a `:` (`-- vfl-ignore sema/unused-signal : kept for the next board rev`)
+or by another `--` comment explaining why. Verilog and SystemVerilog files write the same
 comments with `//` (`// vfl-ignore sema/unused-signal // kept for the next board rev`) or
 `/* */` (`/* vfl-ignore sema/unused-signal */`).
+The editor's **Ignore on this line** quick fix adds the rule to the line's `vfl-ignore`
+comment, and turns any other comment ending the line into the justification
+(`x <= y; -- legacy` becomes `x <= y; -- vfl-ignore rule : legacy`).
 The editor's **Ignore in this file** quick fix adds the rule to the `vfl-ignore-file` comment
 of the file header (the comments before the first line of code) when it has one, and
 otherwise writes its comment on a line of its own just after the header, never above it.
@@ -1326,7 +1330,7 @@ another tool hide nothing unasked. A code not listed silences nothing.
 | `SYNCASYNCNET` | `sema/mixed-reset` |
 
 ```vhdl
-signal spare : std_logic;  -- vfl-ignore sema/unused-signal -- kept for the next board rev
+signal spare : std_logic;  -- vfl-ignore sema/unused-signal : kept for the next board rev
 ```
 
 To silence findings without editing the sources, see [`[[lint.waiver]]`](#lintwaiver).
