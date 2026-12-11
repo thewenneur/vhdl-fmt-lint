@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `vfl_verilog_syntax::parse_compiled` parses a Verilog file as a compiler reads it: like
+  `parse_expanded`, and each included file is in place of its `` `include `` in the expanded
+  code, with its own macros expanded and the files it includes in place too.
+  `Expanded::included` gives the file and the line a place of that code comes from, and an
+  error in an included file is reported at its `` `include `` with the file and the line in
+  the message. For tools that need the whole code, such as a simulator; `parse_expanded`
+  and the linter read included files for their macros only, as before.
+
 ### Fixed
 
 - `vfl order --top` keeps the entity that a component binds to by default when the

@@ -60,6 +60,23 @@ pub(crate) struct Expansion {
     pub text: String,
     pub tokens: Vec<Token>,
     pub map: Vec<Segment>,
+    /// The included files that are in place in the text, in order.
+    pub inclusions: Vec<Inclusion>,
+}
+
+/// An included file in place in an expanded text: at `start..end` of the
+/// text, or of the included file that holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Inclusion {
+    pub start: u32,
+    pub end: u32,
+    /// The name after `` `include ``.
+    pub name: String,
+    /// The lines in the texts of this file and the files in place before
+    /// it in the same text.
+    pub lines_through: u32,
+    /// The files it includes in turn.
+    pub inner: Vec<Inclusion>,
 }
 
 impl Expansion {
@@ -426,6 +443,15 @@ pub(crate) fn lex_expanded(text: &str, options: &Options) -> Lexed {
     lexer.finish()
 }
 
+/// Like [`lex_expanded`], and each included file that is read is in place
+/// in the expanded text.
+pub(crate) fn lex_compiled(text: &str, options: &Options) -> Lexed {
+    let mut lexer = Lexer::new(text, options, initial_macros(options), 0);
+    lexer.expand = true;
+    lexer.in_place = true;
+    lexer.finish()
+}
+
 /// Defined macros. Shared, so that the predefined ones are not copied for
 /// each file.
 type Macros = FxHashMap<Arc<str>, Arc<Macro>>;
@@ -438,6 +464,9 @@ struct Use {
     end: usize,
     text: String,
     tokens: Vec<Token>,
+    /// For an `` `include `` with its file in place: the name of the
+    /// file and the files it includes in turn.
+    file: Option<(String, Vec<Inclusion>)>,
 }
 
 /// One open `` `ifdef ``.
@@ -471,6 +500,9 @@ struct Lexer<'a> {
     shapes: Vec<(u32, Shape)>,
     /// Whether macro uses are expanded.
     expand: bool,
+    /// Whether an included file is put in place of its `` `include ``,
+    /// as a macro use is expanded.
+    in_place: bool,
     uses: Vec<Use>,
     /// Lexing the expansion of a macro: this many macros deep.
     expansion_depth: u32,
@@ -624,6 +656,7 @@ impl<'a> Lexer<'a> {
             exhausted: false,
             shapes: Vec::new(),
             expand: false,
+            in_place: false,
             uses: Vec::new(),
             expansion_depth: 0,
             expansion_left: MAX_EXPANSION_BYTES,
@@ -1174,6 +1207,8 @@ impl<'a> Lexer<'a> {
         };
         let macros = std::mem::take(&mut self.macros);
         let mut inner = Lexer::new(&text, &options, macros, self.depth);
+        // In an included file that is put in place, too.
+        inner.skim = false;
         inner.standards = vec![*self.standards.last().expect("never empty")];
         inner.expand = true;
         inner.expansion_depth = self.expansion_depth + 1;
@@ -1202,6 +1237,7 @@ impl<'a> Lexer<'a> {
             end,
             text: expansion.text,
             tokens: expansion.tokens,
+            file: None,
         });
     }
 
@@ -1213,6 +1249,7 @@ impl<'a> Lexer<'a> {
             text: String::with_capacity(self.text.len()),
             tokens: Vec::with_capacity(self.tokens.len()),
             map: Vec::new(),
+            inclusions: Vec::new(),
         };
         let mut uses = self.uses.iter().peekable();
         let mut offset = 0;
@@ -1240,8 +1277,19 @@ impl<'a> Lexer<'a> {
                     out.text.push_str(&u.text);
                 } else {
                     out.blank();
+                    let start = out.text.len() as u32;
                     out.text.push_str(&u.text);
                     out.tokens.extend_from_slice(&u.tokens);
+                    if let Some((name, inner)) = &u.file {
+                        let before = out.inclusions.last().map_or(0, |i| i.lines_through);
+                        out.inclusions.push(Inclusion {
+                            start,
+                            end: out.text.len() as u32,
+                            name: name.clone(),
+                            lines_through: before + u.text.matches('\n').count() as u32,
+                            inner: inner.clone(),
+                        });
+                    }
                 }
                 // The lines of the use, for the line numbers after it.
                 let lines = self.text[offset..u.end].matches('\n').count();
@@ -1512,10 +1560,43 @@ impl<'a> Lexer<'a> {
             include: self.include,
             predefined: None,
         };
+        // In place: lexed in full, as the text it is included in. Not in
+        // the expansion of a macro, which is one line.
+        let mut in_place = self.in_place && self.expansion_depth == 0;
+        if in_place && text.len() > self.expansion_left {
+            let message = format!("`{name}` is not put in place: the included files are too long");
+            self.error_at(&message, self.token_start, self.pos);
+            in_place = false;
+        }
         let macros = std::mem::take(&mut self.macros);
         let mut inner = Lexer::new(&text, &options, macros, self.depth + 1);
         inner.reads_left = self.reads_left;
+        if in_place {
+            inner.skim = false;
+            inner.expand = true;
+            inner.in_place = true;
+            inner.expansion_left = self.expansion_left - text.len();
+        }
         inner.run();
+        if in_place {
+            self.expansion_left = inner.expansion_left;
+            let expansion = inner.expansion(false);
+            self.uses.push(Use {
+                token: self.tokens.len(),
+                end: self.pos,
+                text: expansion.text,
+                tokens: expansion.tokens,
+                file: Some((name.clone(), expansion.inclusions)),
+            });
+            // What is wrong in the file is reported where it is included.
+            for error in inner.errors.drain(..) {
+                let message = format!("{} (in the included file `{name}`)", error.message);
+                self.errors.push(SyntaxError::new(message, directive));
+            }
+            let undefined = inner.undefined_macros.drain(..);
+            self.undefined_macros
+                .extend(undefined.map(|(name, _)| (name, directive)));
+        }
         self.reads_left = inner.reads_left;
         self.macros = inner.macros;
         self.includes.append(&mut inner.includes);

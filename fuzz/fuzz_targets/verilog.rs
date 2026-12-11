@@ -1,7 +1,7 @@
 //! The Verilog and SystemVerilog parser never panics and its tree always
 //! gives back the input, byte for byte, in every standard, with predefined
-//! macros and included files (cycles included); module summaries never
-//! panic and stay inside the text.
+//! macros and included files (cycles included), also with included files
+//! in place; module summaries never panic and stay inside the text.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -43,6 +43,31 @@ fuzz_target!(|data: &[u8]| {
                 usize::from(error.range.end()) <= text.len(),
                 "expanded error out of the text"
             );
+        }
+        // Included files in place, in one standard: a file that includes
+        // itself can grow to megabytes. Errors stay in the text and places
+        // of the compiled code map back to the file.
+        if standard == Standard::ALL[usize::from(pick) % Standard::ALL.len()] {
+            let compiled = vfl_verilog_syntax::parse_compiled(text, &options);
+            for error in compiled.errors() {
+                assert!(
+                    usize::from(error.range.end()) <= text.len(),
+                    "compiled error out of the text"
+                );
+            }
+            if let Some(expanded) = compiled.expanded() {
+                let code = compiled.expanded_syntax().to_string();
+                let step = (code.len() / 4096).max(1);
+                for offset in (0..=code.len()).step_by(step) {
+                    let at = vfl_verilog_syntax::TextSize::from(offset as u32);
+                    let _ = expanded.included(at);
+                    let range = expanded.range(vfl_verilog_syntax::TextRange::empty(at));
+                    assert!(
+                        usize::from(range.end()) <= text.len(),
+                        "compiled place out of the text"
+                    );
+                }
+            }
         }
         let parsed = parse_with(text, &options);
         let root = parsed.syntax();
