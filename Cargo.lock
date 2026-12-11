@@ -1038,7 +1038,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vfl-cli"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-config"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-doc"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "globset",
  "rowan",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-fmt"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "insta",
  "rowan",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-gen"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "regex",
  "rowan",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-lint"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "globset",
  "rayon",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-lsp"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "anyhow",
  "lsp-server",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-npp"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "serde_json",
  "sha2",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-project"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "globset",
  "ignore",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-sema"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "insta",
  "rayon",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-syntax"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "insta",
  "rowan",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-vendor"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "rustc-hash 2.1.4",
  "tempfile",
@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-verilog-syntax"
-version = "0.21.2"
+version = "0.21.3"
 dependencies = [
  "insta",
  "rowan",

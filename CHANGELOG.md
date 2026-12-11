@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-11
+
 ### Added
 
 - `-- vfl-ignore-start rule-a, rule-b` turns off only those rules up to

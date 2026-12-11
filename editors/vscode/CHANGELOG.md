@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-11
+
+### Changed
+
+- Ships vfl 0.21.3: bundled Intel `altera_mf`, `lpm`, `altera` and `altera_lnsim` declarations, `vfl-ignore-start`/`vfl-ignore-end` regions, and hover without the values of `std`/`ieee` enumerations.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added
