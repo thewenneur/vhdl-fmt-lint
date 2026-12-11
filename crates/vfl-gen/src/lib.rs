@@ -1195,6 +1195,11 @@ pub fn testbench_path(found: &Found, language: Language, config: &GenerateConfig
         .with_file_name(testbench_file_name(&found.entity, config, extension))
 }
 
+mod package;
+pub use package::{
+    body_defines, body_stubs, component_package, needs_body, package_body, package_name,
+};
+
 mod verilog;
 pub use verilog::{
     Language, Module, ModulePort, Parameter, PortType, VerilogSource, find_modules, is_sv,

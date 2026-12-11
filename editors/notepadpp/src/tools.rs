@@ -771,13 +771,23 @@ fn apply_files(here: &Here, question: &str, done: &str, files: Vec<FileEdits>) {
 /// instances or calls of the entity, component or subprogram there, or
 /// removing the signal declared there.
 pub(crate) fn refactor() {
-    here().ask(
+    let here = here();
+    let selection = |message| {
+        here.buffer
+            .offset(send(here.sci, message, 0, 0).max(0) as usize)
+    };
+    let (start, end) = (
+        selection(SCI_GETSELECTIONSTART),
+        selection(SCI_GETSELECTIONEND),
+    );
+    here.ask(
         Key::Command,
-        |engine, path, buffer, offset| engine.refactors(path, &buffer.text, offset),
+        move |engine, path, buffer, _| engine.refactors(path, &buffer.text, start..end),
         |here, refactors| match refactors.as_slice() {
             [] => tell(
                 "No refactor at the caret. Put it in an entity's header, a component, a \
-                 subprogram's parameters or a signal declaration.",
+                 subprogram's parameters, a signal declaration or a package, or select \
+                 declarations of an architecture.",
             ),
             [one] => {
                 let one = one.clone();

@@ -22,7 +22,7 @@ fn run(
     let path = dir.path().join(name);
     let text = files.iter().find(|(f, _)| *f == name).unwrap().1;
     let offset = text.find(at).unwrap_or_else(|| panic!("no `{at}`"));
-    let offered = refactors(&mut world, &path, offset);
+    let offered = refactors(&mut world, &path, offset..offset);
     let chosen: &Refactor = offered
         .iter()
         .find(|r| r.title == title)
@@ -286,10 +286,13 @@ fn offered_where_the_interface_is() {
     std::fs::write(&path, TOP).unwrap();
     let mut world = World::new(dir.path());
     let titles = |world: &mut World, at: &str| -> Vec<String> {
-        refactors(world, Path::new(&path), TOP.find(at).unwrap())
-            .into_iter()
-            .map(|r| r.title)
-            .collect()
+        refactors(world, Path::new(&path), {
+            let o = TOP.find(at).unwrap();
+            o..o
+        })
+        .into_iter()
+        .map(|r| r.title)
+        .collect()
     };
     assert_eq!(
         titles(&mut world, "b : in"),
