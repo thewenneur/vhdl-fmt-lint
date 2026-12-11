@@ -17,7 +17,7 @@ use vfl_lsp::World;
 use vfl_lsp::design_tree::{Hierarchy, HierarchyParams, Node, NodeKind};
 use vfl_lsp::editor::{
     self, Call, Completion, Completions, FileEdits, HoverInfo, Location, ProjectProblem,
-    ProjectSymbol, QuickFix, SignatureHelp, Symbol, TokenKind, Use, token_modifier,
+    ProjectSymbol, QuickFix, Refactor, SignatureHelp, Symbol, TokenKind, Use, token_modifier,
 };
 use vfl_lsp::generate::{self, EntityRef, Generated, Kind};
 use vfl_lsp::settings::ProjectConfig;
@@ -499,6 +499,29 @@ impl Engine {
     ) -> Result<Vec<FileEdits>, String> {
         let (world, file_path) = self.sync(path, text);
         let mut edits = editor::rename(world, &file_path, offset, new_name)?;
+        if path.is_none_or(|p| !p.is_absolute()) {
+            // Unsaved buffers are analyzed under a made-up name.
+            edits.retain(|e| e.path == file_path);
+        }
+        Ok(edits)
+    }
+
+    /// The refactors offered at `offset`: updating what uses the interface
+    /// there, or removing the signal declared there.
+    pub fn refactors(&mut self, path: Option<&Path>, text: &str, offset: usize) -> Vec<Refactor> {
+        let (world, file_path) = self.sync(path, text);
+        editor::refactors(world, &file_path, offset)
+    }
+
+    /// The edits of `refactor`, by file.
+    pub fn refactor(
+        &mut self,
+        path: Option<&Path>,
+        text: &str,
+        refactor: &Refactor,
+    ) -> Result<Vec<FileEdits>, String> {
+        let (world, file_path) = self.sync(path, text);
+        let mut edits = editor::refactor(world, &file_path, refactor)?;
         if path.is_none_or(|p| !p.is_absolute()) {
             // Unsaved buffers are analyzed under a made-up name.
             edits.retain(|e| e.path == file_path);

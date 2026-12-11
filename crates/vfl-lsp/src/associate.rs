@@ -12,10 +12,13 @@ use crate::world::World;
 
 /// What one map of an instantiation leaves out.
 pub(crate) struct Missing {
-    stmt: SyntaxNode,
+    pub stmt: SyntaxNode,
     /// The association list of the map, when there is one.
-    list: Option<SyntaxNode>,
-    ports: bool,
+    pub list: Option<SyntaxNode>,
+    pub ports: bool,
+    /// Associations of the list that other edits remove: new ones go
+    /// after the last one kept.
+    pub removed: Vec<TextRange>,
     /// Ports of mode `in` and generics without a default value: the ones
     /// the problem is about.
     pub required: Vec<DeclId>,
@@ -145,13 +148,14 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
         stmt,
         list,
         ports,
+        removed: Vec::new(),
         required,
         optional,
     })
 }
 
 /// Whether a declaration of `kind` can be an actual.
-fn is_object(kind: DeclKind) -> bool {
+pub(crate) fn is_object(kind: DeclKind) -> bool {
     matches!(
         kind,
         DeclKind::Signal
@@ -163,7 +167,7 @@ fn is_object(kind: DeclKind) -> bool {
     )
 }
 
-fn has_arrow(element: &SyntaxNode) -> bool {
+pub(crate) fn has_arrow(element: &SyntaxNode) -> bool {
     element
         .children_with_tokens()
         .any(|e| e.kind() == SyntaxKind::ARROW)
@@ -212,36 +216,16 @@ pub(crate) fn edits(
         ids.extend(&missing.optional);
         ids.sort();
     }
-    let analysis = &world.analysis;
-    let mut keys: Vec<&str> = ids
-        .iter()
-        .filter_map(|&id| analysis.decl(id))
-        .map(|d| d.name.as_str())
-        .collect();
-    let mut declared: Vec<String> = Vec::new();
-    crate::handlers::visible_decls(world, file, missing.stmt.text_range().start(), |_, decl| {
-        if is_object(decl.kind)
-            && let Some(i) = keys.iter().position(|k| *k == decl.name)
-        {
-            declared.push(keys.swap_remove(i).to_owned());
+    let placeholder = config.generate.placeholder().map(str::to_owned);
+    let new = actuals(world, file, missing.stmt.text_range().start(), &ids, |id| {
+        if let Some(chosen) = &placeholder {
+            Some(chosen.clone())
+        } else if name_undeclared && missing.required.contains(&id) {
+            None
+        } else {
+            Some("open".to_owned())
         }
     });
-    let new: Vec<(String, String)> = ids
-        .iter()
-        .filter_map(|&id| analysis.decl(id).map(|d| (id, d)))
-        .map(|(id, d)| {
-            let actual = if declared.contains(&d.name) {
-                d.spelling.clone()
-            } else if let Some(chosen) = config.generate.placeholder() {
-                chosen.to_owned()
-            } else if name_undeclared && missing.required.contains(&id) {
-                d.spelling.clone()
-            } else {
-                "open".to_owned()
-            };
-            (d.spelling.clone(), actual)
-        })
-        .collect();
     if new.is_empty() {
         return None;
     }
@@ -257,8 +241,44 @@ pub(crate) fn edits(
     )
 }
 
+/// `(formal, actual)` for each of `ids`: the object of the formal's name
+/// when one is visible at `at`, else `undeclared(id)`, or the formal's own
+/// name when that is `None`.
+pub(crate) fn actuals(
+    world: &World,
+    file: FileId,
+    at: TextSize,
+    ids: &[DeclId],
+    undeclared: impl Fn(DeclId) -> Option<String>,
+) -> Vec<(String, String)> {
+    let analysis = &world.analysis;
+    let mut keys: Vec<&str> = ids
+        .iter()
+        .filter_map(|&id| analysis.decl(id))
+        .map(|d| d.name.as_str())
+        .collect();
+    let mut declared: Vec<String> = Vec::new();
+    crate::handlers::visible_decls(world, file, at, |_, decl| {
+        if is_object(decl.kind)
+            && let Some(i) = keys.iter().position(|k| *k == decl.name)
+        {
+            declared.push(keys.swap_remove(i).to_owned());
+        }
+    });
+    ids.iter()
+        .filter_map(|&id| analysis.decl(id).map(|d| (id, d)))
+        .map(|(id, d)| {
+            let actual = match undeclared(id) {
+                Some(text) if !declared.contains(&d.name) => text,
+                _ => d.spelling.clone(),
+            };
+            (d.spelling.clone(), actual)
+        })
+        .collect()
+}
+
 /// The edits of [`edits`], laid out after the map that is there.
-fn layout(
+pub(crate) fn layout(
     text: &str,
     missing: &Missing,
     new: &[(String, String)],
@@ -268,7 +288,10 @@ fn layout(
         .list
         .iter()
         .flat_map(|l| l.children())
-        .filter(|n| n.kind() == SyntaxKind::ASSOCIATION_ELEMENT)
+        .filter(|n| {
+            n.kind() == SyntaxKind::ASSOCIATION_ELEMENT
+                && !missing.removed.contains(&n.text_range())
+        })
         .collect();
     let Some(last) = elements.last() else {
         return vec![new_map(text, missing, new, config)];
@@ -377,7 +400,7 @@ fn line_start(text: &str, offset: usize) -> usize {
 
 /// A whole `port map (...)` (or `generic map`) for an instantiation that
 /// has none, one association per line.
-fn new_map(
+pub(crate) fn new_map(
     text: &str,
     missing: &Missing,
     new: &[(String, String)],
@@ -461,7 +484,7 @@ fn new_map(
 /// formatted already: the fix then keeps it formatted, aligned and with
 /// the commas where the formatter puts them. `None` when it was not (the
 /// fix leaves the rest of it alone) or the file does not format.
-fn formatted(
+pub(crate) fn formatted(
     path: &std::path::Path,
     text: &str,
     stmt: TextRange,
@@ -483,12 +506,15 @@ fn formatted(
         })
         .collect();
     edits.sort_by_key(|e| e.range.start);
-    let grown: usize = raw.iter().map(|(_, t)| t.len()).sum();
+    let grown: isize = raw
+        .iter()
+        .map(|(r, t)| t.len() as isize - usize::from(r.len()) as isize)
+        .sum();
     let fixed = vfl_fmt::apply_edits(text, &edits);
     let after = crate::format::range(
         Some(path),
         &fixed,
-        range.start..range.end + grown,
+        range.start..range.end.saturating_add_signed(grown),
         config,
         no_root,
         &|_| None,

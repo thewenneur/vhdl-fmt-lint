@@ -16,8 +16,8 @@ use vfl_syntax::green_walk::{ChildTokens, descendants_where};
 use vfl_syntax::{GreenNode, LineIndex, Standard, SyntaxKind, SyntaxNode, TextRange, TextSize};
 
 use crate::checks;
-use crate::decl::{Decl, DeclId, DeclKind, ElementRef, FileId, Reference, Region, UnitId};
-use crate::diagnostic::Diagnostic;
+use crate::decl::{Decl, DeclId, DeclKind, ElementRef, FileId, Reference, Region, Target, UnitId};
+use crate::diagnostic::{Diagnostic, Fix};
 use crate::foreign::{self, ForeignInput, ForeignModule};
 use crate::resolver::{ImportId, Resolver, UseItem};
 use crate::stdlib;
@@ -1075,6 +1075,45 @@ impl Analysis {
             .iter()
             .zip(&self.results)
             .flat_map(|(unit, result)| result.refs.iter().map(move |r| (unit.file, r)))
+    }
+
+    /// The edits removing signal `id` everywhere: its declaration, its
+    /// assignments, its name in sensitivity lists, and `open` where it is
+    /// the actual of a port. `Err` with why not, when a use is anything
+    /// else or is in another file.
+    pub fn remove_signal(&self, id: DeclId) -> Result<Fix, String> {
+        let decl = self.decl(id).ok_or("the signal is gone")?;
+        if decl.kind != DeclKind::Signal {
+            return Err(format!("`{}` is not a signal", decl.spelling));
+        }
+        let file = &self.files[decl.file as usize];
+        let mut refs = Vec::new();
+        for (f, r) in self.references() {
+            if r.targets.contains(&Target::Decl(id)) {
+                if f != decl.file {
+                    return Err(format!(
+                        "`{}` is used in {}",
+                        decl.spelling,
+                        self.files[f as usize].path.display()
+                    ));
+                }
+                refs.push(r);
+            }
+        }
+        let decls = self.unit_decls(id.unit);
+        crate::checks::remove_signal(&file.text, &file.syntax(), decls, decl, refs.into_iter())
+            .map(|mut fix| {
+                fix.title = format!("Remove signal `{}` everywhere", decl.spelling);
+                fix
+            })
+            .map_err(|at| {
+                format!(
+                    "`{}` is read on line {}: only assignments, sensitivity lists and port maps \
+                     can lose it",
+                    decl.spelling,
+                    file.line_index.line(at.start()) + 1
+                )
+            })
     }
 }
 
