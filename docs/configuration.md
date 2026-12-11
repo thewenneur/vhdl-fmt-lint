@@ -1038,6 +1038,8 @@ integrations. The text is laid out by the formatter, so `[format]` applies to it
 | `reset_pattern` | string | see below | Regular expression for the input ports driven as resets. |
 | `active_low_pattern` | string | see below | Regular expression for the resets that are active low, when no architecture compares them with `'0'` or `'1'`. |
 | `placeholder` | string | `""` | Text inserted where a value must be chosen by hand, instead of a guess: the actuals of a generated instance (instead of the formal's name), the generics without default and the stimulus of a testbench (instead of `'0'`, `0`, `(others => '0')`...), the ports a quick fix or an interface refactor associates (instead of `open` or the port's name), the arguments a refactor adds to calls and the default values of the `sema/missing-branch-assignment` fix. Empty: the guess. See below. |
+| `package_name` | string | `"{entity}_pkg"` | Name of the package **Move to package** creates for the declarations of an architecture, when the library has no package of the entity yet. `{entity}` is replaced by the entity name. It first fills a package the library already has: the one this name gives, else a package before the architecture in its file, else a package the architecture or its entity uses whose name holds the entity's as a whole part (`top_types`, `pkg_top`), else one so named in the same directory. A shared package such as `common_pkg` is not chosen because it is used. |
+| `components_package_name` | string | `"{library}_components"` | Name of the package `vfl new package lib` writes, when no name is given (`lib.name`). `{library}` is replaced by the library name. |
 
 With a `placeholder` that is declared nowhere, the inserted code does not compile, and the
 editor shows a `sema/unresolved-name` error at each one, until every value is chosen. It must parse
@@ -1457,6 +1459,8 @@ testbench_dut = "component"
 clock_period = "10 ns"
 reset_cycles = 5
 placeholder = ""
+package_name = "{entity}_pkg"
+components_package_name = "{library}_components"
 # clock_pattern, reset_pattern, active_low_pattern: see above
 
 [header]

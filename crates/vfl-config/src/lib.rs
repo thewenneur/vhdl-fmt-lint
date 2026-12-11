@@ -1057,6 +1057,12 @@ pub struct GenerateConfig {
     /// default value), instead of a guess such as `open`, the formal's
     /// name or `'0'`. Empty: the guess.
     pub placeholder: String,
+    /// The package "Move to package" fills; `{entity}` is replaced by the
+    /// entity name.
+    pub package_name: String,
+    /// The package of the components of a library (`vfl new package lib`);
+    /// `{library}` is replaced by the library name.
+    pub components_package_name: String,
 }
 
 impl Default for GenerateConfig {
@@ -1073,6 +1079,8 @@ impl Default for GenerateConfig {
             reset_pattern: r"(?i)^(.*_)?n?(a|s)?(rst|reset)\d*(n|_n|_b|_i|_in|_ni|_n_i)?$".into(),
             active_low_pattern: r"(?i)([^i]n|_b|_ni|_n_i)$|^(.*_)?n_?(a|s)?(rst|reset)".into(),
             placeholder: String::new(),
+            package_name: "{entity}_pkg".into(),
+            components_package_name: "{library}_components".into(),
         }
     }
 }

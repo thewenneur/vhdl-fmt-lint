@@ -1,13 +1,14 @@
 //! Package refactors: stubs in the package body for what a package
 //! declares and no body completes (also the quick fix of
 //! `sema/missing-body`), and moving the selected declarations of an
-//! architecture to the package `<entity>_pkg`.
+//! architecture to a package of the entity (`[generate] package_name`,
+//! `<entity>_pkg` by default, or one the project already has).
 //!
 //! Offered from the syntax of the file alone; the edits, which look for
 //! the package body or the package across the project, are worked out
 //! when the action is chosen.
 
-use vfl_sema::FileId;
+use vfl_sema::{DeclKind, FileId};
 use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange, TextSize, identifier_key};
 
 use crate::actions::Edits;
@@ -57,7 +58,12 @@ fn entity_of(arch: &SyntaxNode) -> Option<String> {
 }
 
 /// The refactors on packages that `start..end` of `file` touches.
-pub(crate) fn offers(world: &World, file: FileId, start: TextSize, end: TextSize) -> Vec<Offer> {
+pub(crate) fn offers(
+    world: &mut World,
+    file: FileId,
+    start: TextSize,
+    end: TextSize,
+) -> Vec<Offer> {
     let root = world.analysis.files()[file as usize].syntax();
     let mut out = Vec::new();
     if let Some(package) = around(&root, start, SyntaxKind::PACKAGE_DECL)
@@ -78,10 +84,11 @@ pub(crate) fn offers(world: &World, file: FileId, start: TextSize, end: TextSize
         let n = selected(&arch, range).len();
         if n > 0 {
             let s = if n == 1 { "" } else { "s" };
+            let (package, _) = target(world, file, &root, &arch, &entity);
             out.push(Offer {
                 what: What::Move,
                 name: range,
-                title: format!("Move {n} declaration{s} to package `{entity}_pkg`"),
+                title: format!("Move {n} declaration{s} to package `{package}`"),
             });
         }
     }
@@ -107,6 +114,88 @@ fn units_near(world: &World, file: FileId) -> Vec<(FileId, SyntaxNode)> {
         }
     }
     out
+}
+
+/// The package that "Move to package" fills for the architecture `arch`
+/// of `entity` in `file` (whose tree is `root`), with where it is when the
+/// library has it. In this order: the package `[generate] package_name`
+/// names; a package declared in this file; a package the architecture or
+/// its entity uses whose name holds the entity's; a package in the same
+/// directory named after the entity (`<entity>_types`, `pkg_<entity>`).
+/// Otherwise a new package named by `[generate] package_name`. A shared
+/// package such as `common_pkg` is never chosen by its `use` clause alone.
+fn target(
+    world: &mut World,
+    file: FileId,
+    root: &SyntaxNode,
+    arch: &SyntaxNode,
+    entity: &str,
+) -> (String, Option<(FileId, usize)>) {
+    let path = world.analysis.files()[file as usize].path.clone();
+    let named = (world.config(&path).generate.package_name).replace("{entity}", entity);
+    let named_key = identifier_key(&named);
+    let entity_key = identifier_key(entity);
+    // The names the context clauses of the architecture and of its entity
+    // (in this file) mention.
+    let arch_unit = arch.parent();
+    let used: Vec<String> = root
+        .children()
+        .filter(|u| {
+            Some(u) == arch_unit.as_ref()
+                || u.children().any(|n| {
+                    n.kind() == SyntaxKind::ENTITY_DECL
+                        && vfl_gen::package_name(&n)
+                            .is_some_and(|e| identifier_key(&e) == entity_key)
+                })
+        })
+        .flat_map(|u| {
+            u.children()
+                .filter(|n| n.kind() == SyntaxKind::CONTEXT_CLAUSE)
+        })
+        .flat_map(|c| c.descendants_with_tokens().filter_map(|e| e.into_token()))
+        .filter(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))
+        .map(|t| identifier_key(t.text()))
+        .collect();
+    let dir = path.parent();
+    // An entity's name as a whole `_`-separated part of `key`.
+    let after_entity = |key: &str| {
+        key != entity_key.as_str()
+            && (key.starts_with(&format!("{entity_key}_"))
+                || key.ends_with(&format!("_{entity_key}")))
+    };
+    // The unit list, not the trees: this also titles the offer.
+    let files = world.analysis.user_files();
+    let libraries = &files[file as usize].libraries;
+    let mut best: Option<(u8, &vfl_sema::UnitInfo)> = None;
+    for unit in world.analysis.units() {
+        // A generic package (another kind) cannot take declarations.
+        if unit.kind != DeclKind::Package
+            || unit.file as usize >= files.len()
+            || !libraries.contains(&unit.library)
+        {
+            continue;
+        }
+        let key = identifier_key(&unit.name);
+        let rank = if key == named_key {
+            0
+        } else if unit.file == file && unit.name_range.end() <= arch.text_range().start() {
+            1
+        } else if used.contains(&key) && after_entity(&key) {
+            2
+        } else if after_entity(&key) && files[unit.file as usize].path.parent() == dir {
+            3
+        } else {
+            continue;
+        };
+        // On a tie, the package in this file.
+        if best.is_none_or(|(r, b)| rank < r || rank == r && b.file != file && unit.file == file) {
+            best = Some((rank, unit));
+        }
+    }
+    match best {
+        Some((_, unit)) => (unit.name.clone(), Some((unit.file, unit.index))),
+        None => (named, None),
+    }
 }
 
 /// The offset of the start of the line holding `offset`.
@@ -178,7 +267,7 @@ pub(crate) fn body_edits(
 }
 
 /// Moves the declarations `range` of `file` touches to the package
-/// `<entity>_pkg` of the library: at its end when the project has it,
+/// package [`target`] chooses: at its end when the project has it,
 /// otherwise in a new package before the architecture; and uses it there.
 pub(crate) fn move_edits(
     world: &mut World,
@@ -195,7 +284,7 @@ pub(crate) fn move_edits(
         return Err("no type, subtype, constant or component is selected".into());
     }
     let entity = entity_of(&arch).ok_or("the architecture has no entity")?;
-    let package = format!("{entity}_pkg");
+    let (package, existing) = target(world, file, &root, &arch, &entity);
     let key = identifier_key(&package);
     // Whole lines: a declaration is taken with its indentation.
     let mut moved = String::new();
@@ -210,10 +299,6 @@ pub(crate) fn move_edits(
         }
         edits.push((file, lines, String::new()));
     }
-    let existing = units_near(world, file).into_iter().find(|(_, u)| {
-        u.kind() == SyntaxKind::PACKAGE_DECL
-            && vfl_gen::package_name(u).is_some_and(|n| identifier_key(&n) == key)
-    });
     let arch_unit = arch.parent().ok_or("the architecture has no unit")?;
     let context_text = |unit: &SyntaxNode| -> String {
         unit.children()
@@ -222,7 +307,13 @@ pub(crate) fn move_edits(
             .collect()
     };
     match existing {
-        Some((pfile, decl)) => {
+        Some((pfile, index)) => {
+            let decl = (world.analysis.files()[pfile as usize]
+                .syntax()
+                .children()
+                .nth(index))
+            .and_then(|u| u.children().find(|n| n.kind() == SyntaxKind::PACKAGE_DECL))
+            .ok_or("the package has changed")?;
             let end = decl
                 .children_with_tokens()
                 .filter(|e| e.kind() == SyntaxKind::END_KW)

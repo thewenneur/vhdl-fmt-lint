@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `[generate] package_name` (`"{entity}_pkg"`) names the package **Move to package**
+  creates, and `[generate] components_package_name` (`"{library}_components"`) the one
+  `vfl new package lib` writes. Like every key, both can be set from the editors.
+
+### Changed
+
+- **Move to package** finds the package of the entity under other names: a package before
+  the architecture in its file, a package the architecture or its entity uses whose name
+  holds the entity's (`top_types`, `pkg_top`), or one so named in the same directory. A
+  shared package such as `common_pkg` is not filled because it is used. The action's title
+  names the package it fills.
+
 ## [0.21.1] - 2026-12-11
 
 ### Added

@@ -4718,3 +4718,73 @@ fn package_body_stubs_without_a_body_and_moving_to_an_existing_package() {
     let moved = apply(MOVE_TOP, &action["edit"], &top);
     assert!(moved.contains("end entity top;\nuse work.top_pkg.all;\n\narchitecture rtl of top is\n  type t_state is (idle, run);\n  signal s"), "{moved}");
 }
+
+#[test]
+fn move_to_package_finds_the_entity_package_or_names_it_by_the_config() {
+    let range_of = |top: &str, text: &str| {
+        json!({
+            "start": find(top, text, "constant N", 0, 0)["position"],
+            "end": find(top, text, "constant N", 0, 3)["position"],
+        })
+    };
+    // A shared package the architecture uses is not taken; the new one is
+    // named by `[generate] package_name`.
+    let dir = tempfile::tempdir().unwrap();
+    let config = format!("{LEGACY_FORMAT}[generate]\npackage_name = \"pkg_{{entity}}\"\n");
+    std::fs::write(dir.path().join("vfl.toml"), config).unwrap();
+    let common = "package common_pkg is\n  constant M : natural := 2;\nend package common_pkg;\n";
+    std::fs::write(dir.path().join("common_pkg.vhd"), common).unwrap();
+    let top_text = MOVE_TOP.replace(
+        "architecture rtl",
+        "use work.common_pkg.all;\narchitecture rtl",
+    );
+    std::fs::write(dir.path().join("top.vhd"), &top_text).unwrap();
+    let top = url(&dir.path().join("top.vhd"));
+    let mut client = Client::start(dir.path());
+    let actions = refactor_actions(
+        &mut client,
+        &top,
+        range_of(&top, &top_text),
+        "refactor.rewrite.interface",
+    );
+    let action = fix(&actions, "Move 1 declaration to package `pkg_top`");
+    let action = client.request("codeAction/resolve", action.clone());
+    let moved = apply(&top_text, &action["edit"], &top);
+    assert!(
+        moved.contains("package pkg_top is\n  constant N"),
+        "{moved}"
+    );
+    assert!(moved.contains("use work.pkg_top.all;"), "{moved}");
+
+    // A package of the entity under another name, used by the
+    // architecture, is filled.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    let types = "package top_types is\n  constant M : natural := 2;\nend package top_types;\n";
+    std::fs::write(dir.path().join("top_types.vhd"), types).unwrap();
+    let top_text = MOVE_TOP.replace(
+        "architecture rtl",
+        "use work.top_types.all;\narchitecture rtl",
+    );
+    std::fs::write(dir.path().join("top.vhd"), &top_text).unwrap();
+    let [types_uri, top] = ["top_types.vhd", "top.vhd"].map(|f| url(&dir.path().join(f)));
+    let mut client = Client::start(dir.path());
+    let actions = refactor_actions(
+        &mut client,
+        &top,
+        range_of(&top, &top_text),
+        "refactor.rewrite.interface",
+    );
+    let action = fix(&actions, "Move 1 declaration to package `top_types`");
+    let action = client.request("codeAction/resolve", action.clone());
+    assert_eq!(
+        apply(types, &action["edit"], &types_uri),
+        "package top_types is\n  constant M : natural := 2;\n\n  constant N : natural := 4;\nend package top_types;\n"
+    );
+    let moved = apply(&top_text, &action["edit"], &top);
+    assert_eq!(
+        moved.matches("use work.top_types.all;").count(),
+        1,
+        "{moved}"
+    );
+}
