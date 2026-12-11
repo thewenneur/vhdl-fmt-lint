@@ -15,6 +15,8 @@
   file in front, names it in its title (`Design hierarchy - cpu_core`), and keeps each
   project's top (**Set as top**) and expanded nodes when you switch between files of
   different projects.
+- Hover no longer lists the values of `std` and `ieee` enumerations (`std_ulogic`,
+  `boolean`, `bit`, `character`...). Enumerations of the design still show theirs.
 
 ## [0.21.2] - 2026-12-11
 
