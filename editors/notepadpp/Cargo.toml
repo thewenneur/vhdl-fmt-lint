@@ -30,7 +30,7 @@ vfl-lsp.workspace = true
 vfl-project.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 tempfile.workspace = true

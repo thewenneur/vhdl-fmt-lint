@@ -51,6 +51,10 @@ pub fn asset(version: &str) -> String {
 }
 
 /// The SHA-256 that `checksums`, as `sha256sum` writes them, give `file`.
+fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn checksum_of<'a>(checksums: &'a str, file: &str) -> Option<&'a str> {
     checksums.lines().find_map(|line| {
         let (sum, name) = line.trim().split_once(char::is_whitespace)?;
@@ -106,7 +110,7 @@ fn install(dll: &Path, latest: &str, get: Fetch, extract: Extract) -> Result<Out
     let expected = checksum_of(&checksums, &file)
         .ok_or_else(|| format!("the SHA256SUMS of v{latest} has no line for {file}"))?;
     let zip = get(&format!("{base}/{file}"))?;
-    let actual = format!("{:x}", Sha256::digest(&zip));
+    let actual = sha256_hex(&zip);
     if !actual.eq_ignore_ascii_case(expected) {
         return Err(format!("{file} does not match SHA256SUMS"));
     }
@@ -231,7 +235,7 @@ mod tests {
         );
         assert_eq!(std::fs::read(&dll).unwrap(), b"old");
 
-        let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
+        let good = serve(b"wen", sha256_hex(b"wen"));
         assert_eq!(
             update(&dll, "0.1.0", &good, &good, &extract),
             Ok(Outcome::Installed("99.0.0".into()))
@@ -253,7 +257,7 @@ mod tests {
         if std::fs::write(dir.path().join("probe"), "").is_ok() {
             return; // root writes anyway
         }
-        let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
+        let good = serve(b"wen", sha256_hex(b"wen"));
         let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
         let outcome = update(&dll, "0.1.0", &good, &good, &extract);
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -292,7 +296,7 @@ mod tests {
         let name: Vec<u16> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
         // SAFETY: a NUL-terminated path; version.dll runs no code worth fearing.
         assert!(!unsafe { LoadLibraryW(name.as_ptr()) }.is_null());
-        let good = serve(b"wen", format!("{:x}", Sha256::digest(b"wen")));
+        let good = serve(b"wen", sha256_hex(b"wen"));
         let extract = |zip: &[u8]| Ok(zip.iter().rev().copied().collect());
         assert_eq!(
             update(&dll, "0.1.0", &good, &good, &extract),
