@@ -299,7 +299,7 @@ architecture rtl of user is
   signal list : outer_array(0 to 3);
   signal b : byte;
   shared variable c : counter_t;
-  signal s1, s2 : bit;
+  signal s1, s2 : bit; type mode_t is (idle, run); signal m : mode_t;
 begin
   process
     variable v : integer;
@@ -416,6 +416,12 @@ fn hover_shows_types() {
     // A subtype shows its base type.
     let text = hover_text(&mut client, &user, 10, 9);
     assert!(text.contains("`byte` (subtype of `bit_vector`)"), "{text}");
+    // A standard enumeration hides its literals; a user one lists them.
+    let text = hover_text(&mut client, &user, 12, 9);
+    assert!(text.contains("type `bit`"), "{text}");
+    assert!(!text.contains("enumeration"), "{text}");
+    let text = hover_text(&mut client, &user, 12, 58);
+    assert!(text.contains("enumeration: idle, run"), "{text}");
     // Record elements, through an element and an indexed array.
     let text = hover_text(&mut client, &user, 17, 17);
     assert!(text.contains("element `lo` of `pair_t`"), "{text}");

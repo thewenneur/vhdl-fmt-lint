@@ -26,6 +26,11 @@
   Quartus's generated IP files) loads its bundled declarations, instead of a
   `sema/unknown-library` note.
 
+### Changed
+
+- Hover no longer lists the values of `std` and `ieee` enumerations (`std_ulogic`,
+  `boolean`, `bit`, `character`...). Enumerations of the design still show theirs.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added
