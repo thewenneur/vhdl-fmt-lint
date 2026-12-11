@@ -2840,6 +2840,24 @@ fn associating_ports_keeps_the_format() {
         text.contains("  u3 : entity work.sub\n    port map (\n      a => a\n    , b => b\n    );"),
         "{text}"
     );
+
+    // A placeholder wins over both, so nothing is left to compile by mistake.
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[format]\nassociation_separator = \"leading\"\nindent = 2\n\
+         [format.align]\nscope = \"contiguous\"\nsemicolon = false\n\
+         [generate]\nplaceholder = \"TODO\"\n\
+         [lint.rules]\n\"sema/unassociated-port\" = { undeclared = \"name\" }\n",
+    )
+    .unwrap();
+    let mut world = vfl_lsp::World::new(dir.path());
+    let text = fixed(&mut world, at, "Associate ports `a`, `b`");
+    assert!(
+        text.contains(
+            "  u3 : entity work.sub\n    port map (\n      a => a\n    , b => TODO\n    );"
+        ),
+        "{text}"
+    );
 }
 
 /// The editor's settings win over the config file for the keys they set,

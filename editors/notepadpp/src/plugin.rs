@@ -2410,10 +2410,14 @@ pub(crate) fn mine_path() -> Option<PathBuf> {
 /// Reads `vfl_npp.toml`. An invalid file keeps the settings in effect, and
 /// says why when `tell` (it was just saved) or at startup.
 fn load_mine(tell: bool) {
-    let Some(text) = mine_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+    let Some(path) = mine_path() else {
         return;
     };
-    match crate::overrides::parse(&text) {
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let dir = path.parent().unwrap_or(Path::new(""));
+    match crate::overrides::parse_in(dir, &text) {
         Ok(table) => with(|s| *s.mine.borrow_mut() = table),
         Err(why) => {
             let when = if tell { "saved" } else { "loaded" };

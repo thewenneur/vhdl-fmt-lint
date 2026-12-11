@@ -66,6 +66,15 @@ sets wins over the config files, which give every other key: an editor that sets
 style from the editor sets the keys of that style, and the keys the config files set
 themselves stay.
 
+The editor settings can also point to a `vfl.toml` of your own, outside any project, that
+holds all your overrides: `vfl.configFile` in VS Code, `extends = "..."` in `vfl_npp.toml`
+in Notepad++, `"extends"` under `config` in Zed and other LSP clients. Its keys go over the
+project's, and the keys the editor sets one by one go over it. It is a full `vfl.toml`,
+`extends` of its own included, and it is read again when it changes (an error in it shows
+on the file, and the editor goes on without it). The path is absolute or starts with `~/`
+for your home folder; VS Code also takes it relative to the workspace folder, Notepad++
+relative to its `plugins\Config` folder.
+
 Only the editors read these settings. `vfl fmt`, `vfl lint` and `vfl check` on the command
 line, and so CI and git hooks, use the config files alone. The editors' **Generate project
 config** command writes the settings in effect to `vfl.toml`, with every key at its default
@@ -1028,6 +1037,18 @@ integrations. The text is laid out by the formatter, so `[format]` applies to it
 | `clock_pattern` | string | see below | Regular expression for the input ports driven as clocks, when no architecture of the entity shows it with `rising_edge(clk)`, `falling_edge(clk)` or `clk'event`. |
 | `reset_pattern` | string | see below | Regular expression for the input ports driven as resets. |
 | `active_low_pattern` | string | see below | Regular expression for the resets that are active low, when no architecture compares them with `'0'` or `'1'`. |
+| `placeholder` | string | `""` | Text inserted where a value must be chosen by hand, instead of a guess: the actuals of a generated instance (instead of the formal's name), the generics without default and the stimulus of a testbench (instead of `'0'`, `0`, `(others => '0')`...), the ports a quick fix or an interface refactor associates (instead of `open` or the port's name), the arguments a refactor adds to calls and the default values of the `sema/missing-branch-assignment` fix. Empty: the guess. See below. |
+
+With a `placeholder` that is declared nowhere, the inserted code does not compile, and the
+editor shows a `sema/unresolved-name` error at each one, until every value is chosen. It must parse
+as an expression (a name such as `TODO` or `FIXME`), since generated code goes through the
+formatter. In Verilog an undeclared name in a port connection is an implicit net, which
+compiles: use `` `default_nettype none `` (rule `verilog/implicit-net`) to catch it.
+
+```toml
+[generate]
+placeholder = "TODO"
+```
 
 The default patterns take `clk`, `sys_clk`, `clk100` and `clk_i` as clocks (not `clk_en`);
 `rst`, `areset`, `rst_n`, `rstn` and `rst_i` as resets; and `rst_n`, `rstn`, `resetn` and
@@ -1360,6 +1381,7 @@ testbench_instance = "dut"
 testbench_dut = "component"
 clock_period = "10 ns"
 reset_cycles = 5
+placeholder = ""
 # clock_pattern, reset_pattern, active_low_pattern: see above
 
 [verilog]

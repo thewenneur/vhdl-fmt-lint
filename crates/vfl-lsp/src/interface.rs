@@ -524,17 +524,21 @@ fn update_list(
     let config = world.config(&path).clone();
     let name_undeclared =
         vfl_lint::rules::undeclared(&config.lint) == Ok(vfl_lint::rules::Undeclared::Name);
-    // A call cannot leave an argument `open`: its own name, to fill in.
+    // `[generate] placeholder` when set; a call cannot leave an argument
+    // `open`: its own name, to fill in.
+    let placeholder = config.generate.placeholder().map(str::to_owned);
     let new_pairs = crate::associate::actuals(
         world,
         site.file,
         site.node.text_range().start(),
         &missing,
         |id| {
-            if call || (name_undeclared && required(world, id)) {
+            if let Some(chosen) = &placeholder {
+                Some(chosen.clone())
+            } else if call || (name_undeclared && required(world, id)) {
                 None
             } else {
-                Some("open")
+                Some("open".to_owned())
             }
         },
     );

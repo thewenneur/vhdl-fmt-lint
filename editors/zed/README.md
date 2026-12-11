@@ -65,6 +65,10 @@ the keys they set, in Zed only: the command line and CI keep checking `vfl.toml`
 }
 ```
 
+To keep all of them in a `vfl.toml` of your own outside the projects, give its path:
+`"config": { "extends": "~/vfl/mine.toml" }` (absolute, or `~/`). Its keys go over the
+project's, the other keys of `config` over its, and an edit of it applies at once.
+
 They win over a project's `vfl.toml` key by key, in Zed only; `"verilog": { "mode": "full" }`
 there has Verilog and SystemVerilog files checked, formatted and outlined without a
 `vfl.toml` that says so. To write a `vfl.toml` from the settings in effect, run the code action **Generate project

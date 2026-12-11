@@ -192,8 +192,9 @@ pub(crate) fn title(world: &World, missing: &Missing, all: bool) -> String {
 /// The edits adding the missing associations (all of them with `all`, else
 /// the required ones) to the file. A port gets the object of its own name
 /// when one is declared where the instantiation is, which is often the
-/// signal it is meant for; otherwise `open`, or, with the rule's option
-/// `undeclared = "name"`, its own name for a required port, to be filled in.
+/// signal it is meant for; otherwise `[generate] placeholder` when set, or
+/// `open`, or, with the rule's option `undeclared = "name"`, its own name
+/// for a required port, to be filled in.
 /// When the instantiation was laid out as the formatter would, the result
 /// is too.
 pub(crate) fn edits(
@@ -215,11 +216,14 @@ pub(crate) fn edits(
         ids.extend(&missing.optional);
         ids.sort();
     }
+    let placeholder = config.generate.placeholder().map(str::to_owned);
     let new = actuals(world, file, missing.stmt.text_range().start(), &ids, |id| {
-        if name_undeclared && missing.required.contains(&id) {
+        if let Some(chosen) = &placeholder {
+            Some(chosen.clone())
+        } else if name_undeclared && missing.required.contains(&id) {
             None
         } else {
-            Some("open")
+            Some("open".to_owned())
         }
     });
     if new.is_empty() {
@@ -245,7 +249,7 @@ pub(crate) fn actuals(
     file: FileId,
     at: TextSize,
     ids: &[DeclId],
-    undeclared: impl Fn(DeclId) -> Option<&'static str>,
+    undeclared: impl Fn(DeclId) -> Option<String>,
 ) -> Vec<(String, String)> {
     let analysis = &world.analysis;
     let mut keys: Vec<&str> = ids
@@ -265,7 +269,7 @@ pub(crate) fn actuals(
         .filter_map(|&id| analysis.decl(id).map(|d| (id, d)))
         .map(|(id, d)| {
             let actual = match undeclared(id) {
-                Some(text) if !declared.contains(&d.name) => text.to_owned(),
+                Some(text) if !declared.contains(&d.name) => text,
                 _ => d.spelling.clone(),
             };
             (d.spelling.clone(), actual)

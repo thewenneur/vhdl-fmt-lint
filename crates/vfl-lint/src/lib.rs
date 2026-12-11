@@ -385,7 +385,11 @@ fn lint_file(
             errors.push(error);
             false
         });
-        analysis.missing_branch_assignments(settings.file, clocked)
+        analysis.missing_branch_assignments(
+            settings.file,
+            clocked,
+            settings.config.generate.placeholder(),
+        )
     } else {
         vfl_sema::MissingBranches::default()
     };
