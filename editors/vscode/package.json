@@ -1523,6 +1523,18 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "vfl.hierarchy.search",
+        "title": "Search Hierarchy...",
+        "category": "vfl",
+        "icon": "$(search)"
+      },
+      {
+        "command": "vfl.hierarchy.clearSearch",
+        "title": "Clear Hierarchy Search",
+        "category": "vfl",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "vfl.hierarchy.selectTop",
         "title": "Select Hierarchy Top...",
         "category": "vfl",
@@ -1611,6 +1623,14 @@
         {
           "command": "vfl.hierarchy.selectTop",
           "when": "vfl.active"
+        },
+        {
+          "command": "vfl.hierarchy.search",
+          "when": "vfl.active"
+        },
+        {
+          "command": "vfl.hierarchy.clearSearch",
+          "when": "vfl.hierarchy.searching"
         }
       ],
       "editor/context": [
@@ -1660,6 +1680,16 @@
         }
       ],
       "view/title": [
+        {
+          "command": "vfl.hierarchy.search",
+          "when": "view == vfl.hierarchy",
+          "group": "navigation@0"
+        },
+        {
+          "command": "vfl.hierarchy.clearSearch",
+          "when": "view == vfl.hierarchy && vfl.hierarchy.searching",
+          "group": "navigation@0"
+        },
         {
           "command": "vfl.hierarchy.selectTop",
           "when": "view == vfl.hierarchy",

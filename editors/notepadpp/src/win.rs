@@ -111,6 +111,7 @@ unsafe extern "system" {
         offset: u32,
     ) -> Hwnd;
     fn DeleteObject(object: Hwnd) -> i32;
+    fn GetStockObject(kind: i32) -> Hwnd;
 }
 
 #[link(name = "user32")]
@@ -197,9 +198,13 @@ pub const VK_RETURN: u16 = 0x0D;
 
 /// A hidden child window of `parent` handled by `proc`, holding a tree view
 /// that fills it; returns both.
-pub fn tree_window(name: &str, parent: Hwnd, proc: WndProc) -> (Hwnd, Hwnd) {
+/// A panel window with a search box above a tree view: the window, the
+/// search box and the tree.
+pub fn tree_window(name: &str, parent: Hwnd, proc: WndProc) -> (Hwnd, Hwnd, Hwnd) {
     let class_name = wide(name);
     let tree_class = wide("SysTreeView32");
+    let edit_class = wide("EDIT");
+    let cue = wide("Search");
     // SAFETY: the class and windows are created with valid, NUL-terminated
     // names; the class may already exist if the plugin was loaded before.
     unsafe {
@@ -255,9 +260,46 @@ pub fn tree_window(name: &str, parent: Hwnd, proc: WndProc) -> (Hwnd, Hwnd) {
             instance,
             std::ptr::null_mut(),
         );
-        (window, tree)
+        let search = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            edit_class.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            0,
+            0,
+            200,
+            24,
+            window,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null_mut(),
+        );
+        SendMessageW(
+            search,
+            WM_SETFONT,
+            GetStockObject(DEFAULT_GUI_FONT) as usize,
+            0,
+        );
+        SendMessageW(search, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
+        (window, search, tree)
     }
 }
+
+/// The text of a window, such as an edit box.
+pub fn window_text(hwnd: Hwnd) -> String {
+    let length = send(hwnd, WM_GETTEXTLENGTH, 0, 0).max(0) as usize;
+    let mut text = vec![0u16; length + 1];
+    let got = send(hwnd, WM_GETTEXT, text.len(), text.as_mut_ptr() as isize).max(0) as usize;
+    String::from_utf16_lossy(&text[..got.min(length)])
+}
+
+const WS_EX_CLIENTEDGE: u32 = 0x200;
+const WM_SETFONT: u32 = 0x30;
+const WM_GETTEXT: u32 = 0xD;
+const WM_GETTEXTLENGTH: u32 = 0xE;
+const EM_SETCUEBANNER: u32 = 0x1501;
+const DEFAULT_GUI_FONT: i32 = 17;
+pub const EN_CHANGE: usize = 0x300;
 
 // CommCtrl.h: tree views.
 
@@ -767,7 +809,7 @@ const STATIC: u16 = 0x82;
 const LISTBOX: u16 = 0x83;
 const COMBOBOX: u16 = 0x85;
 const WM_INITDIALOG: u32 = 0x110;
-const WM_COMMAND: u32 = 0x111;
+pub const WM_COMMAND: u32 = 0x111;
 
 /// One control of a dialog template: style, x, y, width, height in dialog
 /// units, id, class, text.

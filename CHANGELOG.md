@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Search in the design hierarchy, in VS Code (**Search Hierarchy...** in the view's title
+  bar, **Clear Hierarchy Search** to end it) and Notepad++ (a search box at the top of the
+  panel): as you type, the tree keeps the nodes whose instance label, entity, architecture
+  or generate scheme holds the text, case ignored, with the nodes above them expanded and
+  the nodes below them. It filters the last tree, without asking the server again.
+
 ## [0.21.0] - 2026-12-11
 
 ### Added
