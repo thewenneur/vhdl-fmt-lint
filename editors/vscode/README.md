@@ -74,9 +74,10 @@ set up. Configuration lives in `vfl.toml`, shared with the `vfl` command line; s
 
 ## Updates
 
-Once a day the extension looks for a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases),
+Installed from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=thewenneur.vfl),
+the extension is updated by VS Code like any other. Installed from a `.vsix`, once a day the extension looks for a newer [release](https://github.com/thewenneur/vhdl-fmt-lint/releases),
 installs its `.vsix` (checked against the release's `SHA256SUMS`) and offers to reload the
-window. A `vfl` binary the extension downloaded is replaced by the new version's on the next
+window. Either way, a `vfl` binary the extension downloaded is replaced by the new version's on the next
 start; one you installed yourself is left alone. Set `vfl.update.automatic` to `false` to
 update by hand.
 

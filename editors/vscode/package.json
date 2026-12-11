@@ -442,7 +442,7 @@
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "markdownDescription": "Once a day, look for a newer vfl release on GitHub and install its extension (checked against the release's `SHA256SUMS`); a server binary the extension downloaded follows on the next start. Turn off to update by hand."
+          "markdownDescription": "Once a day, look for a newer vfl release on GitHub and install its extension (only when installed from a `.vsix`; the Marketplace updates its own install) (checked against the release's `SHA256SUMS`); a server binary the extension downloaded follows on the next start. Turn off to update by hand."
         },
         "vfl.server.extraEnv": {
           "type": "object",
@@ -1699,7 +1699,7 @@
     "@types/node": "^20.19.0",
     "@types/vscode": "~1.91.0",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^4.0.0",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.25.10",
     "typescript": "~5.9.3",
     "vscode-oniguruma": "^2.0.1",

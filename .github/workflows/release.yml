@@ -273,3 +273,31 @@ jobs:
           tag=v${{ needs.version.outputs.version }}
           gh release create "$tag" dist/* --target "$GITHUB_SHA" \
             --title "vfl $tag" --notes-file notes.md
+
+  # The extension on the Visual Studio Marketplace, after the GitHub release
+  # (the extension downloads its server binary from it). Trusted Publishing:
+  # the publisher's policy trusts this repository's release.yml, no token is
+  # stored. The Marketplace build turns off the extension's own update check.
+  # A pull request only packages it.
+  marketplace:
+    needs: [version, publish]
+    if: inputs.add_zed_to == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: npm ci
+      - run: npm pkg set vflStore=true --json
+      - run: npx vsce package --out vfl-marketplace.vsix
+      - if: github.event_name != 'pull_request'
+        run: npx vsce publish --oidc --packagePath vfl-marketplace.vsix
