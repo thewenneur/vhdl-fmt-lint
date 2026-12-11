@@ -17,6 +17,7 @@ pub mod editor;
 pub mod format;
 pub mod generate;
 mod handlers;
+pub mod header;
 mod hierarchy;
 mod inlay;
 mod navigate;
@@ -112,6 +113,7 @@ pub fn capabilities() -> ServerCapabilities {
                 CodeActionKind::new(generate::TESTBENCH_KIND),
                 CodeActionKind::new(generate::FIXTURE_KIND),
                 CodeActionKind::new(settings::GENERATE_CONFIG_KIND),
+                CodeActionKind::new(header::HEADER_KIND),
             ]),
             resolve_provider: Some(true),
             ..Default::default()

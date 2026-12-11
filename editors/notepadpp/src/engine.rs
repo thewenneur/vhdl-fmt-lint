@@ -404,6 +404,17 @@ impl Engine {
         editor::expand_selection(world, &file_path, range)
     }
 
+    /// The edit inserting or updating the `[header]` file header, with
+    /// the git history of the file; `None` when it is up to date.
+    pub fn header(
+        &mut self,
+        path: Option<&Path>,
+        text: &str,
+    ) -> Result<Option<(Range<usize>, String)>, String> {
+        let (world, file_path) = self.sync(path, text);
+        vfl_lsp::header::edit(world, &file_path, text)
+    }
+
     /// Edits giving the declarations the selection `range` touches a
     /// fixture value.
     pub fn fixtures(

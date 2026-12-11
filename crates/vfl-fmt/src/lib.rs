@@ -47,6 +47,7 @@
 mod align;
 mod elems;
 mod escape;
+pub mod header;
 mod kept;
 mod kinds;
 mod lang;

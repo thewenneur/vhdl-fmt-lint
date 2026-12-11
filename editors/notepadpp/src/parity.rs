@@ -71,10 +71,15 @@ pub const FEATURES: &[(&str, &[&str])] = &[
             "Generate testbench",
             "Generate project config (vfl.toml)",
             "Generate fixture values",
+            "Insert or update file header",
         ],
     ),
     ("quickfix", &["Fix problem at caret"]),
     ("source.fixAll.vfl", &["Fix all problems"]),
+    (
+        vfl_lsp::header::HEADER_KIND,
+        &["Insert or update file header"],
+    ),
     (vfl_lsp::generate::TESTBENCH_KIND, &["Generate testbench"]),
     (
         vfl_lsp::generate::FIXTURE_KIND,

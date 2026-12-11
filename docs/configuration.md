@@ -1078,6 +1078,72 @@ not apply. The clocks of a module are the ports of its `posedge` and
 `negedge` events, and the level of a reset is the one its `always` blocks test (`if (!rst_n)`,
 `negedge rst_n`); the patterns decide for the modules that show neither.
 
+## `[header]`
+
+The file header that [`vfl header`](cli.md#vfl-header) and the editors' **Insert or update
+file header** action write at the top of a file, with the git history of the file, one
+commit per line. Git runs only then: never while typing, formatting or linting.
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `template` | string | `""` | The header, one `--` comment line per line, with fields (below) and a `{history}` line of its own. Empty: no header, and the command and the action do nothing. |
+| `date_format` | string | `"%Y-%m-%d"` | The `strftime` format of every date: the fields and the history. |
+| `history` | string | `"--   {date}  {author}  {subject}"` | One line of `{history}` per commit of the file (renames followed), a `--` comment with `{date}`, `{author}`, `{email}`, `{subject}` (the first line of the commit message) and `{hash}` (abbreviated). |
+| `history_order` | `"newest"` \| `"oldest"` | `"newest"` | The latest commit first, or the first commit first. |
+| `history_limit` | integer | `0` | The most commits listed, the latest ones; `0`: all. |
+
+The fields of `template`: `{file}` (the file name), `{path}` (relative to the project root),
+`{author}` and `{email}` (of the first commit of the file, or the git user when it has
+none), `{created}` (the date of the first commit, or today), `{modified}` (the date of the
+last commit, or today when the file has changes since), `{date}` (today) and `{year}` (this
+year). An unknown `{name}` is written as is. In a Verilog or SystemVerilog file every
+leading `--` becomes `//`, so one template serves both languages.
+
+```toml
+[header]
+template = """
+-- ---------------------------------------------------------------------------
+-- File        : {file}
+-- Author      : {author} <{email}>
+-- Created     : {created}
+-- Modified    : {modified}
+-- Copyright (c) {year} Example Corp
+-- Description :
+-- Lint waivers:
+-- History     :
+{history}
+-- ---------------------------------------------------------------------------
+"""
+date_format = "%d/%m/%Y"
+history = "--   {date}  {hash}  {author} <{email}>  {subject}"
+
+[lint]
+ignore_file_zone = '(?i)lint waivers:'
+```
+
+A file without a header gets one, with a blank line after it; comments already at the top
+that the template does not know stay under it. A file with a header gets it brought up to
+date in place, on the lines from the top that are `--` comments:
+
+- the lines with fields and the history are written again;
+- the lines without fields (`-- Description :` above) are kept as written, with the text
+  after them and the lines under them that the template does not know, such as a
+  description on several lines;
+- missing lines of the template are added at their place;
+- `vfl-ignore-file` comments are kept wherever they are.
+
+Lines are recognized by the text before their first field, spaces aside, so the alignment
+of the template can change. In a file git does not know yet, `{author}`, `{email}` and
+`{created}` keep the value the header has, so that they do not change each day.
+
+**Waivers zone**: with [`[lint]` `ignore_file_zone`](#lint) matching a line of the template
+(`-- Lint waivers:` above), the editor's **Ignore in this file** quick fix writes its
+`vfl-ignore-file` comments under it, and updating the header keeps them there.
+
+The history lists commits, so the commit being made is not in it yet: run `vfl header`
+after committing (`vfl header --check` fails when a header is out of date, for CI), or
+let the history stop at the previous commit.
+
 ## `[verilog]`
 
 Verilog and SystemVerilog sources. How much vfl does with them is set by `mode`; by
@@ -1383,6 +1449,13 @@ clock_period = "10 ns"
 reset_cycles = 5
 placeholder = ""
 # clock_pattern, reset_pattern, active_low_pattern: see above
+
+[header]
+template = ""
+date_format = "%Y-%m-%d"
+history = "--   {date}  {author}  {subject}"
+history_order = "newest"
+history_limit = 0
 
 [verilog]
 mode = "names"

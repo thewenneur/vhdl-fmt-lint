@@ -14,6 +14,7 @@ apply to each file ([configuration.md](configuration.md#lookup)).
 |---------|------|
 | [`vfl fmt`](#vfl-fmt) | Format files in place, check that they are formatted, or format standard input |
 | [`vfl lint`](#vfl-lint) | Lint, with names resolved across the whole project, and apply fixes |
+| [`vfl header`](#vfl-header) | Insert or update the file header, with the git history of the file |
 | [`vfl check`](#vfl-check) | Report syntax errors only |
 | [`vfl rules`](#vfl-rules) | List the lint rules and their level in each preset |
 | [`vfl project`](#vfl-project) | Show the project root, its sources and their libraries |
@@ -133,6 +134,18 @@ Editors do not read the baseline.
 
 `--changed-since` also limits the report to what a branch changed. It runs `git` in the
 project root.
+
+## `vfl header`
+
+```sh
+vfl header [--check] [PATHS]...
+```
+
+Inserts or updates the file header of [`[header]`](configuration.md#header) in each file,
+with its git history, one commit per line. Text written under the header's lines without
+fields and `vfl-ignore-file` comments are kept. Fails when `[header]` has no `template`.
+`--check` rewrites nothing, lists the files whose header would change, and fails if there
+are any. Without git, or out of a repository, the history is empty and the dates are today.
 
 ## `vfl check`
 

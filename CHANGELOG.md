@@ -18,6 +18,14 @@
   default values of the `sema/missing-branch-assignment` fix. With a name declared nowhere,
   such as `TODO`, the code does not compile until each value is chosen. Empty by default
   (the guesses as before); settable from the editors through their config overrides.
+- File headers: `[header]` `template` with fields (`{file}`, `{path}`, `{author}`,
+  `{email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line that lists
+  the file's git commits, one per line, in a format of your own (`history`, `date_format`,
+  `history_order`, `history_limit`). `vfl header [--check]`, the code action **Insert or
+  update file header** (VS Code command, Notepad++ menu entry, Zed task) insert it or bring
+  it up to date in place, keeping the text written under its lines and `vfl-ignore-file`
+  comments; with `[lint] ignore_file_zone` naming a line of the template, the header holds
+  the waivers zone. Git runs only on request, never while typing.
 
 ## [0.20.2] - 2026-12-10
 

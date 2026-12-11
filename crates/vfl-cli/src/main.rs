@@ -108,6 +108,15 @@ enum Command {
         #[arg(long, value_name = "RULE")]
         explain: Option<String>,
     },
+    /// Insert or update the file header of `[header]`, with the git
+    /// history of each file.
+    Header {
+        /// Files or directories (default: the project around the current directory).
+        paths: Vec<PathBuf>,
+        /// Report files whose header would change instead of rewriting them.
+        #[arg(long)]
+        check: bool,
+    },
     /// Parse VHDL, Verilog and SystemVerilog files and report syntax errors.
     Check {
         /// Files or directories (default: the project around the current directory).
@@ -498,6 +507,7 @@ fn run(cli: Cli) -> Result<bool> {
             force,
         })
         .map(|()| true),
+        Command::Header { paths, check } => header(&paths, check).map(|()| true),
         Command::Check { paths, tree } => check(&paths, tree).map(|()| true),
         Command::Project { path, vhdl_ls } => show_project(&path, vhdl_ls).map(|()| true),
         Command::Order {
@@ -819,6 +829,41 @@ fn fmt(
     }
     if check && changed > 0 {
         bail!("{changed} files are not formatted");
+    }
+    Ok(())
+}
+
+fn header(paths: &[PathBuf], check: bool) -> Result<()> {
+    let mut configs = ConfigCache::default();
+    let mut changed = 0usize;
+    let mut unchanged = 0usize;
+    for file in all_source_files(paths)? {
+        let config = configs.for_file(&file)?;
+        let header = &config.header;
+        vfl_fmt::header::check(header).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+        let verilog = verilog_standard(config, &file).is_some();
+        let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+        let (text, encoding) = decode(bytes);
+        let path = absolute(&file)?;
+        let root = find_root(&path).dir;
+        let data = vfl_fmt::header::collect(header, &root, &path, false);
+        match vfl_fmt::header::apply(&text, header, &data, verilog) {
+            None => unchanged += 1,
+            Some(out) => {
+                changed += 1;
+                if check {
+                    println!("{}: header would change", file.display());
+                } else {
+                    std::fs::write(&file, encode(&out, encoding))
+                        .with_context(|| format!("writing {}", file.display()))?;
+                }
+            }
+        }
+    }
+    let verb = if check { "would change" } else { "updated" };
+    eprintln!("{changed} headers {verb}, {unchanged} unchanged");
+    if check && changed > 0 {
+        bail!("{changed} file headers are not up to date");
     }
     Ok(())
 }

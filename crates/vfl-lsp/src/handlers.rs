@@ -92,6 +92,8 @@ pub fn request(world: &mut World, method: &str, params: Value) -> Result<Value, 
                 json(resolve_associate(world, action, associate).map_err(Error::Failed)?)
             } else if let Ok(fixture) = serde_json::from_value(data.clone()) {
                 json(resolve_fixture(world, action, fixture).map_err(Error::Failed)?)
+            } else if let Ok(header) = serde_json::from_value(data.clone()) {
+                json(crate::header::resolve(world, action, header).map_err(Error::Failed)?)
             } else if let Ok(config) = serde_json::from_value(data) {
                 json(crate::settings::resolve(world, action, config).map_err(Error::Failed)?)
             } else {

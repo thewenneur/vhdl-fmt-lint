@@ -2953,6 +2953,61 @@ fn editor_settings_override_the_config_file() {
     assert_eq!(actions, json!([]));
 }
 
+/// "Insert or update file header" writes the `[header]` template with the
+/// file's git history, once chosen.
+#[test]
+fn file_header_action() {
+    let dir = tempfile::tempdir().unwrap();
+    if !vfl_config::config_chain(dir.path()).unwrap().is_empty() {
+        return; // A stray config above the temporary directory.
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(args)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    };
+    if !git(&["init", "-q"]) {
+        return; // No git.
+    }
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[header]\ntemplate = \"\"\"\n-- File: {file}\n-- History:\n{history}\n\"\"\"\nhistory = \"--   {author}: {subject}\"\n",
+    )
+    .unwrap();
+    let path = dir.path().join("a.vhd");
+    let text = "entity a is\nend entity;\n";
+    std::fs::write(&path, text).unwrap();
+    assert!(git(&["add", "-A"]) && git(&["commit", "-qm", "first"]));
+    let uri = url(&path);
+    let mut client = Client::start(dir.path());
+    client.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "vhdl", "version": 0, "text": text } }),
+    );
+    client.diagnostics(&uri);
+    let actions = client.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": { "uri": uri },
+            "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+            "context": { "diagnostics": [], "only": ["source.vfl.header"] },
+        }),
+    );
+    let action = actions[0].clone();
+    assert_eq!(action["kind"], json!("source.vfl.header"));
+    assert!(action.get("edit").is_none_or(Value::is_null), "{action}");
+    let resolved = client.request("codeAction/resolve", action);
+    let edit = &resolved["edit"]["changes"][uri.as_str()][0];
+    assert_eq!(
+        edit["newText"],
+        json!("-- File: a.vhd\n-- History:\n--   Ada: first\n\n")
+    );
+}
+
 /// Multi-byte text before names: no-break spaces (two bytes, one UTF-16
 /// unit), an ideographic space (three bytes), accents and an emoji (four
 /// bytes, a UTF-16 surrogate pair).

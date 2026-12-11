@@ -340,6 +340,24 @@ pub(crate) fn expand_selection() {
     );
 }
 
+/// Inserts or updates the `[header]` file header, with the git history of
+/// the file.
+pub(crate) fn update_header() {
+    here().ask(
+        Key::Command,
+        |engine, path, buffer, _| engine.header(path, &buffer.text),
+        |here, edit| match edit {
+            Err(message) => tell(&message),
+            Ok(None) => tell("The file header is up to date."),
+            Ok(Some(_)) if !here.is_current() => changed(),
+            Ok(Some(edit)) => {
+                apply_edits(here.sci, &here.buffer, &[edit]);
+                lint_current(Trigger::Refresh);
+            }
+        },
+    );
+}
+
 /// Gives the constant, signal and variable declarations the selection
 /// touches (or the one at the caret) a fixture value of their type.
 pub(crate) fn generate_fixtures() {
