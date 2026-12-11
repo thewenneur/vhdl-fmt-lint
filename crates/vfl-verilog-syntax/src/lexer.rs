@@ -72,6 +72,9 @@ pub(crate) struct Inclusion {
     pub end: u32,
     /// The name after `` `include ``.
     pub name: String,
+    /// The lines in the texts of this file and the files in place before
+    /// it in the same text.
+    pub lines_through: u32,
     /// The files it includes in turn.
     pub inner: Vec<Inclusion>,
 }
@@ -1278,10 +1281,12 @@ impl<'a> Lexer<'a> {
                     out.text.push_str(&u.text);
                     out.tokens.extend_from_slice(&u.tokens);
                     if let Some((name, inner)) = &u.file {
+                        let before = out.inclusions.last().map_or(0, |i| i.lines_through);
                         out.inclusions.push(Inclusion {
                             start,
                             end: out.text.len() as u32,
                             name: name.clone(),
+                            lines_through: before + u.text.matches('\n').count() as u32,
                             inner: inner.clone(),
                         });
                     }

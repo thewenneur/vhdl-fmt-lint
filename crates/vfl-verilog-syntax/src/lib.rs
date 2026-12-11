@@ -189,6 +189,8 @@ pub struct Expanded {
     text: String,
     map: Vec<lexer::Segment>,
     inclusions: Vec<lexer::Inclusion>,
+    /// Where the lines of the text end, when included files are in place.
+    newlines: Vec<u32>,
 }
 
 impl Expanded {
@@ -239,20 +241,22 @@ impl Expanded {
     /// that was parsed.
     pub fn included(&self, offset: TextSize) -> Option<(&str, u32)> {
         let offset = u32::from(offset);
-        let lines = |from: u32, to: u32| {
-            let text = &self.text.as_bytes()[from as usize..to as usize];
-            text.iter().filter(|&&b| b == b'\n').count() as u32
-        };
+        // Lines from a place to another, in O(log n): this is asked for
+        // each error, of a text that can be megabytes long.
+        let at = |place: u32| self.newlines.partition_point(|&n| n < place) as u32;
         let (mut list, mut base, mut found) = (&self.inclusions, 0, None);
-        while let Some(file) = list
-            .iter()
-            .find(|i| base + i.start <= offset && offset < base + i.end)
-        {
+        loop {
+            let next = list.partition_point(|i| base + i.end <= offset);
+            let Some(file) = list.get(next).filter(|i| base + i.start <= offset) else {
+                break;
+            };
             let start = base + file.start;
             // The lines before, without those of the files in place there.
-            let before = file.inner.iter().filter(|i| start + i.end <= offset);
-            let theirs: u32 = before.map(|i| lines(start + i.start, start + i.end)).sum();
-            found = Some((file.name.as_str(), lines(start, offset) - theirs));
+            let before = file.inner.partition_point(|i| start + i.end <= offset);
+            let theirs = before
+                .checked_sub(1)
+                .map_or(0, |k| file.inner[k].lines_through);
+            found = Some((file.name.as_str(), at(offset) - at(start) - theirs));
             (list, base) = (&file.inner, start);
         }
         found
@@ -403,10 +407,17 @@ fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed, pieces: bool)
     let expanded = lexed.expanded.map(|expansion| {
         let (green, errors) =
             parse_tokens(&expansion.text, &expansion.tokens, &[], standard, pieces);
+        let newlines = match expansion.inclusions.is_empty() {
+            true => Vec::new(),
+            false => (expansion.text.match_indices('\n'))
+                .map(|(i, _)| i as u32)
+                .collect(),
+        };
         let expanded = Expanded {
             green,
             text: expansion.text,
             map: expansion.map,
+            newlines,
             inclusions: expansion.inclusions,
         };
         // The errors of the code that is compiled, where the file has it.
