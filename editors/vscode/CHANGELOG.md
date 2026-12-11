@@ -6,6 +6,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-11
+
 ### Added
 
 - **Search Hierarchy...** in the Design Hierarchy view's title bar filters the tree as you

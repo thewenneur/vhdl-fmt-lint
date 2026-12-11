@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-11
+
 ### Added
 
 - Search in the design hierarchy, in VS Code (**Search Hierarchy...** in the view's title
