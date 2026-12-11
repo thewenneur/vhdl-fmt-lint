@@ -10,6 +10,11 @@
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.
 
+### Changed
+
+- Dependencies updated: all Cargo lockfiles, rustc-hash 2, similar 3, sha2 0.11,
+  vscode-languageclient 12, TypeScript 7, esbuild 0.28, and the GitHub Actions used by CI.
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed
