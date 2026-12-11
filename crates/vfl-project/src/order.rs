@@ -146,8 +146,15 @@ pub fn compile_order(project: &Project, top: Option<&str>) -> Result<CompileOrde
             // The file's own library first.
             let own = declared.get(&(library, r.unit.as_str()));
             let other = || anywhere.get(r.unit.as_str());
+            // A component declared in a package of another library is
+            // bound to the entity of that library by default.
+            let of_package = || {
+                (summary.refs.iter())
+                    .filter(|p| r.implicit && !p.implicit && p.library != "work")
+                    .find_map(|p| declared.get(&(p.library.as_str(), r.unit.as_str())))
+            };
             let targets = match language {
-                Language::Vhdl => own,
+                Language::Vhdl => own.or_else(of_package),
                 Language::Verilog => own.or_else(other),
             };
             let Some(targets) = targets else {
@@ -506,6 +513,34 @@ mod tests {
             compile_order(&project, Some("util.top")),
             Err(OrderError::NoTop(_))
         ));
+    }
+
+    #[test]
+    fn a_component_of_another_library_brings_its_entity() {
+        let (dir, project) = project(&[
+            (
+                "tb.vhd",
+                "library ip; use ip.pkg.all;\nentity tb is end;\narchitecture sim of tb is begin\n  u : core;\nend;",
+            ),
+            (
+                "ip/pkg.vhd",
+                "package pkg is\n  component core is end component;\nend;",
+            ),
+            (
+                "ip/core.vhd",
+                "entity core is end;\narchitecture rtl of core is begin end;",
+            ),
+            // Names `ip.core`, which puts the core in that library.
+            (
+                "ip/wrap.vhd",
+                "library ip;\nentity wrap is end;\narchitecture rtl of wrap is begin\n  u : entity ip.core;\nend;",
+            ),
+        ]);
+        let order = compile_order(&project, Some("tb")).unwrap();
+        assert_eq!(
+            names(dir.path(), &order.steps),
+            ["ip:ip/core.vhd", "ip:ip/pkg.vhd", "work:tb.vhd"]
+        );
     }
 
     #[test]

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `vfl order --top` keeps the entity that a component binds to by default when the
+  component is declared in a package of another library (`library ip; use ip.pkg.all;` then
+  `u : core`): the entity `ip.core`, its architecture and what they use were left out.
+
 ## [0.21.3] - 2026-12-11
 
 ### Added
