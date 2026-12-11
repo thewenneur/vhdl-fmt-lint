@@ -760,6 +760,52 @@ pub fn rename(
     Ok(file_edits(world, edits))
 }
 
+/// A refactor that carries a change across the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refactor {
+    pub title: String,
+    /// The byte range of the name it is about.
+    pub name: Range<usize>,
+    /// Removes a signal, rather than updating what uses an interface.
+    pub signal: bool,
+}
+
+/// The refactors offered at byte `offset` of the file at `path`: updating
+/// the components, instances or calls of the entity, component or
+/// subprogram whose interface is there, or removing the signal declared
+/// there.
+pub fn refactors(world: &mut World, path: &Path, offset: usize) -> Vec<Refactor> {
+    let Some((file, offset)) = locate(world, path, offset) else {
+        return Vec::new();
+    };
+    crate::interface::offers(world, file, offset)
+        .into_iter()
+        .map(|o| Refactor {
+            title: o.title,
+            name: o.name.into(),
+            signal: o.what == crate::interface::What::Signal,
+        })
+        .collect()
+}
+
+/// The edits of `refactor`, across the project, by file.
+pub fn refactor(
+    world: &mut World,
+    path: &Path,
+    refactor: &Refactor,
+) -> Result<Vec<FileEdits>, String> {
+    let (file, start) =
+        locate(world, path, refactor.name.start).ok_or("this file is not analyzed")?;
+    let end = TextSize::from(refactor.name.end.min(u32::MAX as usize) as u32);
+    let what = if refactor.signal {
+        crate::interface::What::Signal
+    } else {
+        crate::interface::What::Interface
+    };
+    let edits = crate::interface::edits(world, file, vfl_syntax::TextRange::new(start, end), what)?;
+    Ok(file_edits(world, edits))
+}
+
 /// `edits` grouped by file, in order.
 fn file_edits(
     world: &World,

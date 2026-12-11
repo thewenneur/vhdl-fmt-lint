@@ -1037,7 +1037,7 @@ integrations. The text is laid out by the formatter, so `[format]` applies to it
 | `clock_pattern` | string | see below | Regular expression for the input ports driven as clocks, when no architecture of the entity shows it with `rising_edge(clk)`, `falling_edge(clk)` or `clk'event`. |
 | `reset_pattern` | string | see below | Regular expression for the input ports driven as resets. |
 | `active_low_pattern` | string | see below | Regular expression for the resets that are active low, when no architecture compares them with `'0'` or `'1'`. |
-| `placeholder` | string | `""` | Text inserted where a value must be chosen by hand, instead of a guess: the actuals of a generated instance (instead of the formal's name), the generics without default and the stimulus of a testbench (instead of `'0'`, `0`, `(others => '0')`...), the ports a quick fix associates (instead of `open` or the port's name) and the default values of the `sema/missing-branch-assignment` fix. Empty: the guess. See below. |
+| `placeholder` | string | `""` | Text inserted where a value must be chosen by hand, instead of a guess: the actuals of a generated instance (instead of the formal's name), the generics without default and the stimulus of a testbench (instead of `'0'`, `0`, `(others => '0')`...), the ports a quick fix or an interface refactor associates (instead of `open` or the port's name), the arguments a refactor adds to calls and the default values of the `sema/missing-branch-assignment` fix. Empty: the guess. See below. |
 
 With a `placeholder` that is declared nowhere, the inserted code does not compile, and the
 editor shows a `sema/unresolved-name` error at each one, until every value is chosen. It must parse

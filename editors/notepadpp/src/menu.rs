@@ -69,6 +69,8 @@ pub const NAMES: &[&str] = &[
     "My format settings (over vfl.toml)...",
     "My settings file (over vfl.toml)",
     "My Verilog mode (over vfl.toml)...",
+    "",
+    "Refactor at caret",
 ];
 
 #[cfg(test)]

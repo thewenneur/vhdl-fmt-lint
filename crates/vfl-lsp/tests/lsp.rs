@@ -4496,3 +4496,41 @@ fn quick_fixes_add_the_vendors_safe_state_attribute() {
         &format!("Add the Intel/Lattice/Microchip/Gowin {SYN}"),
     );
 }
+
+#[test]
+fn interface_refactors_over_the_protocol() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    let sub = ASSOCIATE_SUB.replace("c : in bit := '0'; ", "");
+    std::fs::write(dir.path().join("sub.vhd"), &sub).unwrap();
+    std::fs::write(dir.path().join("top.vhd"), ASSOCIATE_TOP).unwrap();
+    let sub_uri = url(&dir.path().join("sub.vhd"));
+    let top_uri = url(&dir.path().join("top.vhd"));
+    let mut client = Client::start(dir.path());
+    let actions = client
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": sub_uri },
+                "range": { "start": { "line": 2, "character": 4 }, "end": { "line": 2, "character": 4 } },
+                "context": { "diagnostics": [], "only": ["refactor.rewrite.interface"] }
+            }),
+        )
+        .as_array()
+        .unwrap()
+        .clone();
+    let action = fix(
+        &actions,
+        "Update the components and instances of `sub` to its interface",
+    );
+    // Worked out when chosen.
+    assert!(action.get("edit").is_none(), "{action}");
+    let action = client.request("codeAction/resolve", action.clone());
+    let top = apply(ASSOCIATE_TOP, &action["edit"], &top_uri);
+    // `inst` is no port of `sub`; `b` must be associated.
+    assert!(
+        top.contains("      a     => a,\n      y     => y,\n      b     => b\n    );"),
+        "{top}"
+    );
+    assert!(top.contains("port map (a => a, y => y, b => b);"), "{top}");
+}

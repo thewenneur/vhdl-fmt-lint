@@ -118,44 +118,58 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
         for (at, id) in unread {
             let decl = &result.decls[id.index as usize];
             let refs = writes[&id].iter().copied();
-            diags[at].fix = remove_unread(&file.text, &root, &result.decls, decl, refs);
+            diags[at].fix = remove_signal(&file.text, &root, &result.decls, decl, refs).ok();
         }
     }
     result.diagnostics.extend(diags);
     result
 }
 
-/// Removes a signal nothing reads: its declaration, every assignment to it,
-/// and `open` in place of it as the actual of an output port. `None` when a
-/// write is anything else (a procedure argument, an aggregate target, part
-/// of an actual), since removing it would break the code.
-fn remove_unread<'r>(
+/// Removes a signal: its declaration, every assignment to it, `open` in
+/// place of it as the actual of a port, and its name in sensitivity lists.
+/// `Err` with the first use that is anything else (a read in an
+/// expression, a procedure argument, an aggregate target, part of an
+/// actual), since removing it would break the code.
+pub(crate) fn remove_signal<'r>(
     text: &str,
     root: &vfl_syntax::SyntaxNode,
     decls: &[Decl],
     decl: &Decl,
-    writes: impl Iterator<Item = &'r crate::decl::Reference>,
-) -> Option<Fix> {
+    refs: impl Iterator<Item = &'r crate::decl::Reference>,
+) -> Result<Fix, TextRange> {
     use vfl_syntax::SyntaxKind::*;
-    let mut edits = remove_declaration(text, decls, decl)?.edits;
-    for write in writes {
-        // The name or indexed name the write is, right under its statement
-        // or association.
+    let mut edits = remove_declaration(text, decls, decl)
+        .ok_or(decl.range)?
+        .edits;
+    // Writes first: a read inside a removed assignment goes with it.
+    let mut refs: Vec<&crate::decl::Reference> = refs.collect();
+    refs.sort_by_key(|r| (!r.access.writes(), r.range.start()));
+    for write in refs {
+        if edits.iter().any(|e| e.range.contains_range(write.range)) {
+            continue;
+        }
+        // The name or indexed name the use is, right under its statement,
+        // association or sensitivity list.
         let target = root
             .covering_element(write.range)
-            .parent()?
+            .parent()
+            .ok_or(write.range)?
             .ancestors()
             .find(|n| {
                 n.parent().is_some_and(|p| {
                     matches!(
                         p.kind(),
-                        SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT | ASSOCIATION_ELEMENT
+                        SIGNAL_ASSIGN_STMT
+                            | SELECTED_ASSIGN_STMT
+                            | ASSOCIATION_ELEMENT
+                            | SENSITIVITY_LIST
                     )
                 })
-            })?;
-        let parent = target.parent()?;
+            })
+            .ok_or(write.range)?;
+        let parent = target.parent().ok_or(write.range)?;
         if target.kind() == AGGREGATE || target.text_range().start() != write.range.start() {
-            return None;
+            return Err(write.range);
         }
         let next = target
             .siblings_with_tokens(rowan::Direction::Next)
@@ -163,7 +177,9 @@ fn remove_unread<'r>(
             .find(|e| !e.kind().is_trivia())
             .map(|e| e.kind());
         let edit = match parent.kind() {
-            SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT if next == Some(LTE) => {
+            SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT
+                if next == Some(LTE) && write.access.writes() =>
+            {
                 let stmt = parent.text_range();
                 let mut range = whole_lines(text, stmt);
                 if range == stmt {
@@ -192,13 +208,30 @@ fn remove_unread<'r>(
                     text: "open".to_string(),
                 }
             }
-            _ => return None,
+            SENSITIVITY_LIST if target.text_range() == write.range => {
+                let range = match crate::diagnostic::list_item_removal(text, write.range) {
+                    Some(range) => range,
+                    // The only name: the list goes, `process (s)` becoming
+                    // `process`.
+                    None => {
+                        let list = parent.text_range();
+                        let before =
+                            text[..usize::from(list.start())].trim_end_matches([' ', '\t']);
+                        TextRange::new(TextSize::from(before.len() as u32), list.end())
+                    }
+                };
+                Edit {
+                    range,
+                    text: String::new(),
+                }
+            }
+            _ => return Err(write.range),
         };
         if !edits.contains(&edit) {
             edits.push(edit);
         }
     }
-    Some(Fix {
+    Ok(Fix {
         title: format!("Remove `{}` and its assignments", decl.spelling),
         edits,
         safe: false,
