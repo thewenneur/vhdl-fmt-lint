@@ -41,6 +41,7 @@ language server:
   languages, with generate statements as groups
   and the instances that bind to nothing flagged. Click an instance to open it; its context
   menu opens the entity, architecture or module, makes it the top, or generates its testbench.
+  The view follows the caret: the instance or unit it is in is selected and scrolled to.
 - **Rename** and **find references** treat a package and its body, a subprogram and its
   body, and an entity and the components named after it (with their ports and generics) as
   one thing, work on record elements, and refuse a new name that would clash with another.

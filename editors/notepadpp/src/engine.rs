@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use vfl_config::{Config, Level, Preset, Style};
 use vfl_fmt::FormatError;
 use vfl_lsp::World;
-use vfl_lsp::design_tree::{Hierarchy, HierarchyParams, Node, NodeKind};
+use vfl_lsp::design_tree::{Hierarchy, HierarchyParams, Node, NodeKind, UnitKind};
 use vfl_lsp::editor::{
     self, Call, Completion, Completions, FileEdits, HoverInfo, Location, ProjectProblem,
     ProjectSymbol, QuickFix, Refactor, SignatureHelp, Symbol, TokenKind, Use, token_modifier,
@@ -464,11 +464,20 @@ impl Engine {
         editor::project_symbols(world, query)
     }
 
-    /// The design hierarchy of the buffer's project, from every entity no
-    /// other entity instantiates.
-    pub fn hierarchy(&mut self, path: Option<&Path>, text: &str) -> Hierarchy<Location> {
+    /// The design hierarchy of the buffer's project, from `top` (`name` or
+    /// `library.name`), else from every entity no other entity instantiates.
+    pub fn hierarchy(
+        &mut self,
+        path: Option<&Path>,
+        text: &str,
+        top: Option<String>,
+    ) -> Hierarchy<Location> {
         let (world, _) = self.sync(path, text);
-        editor::hierarchy(world, &HierarchyParams::default())
+        let params = HierarchyParams {
+            top,
+            ..HierarchyParams::default()
+        };
+        editor::hierarchy(world, &params)
     }
 
     /// The problems of every file of the buffer's project, by file and
@@ -782,15 +791,80 @@ pub fn signature_tip(help: &SignatureHelp) -> (String, Option<Range<usize>>) {
     (text, highlight)
 }
 
-/// The design hierarchy as the lines of a list, indented by depth, each
-/// with where picking it goes: the instance, else the entity.
-///
-/// `tb_uart (sim)  [testbench]`, then `  dut : uart (rtl)` under it;
-/// generate statements and blocks as `  gen  [for i in 0 to 3]`.
-pub fn hierarchy_lines(tree: &Hierarchy<Location>) -> Vec<(String, Option<Location>)> {
-    fn walk(nodes: &[Node<Location>], depth: usize, out: &mut Vec<(String, Option<Location>)>) {
+/// A node of the design hierarchy, as the Notepad++ panel shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HierarchyRow {
+    /// Levels below a top.
+    pub depth: usize,
+    /// `dut : uart (rtl)`, `tb_uart (sim)  [testbench]`,
+    /// `gen  [for i in 0 to 3]`.
+    pub label: String,
+    /// Where double-clicking goes: the instance, else the entity.
+    pub place: Option<Location>,
+    /// The whole instantiation statement.
+    pub statement: Option<Location>,
+    pub entity: Option<Location>,
+    pub architecture: Option<Location>,
+    /// The entity or module as `library.name`, when it was found: to set
+    /// as top or generate a testbench for.
+    pub unit: Option<String>,
+    /// A Verilog module rather than an entity.
+    pub module: bool,
+    pub icon: crate::icons::Icon,
+}
+
+/// The row of the caret at `offset` of the file at `path`: the first
+/// instance whose statement holds it, else the first node of the entity or
+/// architecture of that file, the nearest above the caret.
+pub fn row_at(rows: &[HierarchyRow], path: &Path, offset: usize) -> Option<usize> {
+    fn in_file<'a>(l: &'a Option<Location>, path: &Path) -> Option<&'a Location> {
+        l.as_ref().filter(|l| l.path == path)
+    }
+    if let Some(i) = rows.iter().position(|r| {
+        in_file(&r.statement, path)
+            .is_some_and(|l| l.range.start <= offset && offset <= l.range.end)
+    }) {
+        return Some(i);
+    }
+    // The unit whose declaration starts last before the caret.
+    let start = |r: &HierarchyRow| {
+        [&r.architecture, &r.entity]
+            .into_iter()
+            .filter_map(|l| in_file(l, path))
+            .map(|l| l.range.start)
+            .filter(|&s| s <= offset)
+            .max()
+    };
+    let best = rows.iter().filter_map(start).max()?;
+    rows.iter().position(|r| start(r) == Some(best))
+}
+
+fn icon(node: &Node<Location>) -> crate::icons::Icon {
+    use crate::icons::Icon;
+    let module = node.unit_kind == Some(UnitKind::Module);
+    match node.kind {
+        NodeKind::Generate => Icon::Generate,
+        NodeKind::Block => Icon::Block,
+        _ if node.unresolved => Icon::NotFound,
+        _ if node.recursive => Icon::Recursive,
+        _ if node.truncated => Icon::Truncated,
+        NodeKind::Entity if node.testbench => Icon::Testbench,
+        NodeKind::Entity if module => Icon::TopModule,
+        NodeKind::Entity => Icon::TopEntity,
+        NodeKind::Instance => match node.unit_kind {
+            Some(UnitKind::Component) => Icon::ComponentInstance,
+            Some(UnitKind::Configuration) => Icon::ConfigurationInstance,
+            Some(UnitKind::Module) => Icon::ModuleInstance,
+            _ => Icon::EntityInstance,
+        },
+    }
+}
+
+/// The design hierarchy as rows, in tree order.
+pub fn hierarchy_rows(tree: &Hierarchy<Location>) -> Vec<HierarchyRow> {
+    fn walk(nodes: &[Node<Location>], depth: usize, out: &mut Vec<HierarchyRow>) {
         for node in nodes {
-            let mut line = format!("{}{}", "    ".repeat(depth), node.label);
+            let mut line = node.label.clone();
             match node.kind {
                 NodeKind::Generate | NodeKind::Block => {
                     let what = match (&node.detail, node.kind) {
@@ -821,11 +895,25 @@ pub fn hierarchy_lines(tree: &Hierarchy<Location>) -> Vec<(String, Option<Locati
                     }
                 }
             }
-            let place = node
-                .location
-                .clone()
-                .or_else(|| node.entity_location.clone());
-            out.push((line, place));
+            let unit = node
+                .entity_location
+                .as_ref()
+                .and(node.name.as_ref())
+                .map(|name| format!("{}.{name}", node.library.as_deref().unwrap_or("work")));
+            out.push(HierarchyRow {
+                depth,
+                label: line,
+                place: node
+                    .location
+                    .clone()
+                    .or_else(|| node.entity_location.clone()),
+                statement: node.statement_location.clone(),
+                entity: node.entity_location.clone(),
+                architecture: node.architecture_location.clone(),
+                unit,
+                module: node.unit_kind == Some(UnitKind::Module),
+                icon: icon(node),
+            });
             walk(&node.children, depth + 1, out);
         }
     }
@@ -1304,11 +1392,14 @@ endmodule
         assert_eq!(shown(&calls), [(false, "sub".into(), "module".into(), 1)]);
 
         // Show design hierarchy: modules are tops and nodes.
-        let tree = engine.hierarchy(p, text);
-        let lines: Vec<String> = (hierarchy_lines(&tree).into_iter())
-            .map(|(line, _)| line)
+        let tree = engine.hierarchy(p, text, None);
+        let rows = hierarchy_rows(&tree);
+        let lines: Vec<(usize, &str, bool)> = (rows.iter())
+            .map(|r| (r.depth, r.label.as_str(), r.module))
             .collect();
-        assert_eq!(lines, ["top", "    u : sub"]);
+        assert_eq!(lines, [(0, "top", true), (1, "u : sub", true)]);
+        assert_eq!(rows[1].unit.as_deref(), Some("work.sub"));
+        assert_eq!(rows[1].icon, crate::icons::Icon::ModuleInstance);
 
         // The commands for VHDL only find nothing.
         for o in 0..text.len() {
@@ -1822,21 +1913,52 @@ end architecture;
             "  n <= width;\n",
             "  n <= width;\n  gen : for i in 0 to 1 generate\n    u_leaf : entity work.leaf;\n  end generate;\n  u_gone : entity work.gone;\n",
         );
-        let tree = engine.hierarchy(Some(&top), &text);
-        let lines = hierarchy_lines(&tree);
-        let labels: Vec<&str> = lines.iter().map(|(l, _)| l.as_str()).collect();
+        let tree = engine.hierarchy(Some(&top), &text, None);
+        let rows = hierarchy_rows(&tree);
+        let labels: Vec<(usize, &str)> = rows.iter().map(|r| (r.depth, r.label.as_str())).collect();
         assert_eq!(
             labels,
             [
-                "top (a)  [testbench]",
-                "    gen  [for i in 0 to 1]",
-                "        u_leaf : leaf (rtl)",
-                "    u_gone : gone  [not found]",
+                (0, "top (a)  [testbench]"),
+                (1, "gen  [for i in 0 to 1]"),
+                (2, "u_leaf : leaf (rtl)"),
+                (1, "u_gone : gone  [not found]"),
             ]
         );
-        let place = lines[2].1.as_ref().unwrap();
+        let place = rows[2].place.as_ref().unwrap();
         assert_eq!((place.path.as_path(), place.line), (top.as_path(), 10));
         assert_eq!(&text[place.range.clone()], "u_leaf");
+        // Go to entity / architecture, and the name to set as top.
+        let leaf_row = &rows[2];
+        assert_eq!(leaf_row.unit.as_deref(), Some("work.leaf"));
+        assert_eq!(leaf_row.entity.as_ref().unwrap().path, leaf);
+        assert_eq!(leaf_row.architecture.as_ref().unwrap().line, 3);
+        assert!(rows[3].unit.is_none() && rows[3].entity.is_none());
+        use crate::icons::Icon;
+        let icons: Vec<Icon> = rows.iter().map(|r| r.icon).collect();
+        assert_eq!(
+            icons,
+            [
+                Icon::Testbench,
+                Icon::Generate,
+                Icon::EntityInstance,
+                Icon::NotFound
+            ]
+        );
+        // Focus on the caret: in the instance's statement, else the unit
+        // of the file.
+        let in_leaf = at(&text, "entity work.leaf");
+        assert_eq!(row_at(&rows, &top, in_leaf), Some(2));
+        let in_gone = at(&text, "work.gone");
+        assert_eq!(row_at(&rows, &top, in_gone), Some(3));
+        assert_eq!(row_at(&rows, &top, at(&text, "n <= width")), Some(0));
+        assert_eq!(row_at(&rows, &leaf, 40), Some(2));
+        assert_eq!(row_at(&rows, Path::new("/elsewhere.vhd"), 0), None);
+        // From a top.
+        let tree = engine.hierarchy(Some(&top), &text, Some("work.leaf".into()));
+        let rows = hierarchy_rows(&tree);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label, "leaf (rtl)  [testbench]");
     }
 
     #[test]

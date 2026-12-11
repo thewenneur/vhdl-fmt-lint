@@ -53,6 +53,278 @@ unsafe extern "system" {
     pub fn DefWindowProcW(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize;
 }
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    pub fn MoveWindow(hwnd: Hwnd, x: i32, y: i32, width: i32, height: i32, repaint: i32) -> i32;
+    pub fn ScreenToClient(hwnd: Hwnd, point: *mut [i32; 2]) -> i32;
+    pub fn InvalidateRect(hwnd: Hwnd, rect: *const c_void, erase: i32) -> i32;
+    pub fn CreatePopupMenu() -> Hwnd;
+    pub fn AppendMenuW(menu: Hwnd, flags: u32, id: usize, text: *const u16) -> i32;
+    pub fn TrackPopupMenu(
+        menu: Hwnd,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: Hwnd,
+        rect: *const c_void,
+    ) -> i32;
+    pub fn DestroyMenu(menu: Hwnd) -> i32;
+}
+
+#[repr(C)]
+struct InitCommonControlsExArgs {
+    size: u32,
+    classes: u32,
+}
+
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn InitCommonControlsEx(args: *const InitCommonControlsExArgs) -> i32;
+    fn ImageList_Create(width: i32, height: i32, flags: u32, initial: i32, grow: i32) -> Hwnd;
+    fn ImageList_Add(list: Hwnd, image: Hwnd, mask: Hwnd) -> i32;
+}
+
+#[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    size_image: u32,
+    x_pels_per_meter: i32,
+    y_pels_per_meter: i32,
+    clr_used: u32,
+    clr_important: u32,
+}
+
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateDIBSection(
+        dc: Hwnd,
+        info: *const BitmapInfoHeader,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: Hwnd,
+        offset: u32,
+    ) -> Hwnd;
+    fn DeleteObject(object: Hwnd) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+}
+
+const ILC_COLOR32: u32 = 0x20;
+
+/// The pixels on screen of `units` at 96 DPI, in `hwnd`'s DPI.
+pub fn scaled(hwnd: Hwnd, units: usize) -> usize {
+    // SAFETY: asks about a window; 0 when it is not one.
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as usize;
+    (units * dpi + 48) / 96
+}
+
+/// An image list of `count` square images of `size` pixels, from their
+/// 0xAARRGGBB pixels, each image's rows top first, one image after another.
+pub fn image_list(size: usize, count: usize, pixels: &[u32]) -> Hwnd {
+    assert_eq!(pixels.len(), size * size * count);
+    let header = BitmapInfoHeader {
+        size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+        width: (size * count) as i32,
+        // Negative: top-down rows.
+        height: -(size as i32),
+        planes: 1,
+        bit_count: 32,
+        compression: 0,
+        size_image: 0,
+        x_pels_per_meter: 0,
+        y_pels_per_meter: 0,
+        clr_used: 0,
+        clr_important: 0,
+    };
+    // SAFETY: a DIB section of `size * count` by `size` 32-bit pixels, all
+    // written below; the image list copies the bitmap, which is then freed.
+    unsafe {
+        let list = ImageList_Create(size as i32, size as i32, ILC_COLOR32, count as i32, 0);
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(
+            std::ptr::null_mut(),
+            &header,
+            0,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if bitmap.is_null() || bits.is_null() {
+            return list;
+        }
+        let out = std::slice::from_raw_parts_mut(bits.cast::<u32>(), size * size * count);
+        for image in 0..count {
+            for y in 0..size {
+                for x in 0..size {
+                    out[y * size * count + image * size + x] =
+                        pixels[image * size * size + y * size + x];
+                }
+            }
+        }
+        ImageList_Add(list, bitmap, std::ptr::null_mut());
+        DeleteObject(bitmap);
+        list
+    }
+}
+
+const WS_CLIPCHILDREN: u32 = 0x0200_0000;
+const COLOR_WINDOW: usize = 5;
+const ICC_TREEVIEW_CLASSES: u32 = 0x2;
+const TVS_HASBUTTONS: u32 = 0x1;
+const TVS_HASLINES: u32 = 0x2;
+const TVS_LINESATROOT: u32 = 0x4;
+const TVS_SHOWSELALWAYS: u32 = 0x20;
+pub const WM_SIZE: u32 = 0x5;
+pub const WM_NOTIFY: u32 = 0x4E;
+pub const WM_CONTEXTMENU: u32 = 0x7B;
+pub const WM_SETREDRAW: u32 = 0xB;
+pub const WM_TIMER: u32 = 0x113;
+pub const MF_STRING: u32 = 0x0;
+pub const MF_GRAYED: u32 = 0x1;
+pub const MF_SEPARATOR: u32 = 0x800;
+pub const TPM_RETURNCMD: u32 = 0x100;
+pub const TPM_RIGHTBUTTON: u32 = 0x2;
+pub const VK_RETURN: u16 = 0x0D;
+
+/// A hidden child window of `parent` handled by `proc`, holding a tree view
+/// that fills it; returns both.
+pub fn tree_window(name: &str, parent: Hwnd, proc: WndProc) -> (Hwnd, Hwnd) {
+    let class_name = wide(name);
+    let tree_class = wide("SysTreeView32");
+    // SAFETY: the class and windows are created with valid, NUL-terminated
+    // names; the class may already exist if the plugin was loaded before.
+    unsafe {
+        let args = InitCommonControlsExArgs {
+            size: std::mem::size_of::<InitCommonControlsExArgs>() as u32,
+            classes: ICC_TREEVIEW_CLASSES,
+        };
+        InitCommonControlsEx(&args);
+        let instance = GetModuleHandleW(std::ptr::null());
+        let class = WndClassW {
+            style: 0,
+            wnd_proc: Some(proc),
+            cls_extra: 0,
+            wnd_extra: 0,
+            instance,
+            icon: std::ptr::null_mut(),
+            cursor: std::ptr::null_mut(),
+            background: (COLOR_WINDOW + 1) as Hwnd,
+            menu_name: std::ptr::null(),
+            class_name: class_name.as_ptr(),
+        };
+        RegisterClassW(&class);
+        let window = CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            class_name.as_ptr(),
+            WS_CHILD | WS_CLIPCHILDREN,
+            0,
+            0,
+            200,
+            400,
+            parent,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null_mut(),
+        );
+        let tree = CreateWindowExW(
+            0,
+            tree_class.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD
+                | WS_VISIBLE
+                | TVS_HASBUTTONS
+                | TVS_HASLINES
+                | TVS_LINESATROOT
+                | TVS_SHOWSELALWAYS,
+            0,
+            0,
+            200,
+            400,
+            window,
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null_mut(),
+        );
+        (window, tree)
+    }
+}
+
+// CommCtrl.h: tree views.
+
+pub type TreeItem = isize;
+
+#[repr(C)]
+pub struct TvItem {
+    pub mask: u32,
+    pub item: TreeItem,
+    pub state: u32,
+    pub state_mask: u32,
+    pub text: *mut u16,
+    pub text_max: i32,
+    pub image: i32,
+    pub selected_image: i32,
+    pub children: i32,
+    pub param: isize,
+}
+
+#[repr(C)]
+pub struct TvInsertStruct {
+    pub parent: TreeItem,
+    pub insert_after: TreeItem,
+    pub item: TvItem,
+}
+
+#[repr(C)]
+pub struct TvHitTestInfo {
+    pub point: [i32; 2],
+    pub flags: u32,
+    pub item: TreeItem,
+}
+
+/// `NMTVKEYDOWN`.
+#[repr(C)]
+pub struct TvKeyDown {
+    pub header: NotifyHeader,
+    pub key: u16,
+    pub flags: u32,
+}
+
+const TVM_FIRST: u32 = 0x1100;
+pub const TVM_DELETEITEM: u32 = TVM_FIRST + 1;
+pub const TVM_EXPAND: u32 = TVM_FIRST + 2;
+pub const TVM_SETIMAGELIST: u32 = TVM_FIRST + 9;
+pub const TVM_GETNEXTITEM: u32 = TVM_FIRST + 10;
+pub const TVM_SELECTITEM: u32 = TVM_FIRST + 11;
+pub const TVM_HITTEST: u32 = TVM_FIRST + 17;
+pub const TVM_ENSUREVISIBLE: u32 = TVM_FIRST + 20;
+pub const TVM_GETITEMSTATE: u32 = TVM_FIRST + 39;
+pub const TVM_INSERTITEMW: u32 = TVM_FIRST + 50;
+pub const TVM_GETITEMW: u32 = TVM_FIRST + 62;
+pub const TVM_SETITEMW: u32 = TVM_FIRST + 63;
+pub const TVIF_STATE: u32 = 0x8;
+pub const TVIS_BOLD: u32 = 0x10;
+pub const TVI_ROOT: TreeItem = -0x10000;
+pub const TVI_LAST: TreeItem = -0xFFFE;
+pub const TVIF_TEXT: u32 = 0x1;
+pub const TVIF_IMAGE: u32 = 0x2;
+pub const TVIF_PARAM: u32 = 0x4;
+pub const TVIF_SELECTEDIMAGE: u32 = 0x20;
+pub const TVIS_EXPANDED: usize = 0x20;
+pub const TVE_EXPAND: usize = 0x2;
+pub const TVGN_CARET: usize = 0x9;
+pub const NM_DBLCLK: u32 = -3i32 as u32;
+pub const TVN_KEYDOWN: u32 = -412i32 as u32;
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> Hwnd;
@@ -345,6 +617,34 @@ const STATUSBAR_DOC_TYPE: usize = 0;
 const SB_GETTEXTLENGTHW: u32 = WM_USER + 12;
 const SB_GETTEXTW: u32 = WM_USER + 13;
 pub const NPPM_SETMENUITEMCHECK: u32 = NPPMSG + 40;
+pub const NPPM_DMMSHOW: u32 = NPPMSG + 30;
+pub const NPPM_DMMHIDE: u32 = NPPMSG + 31;
+pub const NPPM_DMMREGASDCKDLG: u32 = NPPMSG + 33;
+pub const NPPM_DARKMODESUBCLASSANDTHEME: u32 = NPPMSG + 112;
+/// `NppDarkMode::dmfInit` and `dmfHandleChange`.
+pub const DARK_MODE_INIT: usize = 0xB;
+pub const DARK_MODE_CHANGE: usize = 0xC;
+/// `DWS_DF_CONT_RIGHT`: docked on the right at first.
+pub const DOCK_RIGHT: u32 = 1 << 28;
+/// The dock manager's notification that the user closed a panel.
+pub const DMN_CLOSE: u32 = 1050 + 1;
+pub const SCI_GRABFOCUS: u32 = 2400;
+
+/// `tTbData`: a panel to dock.
+#[repr(C)]
+pub struct DockData {
+    pub client: Hwnd,
+    pub name: *const u16,
+    /// The menu entry that shows the panel, which Notepad++ runs at startup
+    /// when the panel was open at exit.
+    pub dlg_id: i32,
+    pub mask: u32,
+    pub icon: Hwnd,
+    pub add_info: *const u16,
+    pub float_rect: [i32; 4],
+    pub prev_cont: i32,
+    pub module_name: *const u16,
+}
 pub const NPPM_GETPLUGINSCONFIGDIR: u32 = NPPMSG + 46;
 pub const NPPM_GETFULLPATHFROMBUFFERID: u32 = NPPMSG + 58;
 pub const NPPM_GETCURRENTBUFFERID: u32 = NPPMSG + 60;
@@ -372,6 +672,7 @@ pub const NPPN_FILESAVED: u32 = NPPN_FIRST + 8;
 pub const NPPN_SHUTDOWN: u32 = NPPN_FIRST + 9;
 pub const NPPN_BUFFERACTIVATED: u32 = NPPN_FIRST + 10;
 pub const NPPN_LANGCHANGED: u32 = NPPN_FIRST + 11;
+pub const NPPN_DARKMODECHANGED: u32 = NPPN_FIRST + 27;
 
 /// A NUL-terminated UTF-16 string.
 pub fn wide(text: &str) -> Vec<u16> {

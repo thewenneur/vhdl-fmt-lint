@@ -72,7 +72,7 @@ Every menu command, the settings included, can be given a key in **Settings > Sh
 Mapper > Plugin commands** (filter on `vfl`); see
 [Commands](../editors/notepadpp/README.md#commands).
 
-**Show design hierarchy** lists the instantiation tree of the project: see
+**Show design hierarchy** opens a docked panel with the instantiation tree of the project: see
 [Design hierarchy](#design-hierarchy).
 
 ## Zed
@@ -321,7 +321,15 @@ editor asks for it, never on an edit.
 | Editor | Where |
 |---|---|
 | VS Code | **Design Hierarchy** view in the Explorer |
-| Notepad++ | **Plugins > vfl > Show design hierarchy**, a list indented by depth |
+| Notepad++ | **Plugins > vfl > Show design hierarchy**, a docked tree panel; right-click a node to go to its entity or architecture, set it as top, or generate its testbench |
+
+In both, the tree follows the caret while it is open: the instance whose statement holds
+the caret, else the entity or architecture the caret is in, is selected (in bold in
+Notepad++), the nodes above it expanded and the tree scrolled to it. Only the tree already
+shown is searched, so moving the caret never asks the server. Each kind of node has its own
+icon, the same in both: a top entity, a testbench, a top Verilog module, an entity,
+component, configuration or module instance, a generate statement, a block, an instance of
+nothing found, a recursive instance and a node not expanded.
 | Zed | Not available: Zed extensions cannot add tree views |
 | Others | Any client that can send a custom request, see below |
 
@@ -384,7 +392,8 @@ default). The answer:
 `kind` is `entity` (a top), `instance`, `generate` or `block`; a generate statement has
 its scheme in `detail` (`for i in 0 to 3`). `unitKind` is `entity`, `component`,
 `configuration` or `module` (Verilog). `location` is the instance's label (a top's entity
-name), `entityLocation` and `architectureLocation` the declarations it binds to.
+name), `statementLocation` the whole instantiation statement (the label of a Verilog
+instance), `entityLocation` and `architectureLocation` the declarations it binds to.
 `unresolved`, `recursive` and `truncated` are set when true. `entities` lists every
 entity and Verilog module of the project with whether it is a top, to choose one from; `message` says why
 `roots` is empty, such as a `top` that is not in the project.
