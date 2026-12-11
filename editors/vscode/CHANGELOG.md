@@ -6,6 +6,13 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+### Added
+
+- Format on save: `vfl.format.onSave` (off by default) and `vfl: Toggle Format on Save` format
+  VHDL, Verilog and SystemVerilog files as you save them, rewriting only the changed lines.
+- `vfl.configFile`: a `vfl.toml` of your own, outside the project, with all your overrides
+  over the project's (absolute, `~/...`, or relative to the workspace folder).
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed

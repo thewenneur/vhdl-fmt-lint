@@ -16,10 +16,20 @@
   nodes carry a `statementLocation` for this.
 - VS Code: the Design Hierarchy view has icons for top Verilog modules, configuration and
   module instances and nodes left unexpanded, as Notepad++ does.
-
+- Editor settings can point to a `vfl.toml` of your own, outside the project, holding all
+  your overrides: `vfl.configFile` in VS Code, `extends = "..."` in Notepad++'s
+  `vfl_npp.toml`, `"extends"` under `config` in Zed and other LSP clients. Its keys go over
+  the project's `vfl.toml`, the single-key editor settings over it, and an edit of it applies
+  at once (the server asks the editor to watch it).
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.
+- `[generate] placeholder`: text inserted where a value must be chosen by hand, instead of a
+  guess such as `open`, the formal's name or `'0'`: in generated instances and testbenches
+  (VHDL and Verilog), the associations of the `sema/unassociated-port` quick fix and the
+  default values of the `sema/missing-branch-assignment` fix. With a name declared nowhere,
+  such as `TODO`, the code does not compile until each value is chosen. Empty by default
+  (the guesses as before); settable from the editors through their config overrides.
 
 ## [0.20.2] - 2026-12-10
 

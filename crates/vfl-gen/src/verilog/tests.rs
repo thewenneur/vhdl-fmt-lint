@@ -1109,3 +1109,19 @@ end component cs;
     );
     assert!(!tb.contains("  clk <= not clk"), "{tb}");
 }
+
+#[test]
+fn placeholder_in_verilog_instance_and_testbench() {
+    let found = module(COUNTER, "rtl/counter.v", "counter");
+    let mut config = legacy();
+    config.generate.placeholder = "TODO".into();
+    let inst = generate(&found, Kind::Instance, Language::Verilog, &config).unwrap();
+    assert!(
+        inst.contains(".WIDTH(TODO),") && inst.contains(".q    (TODO)"),
+        "{inst}"
+    );
+    let tb = generate(&found, Kind::Testbench, Language::Verilog, &config).unwrap();
+    // The stimulus; the design under test keeps its signals.
+    assert!(tb.contains("    en = TODO;"), "{tb}");
+    assert!(tb.contains(".q    (q)"), "{tb}");
+}

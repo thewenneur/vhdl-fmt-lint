@@ -11,8 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 NOT_SET = "Not set: the project's `vfl.toml` decides."
-# Kept as written: `style` has its own descriptions; `onType` is the editor's switch.
-KEEP = {"vfl.format.style", "vfl.format.onType"}
+# Kept as written: `style` has its own descriptions; `onType` and `onSave` are the editor's switches.
+KEEP = {"vfl.format.style", "vfl.format.onType", "vfl.format.onSave"}
 
 
 def leaves(node, prefix=""):

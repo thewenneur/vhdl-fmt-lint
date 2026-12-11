@@ -412,6 +412,15 @@ style are the usual ones:
 { "config": { "lint": { "preset": "strict" }, "format": { "style": "compact" } } }
 ```
 
+`extends` under `config` names a `vfl.toml` of the user's, outside the project, that holds
+all their overrides (an absolute path, or `~/` for the home folder). Its keys go under the
+other keys of `config`, over the project's; the server reads it again when it changes,
+and asks the editor to watch it:
+
+```json
+{ "config": { "extends": "~/vfl/mine.toml" } }
+```
+
 Inlay hints are a matter of taste, so the editor can also turn each kind on or off for its
 user, whatever `[lsp.inlay_hints]` in `vfl.toml` says, under `inlayHints` (outside
 `config`); the kinds it leaves out follow `vfl.toml`:
@@ -428,8 +437,8 @@ Every editor can override any `vfl.toml` key:
 
 | Editor | Your own `vfl.toml` keys | Generate the config file |
 |--------|--------------------------|--------------------------|
-| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, `vfl.verilog.mode`, `vfl.verilog.include_dirs`, `vfl.verilog.defines`, and `vfl.config` for any other key | **vfl: Generate Project Config (vfl.toml)** |
-| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, **My Verilog mode**, and **My settings file (over vfl.toml)** for any key | **Generate project config (vfl.toml)** |
-| Zed | `lsp.vfl.initialization_options`, as above ([README](../editors/zed/README.md)) | The code action |
+| VS Code | `vfl.format.<key>` for each `[format]` key, `vfl.lint.preset`, `vfl.verilog.mode`, `vfl.verilog.include_dirs`, `vfl.verilog.defines`, `vfl.config` for any other key, and `vfl.configFile` for a `vfl.toml` of yours | **vfl: Generate Project Config (vfl.toml)** |
+| Notepad++ | **My format settings (over vfl.toml)...** (a window with each `[format]` key), **My lint preset**, **My format style**, **My Verilog mode**, and **My settings file (over vfl.toml)** for any key (`extends = "..."` there for a `vfl.toml` of yours) | **Generate project config (vfl.toml)** |
+| Zed | `lsp.vfl.initialization_options`, as above, `extends` included ([README](../editors/zed/README.md)) | The code action |
 | Neovim | `init_options` in `vim.lsp.config("vfl", { ... })` | The code action |
 | Others | The client's initialization options | The code action |

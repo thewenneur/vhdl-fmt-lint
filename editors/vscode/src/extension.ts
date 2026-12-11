@@ -115,7 +115,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         apply: "first",
       });
     }),
-    vscode.commands.registerCommand("vfl.toggleFormatOnType", toggleFormatOnType),
+    vscode.commands.registerCommand("vfl.toggleFormatOnType", () => toggleSwitch("onType", "type")),
+    vscode.commands.registerCommand("vfl.toggleFormatOnSave", () => toggleSwitch("onSave", "save")),
+    vscode.workspace.onWillSaveTextDocument(formatOnSave),
     vscode.commands.registerCommand("vfl.insertInstance", (entity?: string) =>
       insertGenerated("instance", entity),
     ),
@@ -155,6 +157,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         e.affectsConfiguration("vfl.lint.preset") ||
         e.affectsConfiguration("vfl.verilog") ||
         e.affectsConfiguration("vfl.config") ||
+        e.affectsConfiguration("vfl.configFile") ||
         e.affectsConfiguration("vfl.format") ||
         e.affectsConfiguration("vfl.inlayHints")
       ) {
@@ -345,7 +348,7 @@ function sectionKeys(section: string): string[] {
   const properties = extensionContext.extension.packageJSON.contributes.configuration.properties;
   const prefix = `vfl.${section}.`;
   return Object.keys(properties)
-    .filter((name) => name.startsWith(prefix) && name !== "vfl.format.onType")
+    .filter((name) => name.startsWith(prefix) && name !== "vfl.format.onType" && name !== "vfl.format.onSave")
     .map((name) => name.slice(prefix.length));
 }
 
@@ -390,6 +393,12 @@ function editorSettings(): {
     }
     table[path[path.length - 1]] = value;
   };
+  // A file of the user's under all that: the server reads it, at each reload.
+  const file = settings.get<string>("configFile", "").trim();
+  if (file) {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    config.extends = path.isAbsolute(file) || file.startsWith("~") || !folder ? file : path.join(folder, file);
+  }
   const preset = settings.get<string>("lint.preset", "");
   if (preset) {
     put(["lint", "preset"], preset);
@@ -795,26 +804,61 @@ async function insertGenerated(kind: GenerateKind, entity?: string): Promise<voi
 
 /** Writes a testbench next to the entity and opens it. */
 /**
- * Flips `vfl.format.onType` where it is set: in the workspace folder or the
- * workspace when it is set there, else in the user settings. It is read at each keystroke, so the
- * change applies at once.
+ * Flips `vfl.format.<key>` where it is set: in the workspace folder or the
+ * workspace when it is set there, else in the user settings. It is read at each keystroke or
+ * save, so the change applies at once.
  */
-async function toggleFormatOnType(): Promise<void> {
-  // Scoped to the file in front, as the keystroke handler reads it.
+async function toggleSwitch(key: "onType" | "onSave", label: string): Promise<void> {
+  // Scoped to the file in front, as the keystroke and save handlers read it.
   const config = vscode.workspace.getConfiguration(
     "vfl",
     vscode.window.activeTextEditor?.document,
   );
-  const on = !config.get<boolean>("format.onType", false);
-  const inspected = config.inspect<boolean>("format.onType");
+  const on = !config.get<boolean>(`format.${key}`, false);
+  const inspected = config.inspect<boolean>(`format.${key}`);
   const target =
     inspected?.workspaceFolderValue !== undefined
       ? vscode.ConfigurationTarget.WorkspaceFolder
       : inspected?.workspaceValue !== undefined
         ? vscode.ConfigurationTarget.Workspace
         : vscode.ConfigurationTarget.Global;
-  await config.update("format.onType", on, target);
-  vscode.window.setStatusBarMessage(`vfl: format on type ${on ? "on" : "off"}`, 3000);
+  await config.update(`format.${key}`, on, target);
+  vscode.window.setStatusBarMessage(`vfl: format on ${label} ${on ? "on" : "off"}`, 3000);
+}
+
+/**
+ * With `vfl.format.onSave`, formats a VHDL or Verilog file before it is written. Skipped on
+ * auto save after a delay, as `editor.formatOnSave` does, and when `editor.formatOnSave`
+ * already formats it.
+ */
+function formatOnSave(event: vscode.TextDocumentWillSaveEvent): void {
+  const document = event.document;
+  if (
+    event.reason !== vscode.TextDocumentSaveReason.Manual ||
+    !LANGUAGES.includes(document.languageId) ||
+    !vscode.workspace.getConfiguration("vfl", document).get<boolean>("format.onSave", false) ||
+    vscode.workspace.getConfiguration("editor", document).get<boolean>("formatOnSave", false)
+  ) {
+    return;
+  }
+  const editor = vscode.window.visibleTextEditors.find((e) => e.document === document);
+  const options = {
+    tabSize: Number(editor?.options.tabSize ?? 4),
+    insertSpaces: Boolean(editor?.options.insertSpaces ?? true),
+  };
+  event.waitUntil(
+    Promise.resolve(
+      vscode.commands.executeCommand<vscode.TextEdit[]>(
+        "vscode.executeFormatDocumentProvider",
+        document.uri,
+        options,
+      ),
+    ).then(
+      (edits) => edits ?? [],
+      // A failed format must not block the save.
+      () => [],
+    ),
+  );
 }
 
 async function generateTestbench(entity?: string): Promise<void> {

@@ -200,6 +200,8 @@ impl Stamps {
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| is_project_file(p))
             .chain(tool_files)
+            // The config file the user's settings extend.
+            .chain(vfl_config::editor_file(world.settings()))
             .collect();
         Some(Stamps {
             sources: stamp(sources),

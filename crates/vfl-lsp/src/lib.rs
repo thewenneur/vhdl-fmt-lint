@@ -407,9 +407,10 @@ struct Server<'a> {
     late: bool,
     /// The open FPGA vendor files, linted apart from the project.
     vendor: vendor::Documents,
-    /// The library folders outside the root that the editor watches for
-    /// the server, if it watches files for it.
-    watched_outside: Option<Vec<PathBuf>>,
+    /// The library folders outside the root, and the config file the
+    /// editor's settings extend, that the editor watches for the server, if
+    /// it watches files for it.
+    watched_outside: Option<(Vec<PathBuf>, Option<PathBuf>)>,
     /// Whether the editor takes watchers relative to a folder.
     relative_patterns: bool,
 }
@@ -845,8 +846,11 @@ impl<'a> Server<'a> {
         outside.extend(include_dirs.into_iter().filter(|d| !d.starts_with(root)));
         outside.sort();
         outside.dedup();
-        match self.watched_outside.replace(outside.clone()) {
-            Some(previous) if previous == outside => return Ok(()),
+        // The config file the editor's settings extend, if any.
+        let file = vfl_config::editor_file(self.world.settings());
+        let watched = (outside.clone(), file.clone());
+        match self.watched_outside.replace(watched.clone()) {
+            Some(previous) if previous == watched => return Ok(()),
             Some(_) => self.send_request(
                 "client/unregisterCapability",
                 lsp_types::UnregistrationParams {
@@ -874,6 +878,22 @@ impl<'a> Server<'a> {
                 kind: None,
             })
         });
+        let file_watcher = file.and_then(|file| {
+            let glob_pattern = if relative {
+                GlobPattern::Relative(lsp_types::RelativePattern {
+                    base_uri: OneOf::Right(
+                        lsp_types::Url::from_directory_path(file.parent()?).ok()?,
+                    ),
+                    pattern: file.file_name()?.to_string_lossy().into_owned(),
+                })
+            } else {
+                GlobPattern::String(file.to_string_lossy().replace('\\', "/"))
+            };
+            Some(FileSystemWatcher {
+                glob_pattern,
+                kind: None,
+            })
+        });
         let watchers = [
             "**/*.{vhd,vhdl,vho,vht}",
             "**/*.{v,vh,sv,svh}",
@@ -887,6 +907,7 @@ impl<'a> Server<'a> {
             kind: None,
         })
         .chain(outside_watchers)
+        .chain(file_watcher)
         .collect();
         let params = RegistrationParams {
             registrations: vec![Registration {
@@ -941,7 +962,13 @@ impl<'a> Server<'a> {
                 {
                     inlay::editor_settings(world, &p.settings);
                     match settings::editor_config(&p.settings) {
-                        Some(Ok(settings)) => world.set_settings(settings),
+                        Some(Ok(settings)) => {
+                            world.set_settings(settings);
+                            // The file the settings extend may be another.
+                            if self.watched_outside.is_some() {
+                                let _ = self.register_watchers();
+                            }
+                        }
                         Some(Err(error)) => self.warn(&error)?,
                         None => {}
                     }
@@ -1547,6 +1574,58 @@ mod tests {
         );
         assert!(server.world.project.file_index(&new).is_some());
         assert!(server.world.project.file_index(&ignored).is_none());
+    }
+
+    /// The editor's settings can extend a config file outside the project:
+    /// its keys apply, it is watched, and an edit of it applies.
+    #[test]
+    fn editor_settings_extend_a_watched_file_outside_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = world::tests::real_dir(dir.path());
+        let root = top.join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("vfl.toml"), "root = true\n[format]\nindent = 2\n").unwrap();
+        let source = root.join("a.vhd");
+        std::fs::write(&source, "entity a is\nend entity;\n").unwrap();
+        let mine = top.join("home/mine.toml");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "[format]\nindent = 3\n").unwrap();
+        let (server, client) = Connection::memory();
+        let (_, inbox) = mpsc::channel();
+        let mut server = Server::new(&server, inbox, World::new(&root));
+        server.relative_patterns = true;
+        server.register_watchers().unwrap();
+        client.receiver.try_iter().for_each(drop);
+        let configure = |extends: &std::path::Path| {
+            Message::Notification(Notification::new(
+                "workspace/didChangeConfiguration".into(),
+                json!({ "settings": { "config": { "extends": extends } } }),
+            ))
+        };
+
+        let messages = step(&mut server, &client, vec![configure(&mine)]);
+        assert_eq!(server.world.config(&source).format.indent, 3);
+        let base = Url::from_directory_path(mine.parent().unwrap()).unwrap();
+        assert!(
+            messages.iter().any(|m| matches!(m, Message::Request(r)
+                if r.method == "client/registerCapability"
+                && r.params.to_string().contains(base.as_str())
+                && r.params.to_string().contains("\"mine.toml\""))),
+            "{messages:?}"
+        );
+
+        std::fs::write(&mine, "[format]\nindent = 5\n").unwrap();
+        step(&mut server, &client, vec![watched(&[(&mine, 2)])]);
+        assert_eq!(server.world.config(&source).format.indent, 5);
+
+        // A file that is not there is reported, and the settings stay.
+        let messages = step(
+            &mut server,
+            &client,
+            vec![configure(&top.join("missing.toml"))],
+        );
+        assert_eq!(warnings(&messages), 1);
+        assert_eq!(server.world.config(&source).format.indent, 5);
     }
 
     /// The client of [`run`] on another thread, for its whole life.

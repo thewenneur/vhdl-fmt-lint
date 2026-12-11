@@ -1044,12 +1044,12 @@ fn todo_notes(module: &Module, indent: &str) -> String {
 }
 
 /// `module #(.P(P)) label (.a(a));`, each parameter and port connected to
-/// the same name, one per line.
-fn instantiation(module: &Module, label: &str) -> String {
+/// the same name, or to `placeholder`, one per line.
+fn instantiation(module: &Module, label: &str, placeholder: Option<&str>) -> String {
     let list = |names: Vec<&str>| {
         names
             .iter()
-            .map(|n| format!("    .{n}({n})"))
+            .map(|n| format!("    .{n}({})", placeholder.unwrap_or(n)))
             .collect::<Vec<_>>()
             .join(",\n")
     };
@@ -1084,7 +1084,8 @@ pub fn verilog_instance(
         &config.generate.instance_label,
         plain(&module.name),
     ));
-    let text = todo_notes(module, "") + &instantiation(module, &label);
+    let text =
+        todo_notes(module, "") + &instantiation(module, &label, config.generate.placeholder());
     format_fragment(&text, config, sv)
 }
 
@@ -1179,9 +1180,11 @@ pub fn verilog_testbench(
         } else {
             format!("{} ", p.ty)
         };
+        let chosen = generate.placeholder();
         let (value, choose) = match (&p.default, p.ty.as_str()) {
             (Some(default), _) => (default.as_str(), None),
             (None, "type") => ("logic", Some("the type to test with")),
+            (None, _) if chosen.is_some() => (chosen.unwrap_or_default(), Some("choose a value")),
             (None, "string") => ("\"\"", Some("choose a value")),
             (None, _) => ("0", Some("choose a value")),
         };
@@ -1247,7 +1250,7 @@ pub fn verilog_testbench(
         if p.direction == Some(Direction::Input)
             && !is_clock
             && reset.is_none()
-            && let Some(value) = &initial
+            && let Some(value) = generate.placeholder().or(initial.as_deref())
         {
             let _ = writeln!(stimuli, "    {} = {value};", p.name);
         }
@@ -1269,7 +1272,7 @@ pub fn verilog_testbench(
     out.push('\n');
     let label = verilog_name(&generate.testbench_instance);
     out.push_str("  ");
-    out.push_str(&instantiation(module, &label));
+    out.push_str(&instantiation(module, &label, None));
     out.push('\n');
 
     for clock in &clocks {
