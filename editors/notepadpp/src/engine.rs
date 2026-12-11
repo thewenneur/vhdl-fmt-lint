@@ -505,6 +505,12 @@ impl Engine {
         editor::hierarchy(world, &params)
     }
 
+    /// The root directory of the project of the file at `path`; `None` for
+    /// an unsaved buffer. Each root has its own hierarchy.
+    pub fn project_of(path: Option<&Path>) -> Option<PathBuf> {
+        path.filter(|p| p.is_absolute()).map(|p| find_root(p).dir)
+    }
+
     /// The problems of every file of the buffer's project, by file and
     /// position.
     pub fn project_problems(&mut self, path: Option<&Path>, text: &str) -> Vec<ProjectProblem> {
@@ -2038,6 +2044,30 @@ end architecture;
         let rows = hierarchy_rows(&tree);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label, "leaf (rtl)  [testbench]");
+    }
+
+    #[test]
+    fn each_project_has_its_own_hierarchy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for name in ["alpha", "beta"] {
+            let root = dir.path().join(name);
+            std::fs::create_dir(&root).unwrap();
+            std::fs::write(root.join("vfl.toml"), "").unwrap();
+            let file = root.join(format!("{name}.vhd"));
+            let text = format!("entity {name} is\nend entity;\n");
+            std::fs::write(&file, &text).unwrap();
+            files.push((root, file, text));
+        }
+        let mut engine = Engine::default();
+        for (root, file, text) in &files {
+            assert_eq!(Engine::project_of(Some(file)).as_ref(), Some(root));
+            let rows = hierarchy_rows(&engine.hierarchy(Some(file), text, None));
+            let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+            let name = root.file_name().unwrap().to_str().unwrap();
+            assert_eq!(labels, [format!("{name}  [testbench]")]);
+        }
+        assert_eq!(Engine::project_of(None), None);
     }
 
     #[test]
