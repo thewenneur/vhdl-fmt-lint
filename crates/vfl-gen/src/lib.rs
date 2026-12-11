@@ -663,14 +663,15 @@ fn associations(items: &[(String, String)]) -> String {
 }
 
 /// The `generic map` and `port map` of an instance, with each formal
-/// associated with the same name.
-fn maps(entity: &Entity) -> String {
+/// associated with the same name, or with `placeholder`.
+fn maps(entity: &Entity, placeholder: Option<&str>) -> String {
+    let actual = |name: &String| placeholder.map_or_else(|| name.clone(), str::to_owned);
     let mut out = String::new();
     let generics: Vec<(String, String)> = entity
         .generics
         .iter()
         .filter(|g| !(g.kind == GenericKind::Subprogram && g.default.is_some()))
-        .map(|g| (g.name.clone(), g.name.clone()))
+        .map(|g| (g.name.clone(), actual(&g.name)))
         .collect();
     if !generics.is_empty() {
         let _ = write!(out, "\n  generic map (\n{}\n  )", associations(&generics));
@@ -678,7 +679,7 @@ fn maps(entity: &Entity) -> String {
     let ports: Vec<(String, String)> = entity
         .ports
         .iter()
-        .map(|p| (p.name.clone(), p.name.clone()))
+        .map(|p| (p.name.clone(), actual(&p.name)))
         .collect();
     if !ports.is_empty() {
         let _ = write!(out, "\n  port map (\n{}\n  )", associations(&ports));
@@ -741,7 +742,7 @@ pub fn instance(entity: &Entity, config: &Config) -> Result<String, GenerateErro
     let text = format!(
         "{label} : entity {library}.{}{};\n{}",
         entity.name,
-        maps(entity),
+        maps(entity, config.generate.placeholder()),
         todo_notes(entity, "")
     );
     format_fragment(text.trim_end(), false, config)
@@ -753,7 +754,7 @@ pub fn component_instance(entity: &Entity, config: &Config) -> Result<String, Ge
     let text = format!(
         "{label} : {}{};\n{}",
         entity.name,
-        maps(entity),
+        maps(entity, config.generate.placeholder()),
         todo_notes(entity, "")
     );
     format_fragment(text.trim_end(), false, config)
@@ -896,7 +897,12 @@ pub fn testbench(entity: &Entity, config: &Config) -> Result<String, GenerateErr
             GenericKind::Constant { subtype } => {
                 let (value, todo) = match &g.default {
                     Some(d) => (d.clone(), ""),
-                    None => (placeholder(subtype), "  -- TODO: choose a value"),
+                    None => (
+                        generate
+                            .placeholder()
+                            .map_or_else(|| placeholder(subtype), str::to_owned),
+                        "  -- TODO: choose a value",
+                    ),
                 };
                 let _ = writeln!(
                     constants,
@@ -986,7 +992,10 @@ pub fn testbench(entity: &Entity, config: &Config) -> Result<String, GenerateErr
         let is_clock_or_reset =
             clocks.iter().any(|c| c.name == p.name) || resets.iter().any(|r| r.name == p.name);
         if p.mode == Mode::In && !is_clock_or_reset {
-            let value = initial.clone().unwrap_or_else(|| placeholder(&subtype));
+            let value = match generate.placeholder() {
+                Some(chosen) => chosen.to_owned(),
+                None => initial.clone().unwrap_or_else(|| placeholder(&subtype)),
+            };
             let _ = writeln!(stimuli, "    {} <= {value};", p.name);
         }
         match initial {

@@ -1048,6 +1048,11 @@ pub struct GenerateConfig {
     /// Regular expression for reset names that are active low, when the
     /// architecture does not show it (`rst = '0'`).
     pub active_low_pattern: String,
+    /// The text inserted where a value must be chosen by hand (an actual of
+    /// a generated instance, a stimulus, a quick fix's association or
+    /// default value), instead of a guess such as `open`, the formal's
+    /// name or `'0'`. Empty: the guess.
+    pub placeholder: String,
 }
 
 impl Default for GenerateConfig {
@@ -1063,7 +1068,15 @@ impl Default for GenerateConfig {
             clock_pattern: r"(?i)^(.*_)?(clk|clock)\d*(_i|_in|_p)?$".into(),
             reset_pattern: r"(?i)^(.*_)?n?(a|s)?(rst|reset)\d*(n|_n|_b|_i|_in|_ni|_n_i)?$".into(),
             active_low_pattern: r"(?i)([^i]n|_b|_ni|_n_i)$|^(.*_)?n_?(a|s)?(rst|reset)".into(),
+            placeholder: String::new(),
         }
+    }
+}
+
+impl GenerateConfig {
+    /// [`GenerateConfig::placeholder`], unless it is empty.
+    pub fn placeholder(&self) -> Option<&str> {
+        Some(self.placeholder.as_str()).filter(|p| !p.is_empty())
     }
 }
 

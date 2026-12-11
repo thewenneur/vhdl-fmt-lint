@@ -319,6 +319,8 @@ port gets the object of the same name when one is declared where the instantiati
 (`b => b`: a signal, port, constant, generic, variable or alias), else `open`. With the
 option `undeclared = "name"`, a port that must be associated gets its own name instead,
 reported as undeclared until it is replaced; the others still get `open`.
+With [`[generate] placeholder`](configuration.md#generate) set, every port without an object
+of its name gets that text instead, whatever this option says.
 
 | Option | Type | Default |
 |--------|------|---------|
