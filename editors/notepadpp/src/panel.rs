@@ -6,7 +6,9 @@
 //! the front. A hidden panel costs nothing. Double-click (or Enter) goes to
 //! the instance; the right-click menu goes to the entity or architecture,
 //! sets the node as the top, or generates a testbench for it. Nodes keep
-//! their expanded state across refreshes. The search box above the tree
+//! their expanded state across refreshes. Each project has its own tree:
+//! the panel shows the project of the file in front, named in its title,
+//! and keeps each project's top and expanded nodes. The search box above the tree
 //! keeps the nodes whose text holds what is typed, with the nodes above
 //! and below them; it filters the last tree, so it never asks the engine.
 
@@ -14,6 +16,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::ptr;
 
 use vfl_lsp::editor::Location;
@@ -34,8 +37,15 @@ struct Panel {
     /// The menu entry that shows the panel.
     item: usize,
     cmd_id: usize,
-    /// The top set from the menu, as `library.name`.
-    top: Option<String>,
+    /// The project root of the tree on screen; `None` for an unsaved buffer.
+    project: Option<PathBuf>,
+    /// The top set from the menu for each project, as `library.name`.
+    tops: HashMap<Option<PathBuf>, String>,
+    /// The expanded nodes of the other projects' trees.
+    other_expanded: HashMap<Option<PathBuf>, HashMap<String, bool>>,
+    /// The text after the panel's name in its title, which Notepad++ reads
+    /// from this buffer; fixed size so the pointer never moves.
+    title: Box<[u16]>,
     /// The row selected to follow the caret.
     followed: Option<usize>,
     /// The buffer and caret last seen.
@@ -164,13 +174,17 @@ fn create(item: usize, cmd_id: usize) {
         p.item = item;
         p.cmd_id = cmd_id;
     });
+    let title = with(|p| {
+        p.title = vec![0; 260].into_boxed_slice();
+        p.title.as_ptr()
+    });
     let mut data = DockData {
         client: window,
         name: wide_static("Design hierarchy"),
         dlg_id: item as i32,
-        mask: DOCK_RIGHT,
+        mask: DOCK_RIGHT | DOCK_ADD_INFO,
         icon: ptr::null_mut(),
-        add_info: ptr::null(),
+        add_info: title,
         float_rect: [0; 4],
         prev_cont: -1,
         module_name: wide_static("vfl_npp.dll"),
@@ -230,17 +244,40 @@ pub(crate) fn file_changed(id: usize) {
 }
 
 fn refresh() {
-    let top = with(|p| p.top.clone());
+    let tops = with(|p| p.tops.clone());
     here().ask(
         Key::Hierarchy,
         move |engine, path, buffer, _| {
+            let project = crate::engine::Engine::project_of(path);
+            let top = tops.get(&project).cloned();
             let tree = engine.hierarchy(path, &buffer.text, top);
             let message = tree.message.clone();
-            (crate::engine::hierarchy_rows(&tree), message)
+            (project, crate::engine::hierarchy_rows(&tree), message)
         },
         // Not `is_current`: the tree does not depend on the caret or edits.
-        |_, (rows, message)| show(rows, message),
+        |_, (project, rows, message)| show(project, rows, message),
     );
+}
+
+/// Names the project in the panel's title: "Design hierarchy - name".
+fn set_title(project: &Option<PathBuf>) {
+    let name = project
+        .as_ref()
+        .and_then(|dir| dir.file_name())
+        .map_or(String::new(), |name| name.to_string_lossy().into_owned());
+    let window = with(|p| {
+        let len = p.title.len();
+        if len == 0 {
+            return None;
+        }
+        let text: Vec<u16> = name.encode_utf16().take(len - 1).collect();
+        p.title[..text.len()].copy_from_slice(&text);
+        p.title[text.len()] = 0;
+        Some(p.window)
+    });
+    if let Some(window) = window {
+        send(npp(), NPPM_DMMUPDATEDISPINFO, 0, window as isize);
+    }
 }
 
 /// Each row's key: the labels from its top down, to keep expanded nodes
@@ -284,8 +321,22 @@ fn insert(tree: Hwnd, parent: TreeItem, text: &str, param: isize, icon: Option<I
     )
 }
 
-/// A new tree from the engine.
-fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
+/// A new tree from the engine, of the project at `project`.
+fn show(project: Option<PathBuf>, rows: Vec<HierarchyRow>, message: Option<String>) {
+    let switched = with(|p| p.project != project);
+    if switched {
+        // Keeps the expanded nodes of the tree going away for its project.
+        capture_expanded();
+        with(|p| {
+            let old = std::mem::replace(&mut p.project, project.clone());
+            let expanded = p.other_expanded.remove(&project).unwrap_or_default();
+            let leaving = std::mem::replace(&mut p.expanded, expanded);
+            p.other_expanded.insert(old, leaving);
+            // The items on screen are the old project's.
+            p.items.clear();
+        });
+        set_title(&project);
+    }
     with(|p| {
         p.all = rows;
         p.message = message;
@@ -293,38 +344,36 @@ fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
     render();
 }
 
+/// Reads which nodes of the whole tree on screen are expanded, kept until
+/// it shows again (a search shows part of it).
+fn capture_expanded() {
+    let (tree, items, searching) = with(|p| (p.tree, p.items.clone(), !p.shown_query.is_empty()));
+    if tree.is_null() || searching || items.is_empty() {
+        return;
+    }
+    let expanded: HashMap<String, bool> = items
+        .into_iter()
+        .map(|(key, item)| {
+            let state = send(
+                tree,
+                TVM_GETITEMSTATE,
+                item as usize,
+                TVIS_EXPANDED as isize,
+            );
+            (key, state as usize & TVIS_EXPANDED != 0)
+        })
+        .collect();
+    with(|p| p.expanded = expanded);
+}
+
 /// Puts the last tree on screen, filtered by the search box.
 fn render() {
-    let (tree, search, old, shown_query) = with(|p| {
-        (
-            p.tree,
-            p.search,
-            std::mem::take(&mut p.items),
-            std::mem::take(&mut p.shown_query),
-        )
-    });
+    let (tree, search) = with(|p| (p.tree, p.search));
     if tree.is_null() {
         return;
     }
     let query = window_text(search).trim().to_string();
-    // The expanded nodes of the whole tree are kept until it shows again.
-    if shown_query.is_empty() {
-        let expanded: HashMap<String, bool> = old
-            .into_iter()
-            .map(|(key, item)| {
-                let state = send(
-                    tree,
-                    TVM_GETITEMSTATE,
-                    item as usize,
-                    TVIS_EXPANDED as isize,
-                );
-                (key, state as usize & TVIS_EXPANDED != 0)
-            })
-            .collect();
-        if !expanded.is_empty() {
-            with(|p| p.expanded = expanded);
-        }
-    }
+    capture_expanded();
     let (rows, leads, was_expanded, message) = with(|p| {
         let (rows, leads): (Vec<HierarchyRow>, Vec<bool>) = if query.is_empty() {
             (p.all.clone(), Vec::new())
@@ -451,7 +500,7 @@ fn context_menu(window: Hwnd, tree: Hwnd, point: Option<[i32; 2]>) {
         },
     }
     let row = row_of(tree, selected(tree));
-    let has_top = with(|p| p.top.is_some());
+    let has_top = with(|p| p.tops.contains_key(&p.project));
     let r = row.as_ref();
     let module = r.is_some_and(|r| r.module);
     let entries: [(usize, &str, bool); 9] = [
@@ -519,11 +568,15 @@ fn context_menu(window: Hwnd, tree: Hwnd, point: Option<[i32; 2]>) {
         (GO_ENTITY, Some(row)) => go(&row.entity),
         (GO_ARCHITECTURE, Some(row)) => go(&row.architecture),
         (SET_TOP, Some(row)) => {
-            with(|p| p.top = row.unit);
+            with(|p| {
+                if let Some(unit) = row.unit {
+                    p.tops.insert(p.project.clone(), unit);
+                }
+            });
             refresh();
         }
         (ALL_TOPS, _) => {
-            with(|p| p.top = None);
+            with(|p| p.tops.remove(&p.project));
             refresh();
         }
         (

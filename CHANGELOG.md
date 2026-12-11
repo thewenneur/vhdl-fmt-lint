@@ -9,6 +9,13 @@
   of the file. It takes a justification after `:` like `vfl-ignore`, and works with `//`
   and `/* */` in Verilog and `#` in vendor files.
 
+### Changed
+
+- Notepad++: the **Design hierarchy** panel is per project. It shows the project of the
+  file in front, names it in its title (`Design hierarchy - cpu_core`), and keeps each
+  project's top (**Set as top**) and expanded nodes when you switch between files of
+  different projects.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added

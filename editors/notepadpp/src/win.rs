@@ -661,6 +661,7 @@ const SB_GETTEXTW: u32 = WM_USER + 13;
 pub const NPPM_SETMENUITEMCHECK: u32 = NPPMSG + 40;
 pub const NPPM_DMMSHOW: u32 = NPPMSG + 30;
 pub const NPPM_DMMHIDE: u32 = NPPMSG + 31;
+pub const NPPM_DMMUPDATEDISPINFO: u32 = NPPMSG + 32;
 pub const NPPM_DMMREGASDCKDLG: u32 = NPPMSG + 33;
 pub const NPPM_DARKMODESUBCLASSANDTHEME: u32 = NPPMSG + 112;
 /// `NppDarkMode::dmfInit` and `dmfHandleChange`.
@@ -668,6 +669,8 @@ pub const DARK_MODE_INIT: usize = 0xB;
 pub const DARK_MODE_CHANGE: usize = 0xC;
 /// `DWS_DF_CONT_RIGHT`: docked on the right at first.
 pub const DOCK_RIGHT: u32 = 1 << 28;
+/// `DWS_ADDINFO`: the title shows `add_info` after the name.
+pub const DOCK_ADD_INFO: u32 = 0x4;
 /// The dock manager's notification that the user closed a panel.
 pub const DMN_CLOSE: u32 = 1050 + 1;
 pub const SCI_GRABFOCUS: u32 = 2400;
