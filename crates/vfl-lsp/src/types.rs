@@ -82,10 +82,22 @@ pub fn mark_text(analysis: &Analysis, mark: DeclId) -> String {
     }
 }
 
+/// A file of library `std` or `ieee`, bundled or the user's own copy.
+fn is_standard_library(analysis: &Analysis, file: FileId) -> bool {
+    analysis.files().get(file as usize).is_some_and(|f| {
+        f.builtin
+            || f.libraries
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case("std") || l.eq_ignore_ascii_case("ieee"))
+    })
+}
+
 /// What a type is, in a few lines of Markdown.
 pub fn type_summary(analysis: &Analysis, ty: DeclId) -> Option<String> {
     let decl = analysis.decl(ty)?;
     Some(match decl.type_def.as_deref()? {
+        // The literals of `std_ulogic`, `boolean`, `character`... are known by heart.
+        TypeDef::Enum(_) if is_standard_library(analysis, decl.file) => return None,
         TypeDef::Enum(literals) => {
             let mut shown: Vec<&str> = literals.iter().take(16).map(String::as_str).collect();
             if literals.len() > shown.len() {
