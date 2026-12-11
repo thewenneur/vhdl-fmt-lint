@@ -6,6 +6,14 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-11
+
+### Added
+
+- Published to the Visual Studio Marketplace, which updates it like any other extension. The
+  Marketplace build skips the extension's own GitHub update check; the release's `.vsix`
+  keeps it.
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed

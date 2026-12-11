@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-11
+
 ### Added
 
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
