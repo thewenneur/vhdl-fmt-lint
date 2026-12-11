@@ -4,6 +4,15 @@
 
 ### Added
 
+- Refactors that carry a change across the project so that it stays valid (code actions of
+  kind `refactor.rewrite.interface`, **Refactor at caret** in Notepad++). In an entity's
+  header: its components take its generic and port clauses, every instance drops the
+  associations of what is gone and associates what it must, positional maps are named when
+  the formals before them changed, and signals wired to a port whose type changed take its
+  new type. In a component: its instances follow it. In a subprogram's parameters: the other
+  declaration or body and every call follow. On a signal: **Remove signal everywhere**
+  removes it with its assignments and sensitivity list entries, leaving `open` in port maps.
+
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.

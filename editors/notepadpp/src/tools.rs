@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
 
-use vfl_lsp::editor::{FileEdits, Location, QuickFix, Use};
+use vfl_lsp::editor::{FileEdits, Location, QuickFix, Refactor, Use};
 use vfl_lsp::generate::Kind;
 
 use vfl_config::{Level, Preset, Style};
@@ -62,6 +62,8 @@ enum Action {
     /// Select a range of the buffer the list was shown in.
     Select(Range<usize>),
     Fix(QuickFix),
+    /// A refactor across the project.
+    Refactor(Refactor),
     /// Generate code from an entity, by qualified name.
     Generate(Kind, String),
     /// A line that goes nowhere, such as an instance of a vendor
@@ -153,6 +155,14 @@ pub(crate) fn list_selected(n: &ScNotification) {
                 return;
             }
             apply_fix(here, fix);
+        }
+        Action::Refactor(refactor) => {
+            let here = here();
+            if here.id != list.buffer || here.buffer.text != list.text.text {
+                tell("The file changed since the refactors were listed. Try again.");
+                return;
+            }
+            run_refactor(here, refactor);
         }
         Action::Generate(kind, entity) => generate_from(kind, &entity),
         Action::Nothing => {}
@@ -706,6 +716,16 @@ fn rename_to(here: Here, offset: usize, new: String) {
 
 fn apply_rename(here: &Here, old: &str, new: &str, files: Vec<FileEdits>) {
     let places: usize = files.iter().map(|f| f.edits.len()).sum();
+    let question = format!(
+        "Rename {old} to {new} in {places} places across {} files?",
+        files.len()
+    );
+    apply_files(here, &question, "renamed", files);
+}
+
+/// Applies `files` to the buffers of their files, asking `question` first
+/// when other files change.
+fn apply_files(here: &Here, question: &str, done: &str, files: Vec<FileEdits>) {
     let elsewhere = files
         .iter()
         .any(|f| here.path() != Some(f.path.as_path()) && here.path().is_some());
@@ -713,10 +733,9 @@ fn apply_rename(here: &Here, old: &str, new: &str, files: Vec<FileEdits>) {
         && !confirm(
             npp(),
             &format!(
-                "Rename {old} to {new} in {places} places across {} files?\n\n\
+                "{question}\n\n\
                  The other files are opened in Notepad++ and left unsaved, so you \
-                 can review and undo the change in each.",
-                files.len()
+                 can review and undo the change in each."
             ),
         )
     {
@@ -756,12 +775,57 @@ fn apply_rename(here: &Here, old: &str, new: &str, files: Vec<FileEdits>) {
         message_box(
             npp(),
             &format!(
-                "Not renamed in these files, which changed since they were analyzed:\n\n{}",
+                "Not {done} in these files, which changed since they were analyzed:\n\n{}",
                 names.join("\n")
             ),
             MB_ICONWARNING,
         );
     }
+}
+
+/// Lists the refactors offered at the caret: updating the components,
+/// instances or calls of the entity, component or subprogram there, or
+/// removing the signal declared there.
+pub(crate) fn refactor() {
+    here().ask(
+        Key::Command,
+        |engine, path, buffer, offset| engine.refactors(path, &buffer.text, offset),
+        |here, refactors| match refactors.as_slice() {
+            [] => tell(
+                "No refactor at the caret. Put it in an entity's header, a component, a \
+                 subprogram's parameters or a signal declaration.",
+            ),
+            [one] => {
+                let one = one.clone();
+                run_refactor(here, one);
+            }
+            _ => show_list(
+                &here,
+                refactors
+                    .into_iter()
+                    .map(|r| (r.title.clone(), Action::Refactor(r)))
+                    .collect(),
+            ),
+        },
+    );
+}
+
+fn run_refactor(here: Here, refactor: Refactor) {
+    let path = here.path().map(Path::to_owned);
+    let buffer = here.buffer.clone();
+    let title = refactor.title.clone();
+    request(
+        Some(Key::Command),
+        move |engine| engine.refactor(path.as_deref(), &buffer.text, &refactor),
+        move |files| match files {
+            Ok(files) => {
+                let places: usize = files.iter().map(|f| f.edits.len()).sum();
+                let question = format!("{title}: {places} changes across {} files?", files.len());
+                apply_files(&here, &question, "changed", files);
+            }
+            Err(why) => tell(&format!("{title}: {why}.")),
+        },
+    );
 }
 
 // Code generation.

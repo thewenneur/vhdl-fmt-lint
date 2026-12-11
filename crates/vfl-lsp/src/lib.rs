@@ -19,6 +19,7 @@ pub mod generate;
 mod handlers;
 mod hierarchy;
 mod inlay;
+pub mod interface;
 mod navigate;
 mod publish;
 mod refactor;
@@ -111,6 +112,7 @@ pub fn capabilities() -> ServerCapabilities {
                 CodeActionKind::new("source.fixAll.vfl"),
                 CodeActionKind::new(generate::TESTBENCH_KIND),
                 CodeActionKind::new(generate::FIXTURE_KIND),
+                CodeActionKind::new(interface::KIND),
                 CodeActionKind::new(settings::GENERATE_CONFIG_KIND),
             ]),
             resolve_provider: Some(true),

@@ -6,6 +6,11 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+### Added
+
+- The Refactor menu (Ctrl+Shift+R) offers to update every instance or call to an edited
+  entity, component or subprogram interface, and to remove a signal everywhere.
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed
