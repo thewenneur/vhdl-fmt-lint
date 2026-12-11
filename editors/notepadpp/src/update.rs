@@ -50,11 +50,14 @@ pub fn asset(version: &str) -> String {
     format!("vfl_npp-v{version}-{arch}.zip")
 }
 
-/// The SHA-256 that `checksums`, as `sha256sum` writes them, give `file`.
 fn sha256_hex(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
+/// The SHA-256 that `checksums`, as `sha256sum` writes them, give `file`.
 fn checksum_of<'a>(checksums: &'a str, file: &str) -> Option<&'a str> {
     checksums.lines().find_map(|line| {
         let (sum, name) = line.trim().split_once(char::is_whitespace)?;

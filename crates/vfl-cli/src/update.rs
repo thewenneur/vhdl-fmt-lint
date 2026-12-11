@@ -122,7 +122,12 @@ fn install(exe: &Path, version: &str, target: &str) -> Result<()> {
     let result = (|| {
         let archive = dir.join(&file);
         let data = curl(&["--fail", "--location", &format!("{base}/{file}")])?;
-        if !Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect::<String>().eq_ignore_ascii_case(expected) {
+        if !Sha256::digest(&data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+            .eq_ignore_ascii_case(expected)
+        {
             bail!("{file} does not match SHA256SUMS");
         }
         std::fs::write(&archive, data)?;
