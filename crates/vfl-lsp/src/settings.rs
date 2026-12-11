@@ -4,6 +4,8 @@
 //!
 //! An editor passes `vfl.toml` keys as `{ "config": { ... } }`, in
 //! `initializationOptions` or later in `workspace/didChangeConfiguration`.
+//! `extends` in it names a config file of the user's, outside the project,
+//! whose keys come under the others the editor sets.
 //! Each key they set wins over the config files, which give the others:
 //! the team's `vfl.toml` stays what the command line and CI check, and
 //! each user can change what they like in their own editor.
@@ -36,9 +38,12 @@ pub fn editor_config(settings: &Value) -> Option<Result<toml::Table, String>> {
         toml::Table::deserialize(config)
             .map_err(|e| e.to_string())
             .and_then(|table| {
-                Config::try_from(table.clone())
-                    .map(|_| table)
+                // `extends` names a config file of the user's: checked now,
+                // kept as a path so that each reload reads it again.
+                vfl_config::resolve_editor(&table)
                     .map_err(|e| e.to_string())
+                    .and_then(|keys| Config::try_from(keys).map_err(|e| e.to_string()))
+                    .map(|_| table)
             })
             .map_err(|e| format!("invalid editor settings: {}", e.trim())),
     )

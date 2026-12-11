@@ -129,22 +129,67 @@ pub fn load_for_dir_checked(dir: &Path, editor: &toml::Table) -> (Config, Vec<Fi
         }
     }
     chain.reverse();
+    // A broken file of the editor's is left out like a broken config file.
+    let editor = resolve_editor(editor).unwrap_or_else(|error| {
+        errors.push(FileError::new(
+            error,
+            &editor_file(editor).unwrap_or_default(),
+        ));
+        toml::Table::new()
+    });
     // Each file is valid on its own; what can still fail is a file one
     // of them extends.
-    match load_layered_with(&chain, editor) {
+    match load_layered_with(&chain, &editor) {
         Ok(config) => (config, errors),
         Err(error) => {
             if let Some(nearest) = chain.last() {
                 errors.push(FileError::new(error, nearest));
             }
-            (editor_only(editor), errors)
+            (editor_only(&editor), errors)
         }
     }
 }
 
 /// The config of the editor's settings alone, over the defaults.
 pub fn editor_only(editor: &toml::Table) -> Config {
-    Config::try_from(editor.clone()).unwrap_or_default()
+    resolve_editor(editor)
+        .ok()
+        .and_then(|table| Config::try_from(table).ok())
+        .unwrap_or_default()
+}
+
+/// The config file the editor's settings point to with `extends`: an
+/// absolute path, or one under the home directory (`~/`).
+pub fn editor_file(editor: &toml::Table) -> Option<PathBuf> {
+    let path = editor.get(EXTENDS_KEY)?.as_str()?;
+    Some(match path.strip_prefix("~/").or(path.strip_prefix("~\\")) {
+        Some(rest) => {
+            PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?)
+                .join(rest)
+        }
+        None => PathBuf::from(path),
+    })
+}
+
+/// The editor's settings as plain `vfl.toml` keys: the keys of the file
+/// their `extends` names (and of the files it extends), with the keys set
+/// in the settings themselves over them. Read again at each call, so an
+/// edit of the file applies at the next reload.
+pub fn resolve_editor(editor: &toml::Table) -> Result<toml::Table, ConfigError> {
+    if !editor.contains_key(EXTENDS_KEY) {
+        return Ok(editor.clone());
+    }
+    let Some(path) = editor_file(editor) else {
+        return Err(ConfigError::Invalid(Box::new(serde::de::Error::custom(
+            "`extends` in the editor's settings must be a path string",
+        ))));
+    };
+    let mut base = resolve_extends(&path, &mut Vec::new())?;
+    base.remove(ROOT_KEY);
+    let mut keys = editor.clone();
+    keys.remove(EXTENDS_KEY);
+    crate::merge_tables(&mut base, keys);
+    Ok(base)
 }
 
 /// Merges `files` in order (later files override earlier ones) and applies
@@ -160,7 +205,7 @@ pub fn load_layered_with(files: &[PathBuf], editor: &toml::Table) -> Result<Conf
         let table = resolve_extends(path, &mut Vec::new())?;
         crate::merge_tables(&mut merged, table);
     }
-    crate::merge_tables(&mut merged, editor.clone());
+    crate::merge_tables(&mut merged, resolve_editor(editor)?);
     merged.remove(ROOT_KEY);
     Config::try_from(merged).map_err(|e| ConfigError::Invalid(Box::new(e)))
 }
@@ -307,6 +352,51 @@ mod tests {
         assert_eq!(config.format.style, crate::Style::Compact);
         assert_eq!(config.format.indent, 2);
         assert_eq!(config.lint.preset, crate::Preset::None);
+    }
+
+    #[test]
+    fn editor_settings_can_point_to_a_file_outside_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(
+            &root.join("proj/vfl.toml"),
+            "root = true\n[format]\nindent = 2\nkeyword_case = \"upper\"\n",
+        );
+        write(&root.join("base.toml"), "[format]\nmax_width = 90\n");
+        let mine = root.join("mine/vfl.toml");
+        write(
+            &mine,
+            "root = true\nextends = \"../base.toml\"\n[format]\nindent = 3\n[lint]\npreset = \"strict\"\n",
+        );
+        let editor: toml::Table = format!(
+            "extends = {:?}\n[lint]\npreset = \"none\"\n",
+            mine.display().to_string()
+        )
+        .parse()
+        .unwrap();
+        assert_eq!(editor_file(&editor), Some(mine.clone()));
+        let config = load_for_dir_with(&root.join("proj"), &editor).unwrap();
+        // The file's keys win over the project's, the settings' over the file's.
+        assert_eq!(config.format.indent, 3);
+        assert_eq!(config.format.max_width, 90);
+        assert_eq!(config.format.keyword_case, Case::Upper);
+        assert_eq!(config.lint.preset, crate::Preset::None);
+        assert_eq!(editor_only(&editor).format.indent, 3);
+        // Read again each time: an edit applies at the next load.
+        write(&mine, "[format]\nindent = 5\n");
+        assert_eq!(
+            load_for_dir_with(&root.join("proj"), &editor)
+                .unwrap()
+                .format
+                .indent,
+            5
+        );
+        // A broken file is reported on itself and left out.
+        write(&mine, "[format\n");
+        let (config, errors) = load_for_dir_checked(&root.join("proj"), &editor);
+        assert_eq!(config.format.indent, 2);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, mine);
     }
 
     #[test]

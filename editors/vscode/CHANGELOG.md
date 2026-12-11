@@ -6,6 +6,11 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+### Added
+
+- `vfl.configFile`: a `vfl.toml` of your own, outside the project, with all your overrides
+  over the project's (absolute, `~/...`, or relative to the workspace folder).
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed
