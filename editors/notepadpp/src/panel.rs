@@ -18,6 +18,7 @@ use vfl_lsp::editor::Location;
 use vfl_lsp::generate::Kind;
 
 use crate::engine::HierarchyRow;
+use crate::icons::Icon;
 use crate::plugin::{current_buffer, guard, here, is_hdl, npp};
 use crate::win::*;
 use crate::worker::Key;
@@ -32,9 +33,15 @@ struct Panel {
     cmd_id: usize,
     /// The top set from the menu, as `library.name`.
     top: Option<String>,
-    /// The rows on screen, by the item's `lParam` - 1, with their key and
+    /// The row selected to follow the caret.
+    followed: Option<usize>,
+    /// The buffer and caret last seen.
+    caret: Option<(usize, usize)>,
+    /// The rows on screen, by the item's `lParam` - 1.
+    rows: Vec<HierarchyRow>,
+    /// Each row's key and tree item.
     /// tree item.
-    rows: Vec<(HierarchyRow, String, TreeItem)>,
+    items: Vec<(String, TreeItem)>,
 }
 
 thread_local! {
@@ -69,6 +76,70 @@ pub(crate) fn toggle(item: usize, cmd_id: usize) {
     }
 }
 
+/// How long the caret must rest before the tree follows it.
+const FOLLOW_DELAY_MS: u32 = 150;
+const FOLLOW_TIMER: usize = 1;
+
+/// The view was updated: if the caret moved and the panel is open, the
+/// tree follows it shortly.
+pub(crate) fn caret_moved(sci: Hwnd) {
+    let now = (current_buffer(), crate::plugin::caret(sci));
+    let (window, visible) = with(|p| {
+        let moved = p.caret != Some(now);
+        p.caret = Some(now);
+        (p.window, p.visible && moved)
+    });
+    if visible {
+        // SAFETY: a timer on our own window; setting it again restarts it.
+        unsafe { SetTimer(window, FOLLOW_TIMER, FOLLOW_DELAY_MS, None) };
+    }
+}
+
+/// Selects the node of the caret, expanding the nodes above it and
+/// scrolling to it: the instance whose statement holds the caret, else the
+/// entity or architecture it is in. Reads the rows on screen only, so it
+/// never asks the engine.
+fn follow() {
+    let here = here();
+    let Some(path) = here.path() else {
+        return;
+    };
+    let offset = here.offset();
+    let found = with(|p| {
+        let index = crate::engine::row_at(&p.rows, path, offset)?;
+        if p.followed == Some(index) {
+            return None;
+        }
+        let before = p.followed.replace(index).map(|i| p.items[i].1);
+        Some((p.tree, before, p.items[index].1))
+    });
+    if let Some((tree, before, item)) = found {
+        // Bold too: the selection of a tree without focus can be faint.
+        if let Some(before) = before {
+            set_bold(tree, before, false);
+        }
+        set_bold(tree, item, true);
+        send(tree, TVM_SELECTITEM, TVGN_CARET, item);
+        send(tree, TVM_ENSUREVISIBLE, 0, item);
+    }
+}
+
+fn set_bold(tree: Hwnd, item: TreeItem, bold: bool) {
+    let mut tv = TvItem {
+        mask: TVIF_STATE,
+        item,
+        state: if bold { TVIS_BOLD } else { 0 },
+        state_mask: TVIS_BOLD,
+        text: ptr::null_mut(),
+        text_max: 0,
+        image: 0,
+        selected_image: 0,
+        children: 0,
+        param: 0,
+    };
+    send(tree, TVM_SETITEMW, 0, &mut tv as *mut TvItem as isize);
+}
+
 fn create(item: usize, cmd_id: usize) {
     let (window, tree) = tree_window("vfl_npp_hierarchy", npp(), on_message);
     with(|p| {
@@ -101,6 +172,14 @@ fn create(item: usize, cmd_id: usize) {
         DARK_MODE_INIT,
         window as isize,
     );
+    let size = scaled(window, 16);
+    let pixels: Vec<u32> = Icon::ALL
+        .iter()
+        .flat_map(|&icon| crate::icons::pixels(icon, size))
+        .collect();
+    let images = image_list(size, Icon::ALL.len(), &pixels);
+    // The tree keeps the list for the life of Notepad++.
+    send(tree, TVM_SETIMAGELIST, 0, images as isize);
     set_visible(true);
     refresh();
 }
@@ -161,20 +240,22 @@ fn keys(rows: &[HierarchyRow]) -> Vec<String> {
         .collect()
 }
 
-fn insert(tree: Hwnd, parent: TreeItem, text: &str, param: isize) -> TreeItem {
+fn insert(tree: Hwnd, parent: TreeItem, text: &str, param: isize, icon: Option<Icon>) -> TreeItem {
+    // A message has no icon: an index past the list draws none.
+    let image = icon.map_or(Icon::ALL.len(), Icon::index) as i32;
     let mut text = wide(text);
     let mut insert = TvInsertStruct {
         parent,
         insert_after: TVI_LAST,
         item: TvItem {
-            mask: TVIF_TEXT | TVIF_PARAM,
+            mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
             item: 0,
             state: 0,
             state_mask: 0,
             text: text.as_mut_ptr(),
             text_max: 0,
-            image: 0,
-            selected_image: 0,
+            image,
+            selected_image: image,
             children: 0,
             param,
         },
@@ -188,13 +269,13 @@ fn insert(tree: Hwnd, parent: TreeItem, text: &str, param: isize) -> TreeItem {
 }
 
 fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
-    let (tree, old) = with(|p| (p.tree, std::mem::take(&mut p.rows)));
+    let (tree, old) = with(|p| (p.tree, std::mem::take(&mut p.items)));
     if tree.is_null() {
         return;
     }
     let was_expanded: HashMap<String, bool> = old
         .into_iter()
-        .map(|(_, key, item)| {
+        .map(|(key, item)| {
             let state = send(
                 tree,
                 TVM_GETITEMSTATE,
@@ -212,7 +293,7 @@ fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
     for (i, row) in rows.iter().enumerate() {
         parents.truncate(row.depth);
         let parent = parents.last().copied().unwrap_or(TVI_ROOT);
-        let item = insert(tree, parent, &row.label, i as isize + 1);
+        let item = insert(tree, parent, &row.label, i as isize + 1, Some(row.icon));
         parents.push(item);
         items.push(item);
     }
@@ -224,19 +305,17 @@ fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
     }
     if rows.is_empty() {
         let text = message.unwrap_or_else(|| "No entity or module in this project.".into());
-        insert(tree, TVI_ROOT, &text, 0);
+        insert(tree, TVI_ROOT, &text, 0, None);
     }
     send(tree, WM_SETREDRAW, 1, 0);
     // SAFETY: repainting our own window.
     unsafe { InvalidateRect(tree, ptr::null(), 1) };
     with(|p| {
-        p.rows = rows
-            .into_iter()
-            .zip(keys)
-            .zip(items)
-            .map(|((row, key), item)| (row, key, item))
-            .collect()
+        p.followed = None;
+        p.rows = rows;
+        p.items = keys.into_iter().zip(items).collect();
     });
+    follow();
 }
 
 /// The row of a tree item.
@@ -258,7 +337,7 @@ fn row_of(tree: Hwnd, item: TreeItem) -> Option<HierarchyRow> {
     };
     send(tree, TVM_GETITEMW, 0, &mut tv as *mut TvItem as isize);
     let index = usize::try_from(tv.param).ok()?.checked_sub(1)?;
-    with(|p| p.rows.get(index).map(|(row, _, _)| row.clone()))
+    with(|p| p.rows.get(index).cloned())
 }
 
 fn selected(tree: Hwnd) -> TreeItem {
@@ -392,6 +471,7 @@ fn context_menu(window: Hwnd, tree: Hwnd, point: Option<[i32; 2]>) {
             }),
         ) => crate::tools::generate_from(Kind::Testbench, &unit),
         (REFRESH, _) => refresh(),
+
         _ => {}
     }
 }
@@ -434,6 +514,12 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, msg: u32, wparam: usize, lparam
                     _ => {}
                 }
             }
+            return 0;
+        }
+        WM_TIMER if wparam == FOLLOW_TIMER => {
+            // SAFETY: stopping our own timer.
+            unsafe { KillTimer(hwnd, FOLLOW_TIMER) };
+            guard(follow);
             return 0;
         }
         WM_CONTEXTMENU => {

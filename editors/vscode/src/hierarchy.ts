@@ -34,6 +34,8 @@ export interface HierarchyNode {
   /** The scheme of a generate statement: `for i in 0 to 3`. */
   detail?: string;
   location?: Place;
+  /** The whole instantiation statement; the label of a Verilog instance. */
+  statementLocation?: Place;
   entityLocation?: Place;
   architectureLocation?: Place;
   unresolved?: boolean;
@@ -147,25 +149,49 @@ export function description(node: HierarchyNode): string {
   }
 }
 
-function icon(node: HierarchyNode): vscode.ThemeIcon {
-  if (node.unresolved) {
-    return new vscode.ThemeIcon("warning", new vscode.ThemeColor("list.warningForeground"));
-  }
+/**
+ * The codicon of a node. The Notepad++ panel draws a badge for each, see
+ * editors/notepadpp/src/icons.rs.
+ */
+export function iconId(node: HierarchyNode): string {
   switch (node.kind) {
     case "generate":
-      return new vscode.ThemeIcon("symbol-array");
+      return "symbol-array";
     case "block":
-      return new vscode.ThemeIcon("symbol-namespace");
-    case "entity":
-      return new vscode.ThemeIcon(node.testbench ? "beaker" : "symbol-class");
-    case "instance":
-      if (node.recursive) {
-        return new vscode.ThemeIcon("sync");
-      }
-      return new vscode.ThemeIcon(
-        node.unitKind === "component" ? "symbol-interface" : "symbol-module",
-      );
+      return "symbol-namespace";
   }
+  if (node.unresolved) {
+    return "warning";
+  }
+  if (node.recursive) {
+    return "sync";
+  }
+  if (node.truncated) {
+    return "ellipsis";
+  }
+  if (node.kind === "entity") {
+    if (node.testbench) {
+      return "beaker";
+    }
+    return node.unitKind === "module" ? "symbol-structure" : "symbol-class";
+  }
+  switch (node.unitKind) {
+    case "component":
+      return "symbol-interface";
+    case "configuration":
+      return "settings-gear";
+    case "module":
+      return "circuit-board";
+    default:
+      return "symbol-module";
+  }
+}
+
+function icon(node: HierarchyNode): vscode.ThemeIcon {
+  const id = iconId(node);
+  return id === "warning"
+    ? new vscode.ThemeIcon(id, new vscode.ThemeColor("list.warningForeground"))
+    : new vscode.ThemeIcon(id);
 }
 
 /** The context value menus match: `entity` or `module` when the node has one to open. */
@@ -177,6 +203,55 @@ export function contextValue(node: HierarchyNode): string {
     return "unit";
   }
   return node.unitKind === "module" ? "module" : "entity";
+}
+
+type Pos = { line: number; character: number };
+
+function before(a: Pos, b: Pos): boolean {
+  return a.line < b.line || (a.line === b.line && a.character <= b.character);
+}
+
+/**
+ * The node of a caret at `pos` in the file `uri`: the first instance whose
+ * statement holds it, else the first node of the entity or architecture of
+ * that file that starts nearest above the caret.
+ */
+export function nodeAt(roots: HierarchyNode[], uri: string, pos: Pos): HierarchyNode | undefined {
+  const all: HierarchyNode[] = [];
+  const walk = (nodes: HierarchyNode[]) => {
+    for (const node of nodes) {
+      all.push(node);
+      walk(node.children);
+    }
+  };
+  walk(roots);
+  const inFile = (p: Place | undefined) => (p && p.uri === uri ? p : undefined);
+  const holding = all.find((n) => {
+    const s = inFile(n.statementLocation);
+    return s !== undefined && before(s.range.start, pos) && before(pos, s.range.end);
+  });
+  if (holding) {
+    return holding;
+  }
+  const start = (n: HierarchyNode): Pos | undefined => {
+    let best: Pos | undefined;
+    for (const p of [inFile(n.architectureLocation), inFile(n.entityLocation)]) {
+      if (p && before(p.range.start, pos) && (!best || before(best, p.range.start))) {
+        best = p.range.start;
+      }
+    }
+    return best;
+  };
+  let found: HierarchyNode | undefined;
+  let foundAt: Pos | undefined;
+  for (const n of all) {
+    const at = start(n);
+    if (at && (!foundAt || (before(foundAt, at) && !before(at, foundAt)))) {
+      found = n;
+      foundAt = at;
+    }
+  }
+  return found;
 }
 
 export function toRange(place: Place): vscode.Range {
@@ -194,6 +269,8 @@ export class HierarchyProvider implements vscode.TreeDataProvider<HierarchyNode>
   message: string | undefined;
   /** Called with `message` after each fetch. */
   onMessage: ((message: string | undefined) => void) | undefined;
+  /** The parent of each node of the last answer, for `reveal`. */
+  private parents = new Map<HierarchyNode, HierarchyNode>();
 
   constructor(
     private readonly client: () => HierarchyClient | undefined,
@@ -207,6 +284,10 @@ export class HierarchyProvider implements vscode.TreeDataProvider<HierarchyNode>
 
   dispose(): void {
     this.changed.dispose();
+  }
+
+  getParent(node: HierarchyNode): HierarchyNode | undefined {
+    return this.parents.get(node);
   }
 
   async getChildren(node?: HierarchyNode): Promise<HierarchyNode[]> {
@@ -228,6 +309,16 @@ export class HierarchyProvider implements vscode.TreeDataProvider<HierarchyNode>
       try {
         tree = await client.sendRequest<Hierarchy>("vfl/hierarchy", this.params());
         assignIds(tree.roots);
+        this.parents.clear();
+        const link = (nodes: HierarchyNode[]) => {
+          for (const n of nodes) {
+            for (const c of n.children) {
+              this.parents.set(c, n);
+            }
+            link(n.children);
+          }
+        };
+        link(tree.roots);
         message = tree.message ?? (tree.roots.length === 0 ? "No entity or module in this project." : undefined);
         this.last = tree;
       } catch (err) {
@@ -340,8 +431,36 @@ export function registerHierarchy(client: () => HierarchyClient | undefined): vs
     treeDataProvider: provider,
     showCollapseAll: true,
   });
+  // The tree follows the caret: the node of the instance or unit it is
+  // in is selected, the nodes above it expanded, and the view scrolled to
+  // it. Only the last answer is searched, so the server is not asked.
+  let followed: HierarchyNode | undefined;
+  let followTimer: ReturnType<typeof setTimeout> | undefined;
+  const follow = () => {
+    const editor = vscode.window.activeTextEditor;
+    const tree = provider.last;
+    if (!view.visible || !editor || !tree) {
+      return;
+    }
+    const node = nodeAt(tree.roots, editor.document.uri.toString(), editor.selection.active);
+    if (node && node !== followed) {
+      followed = node;
+      void view.reveal(node, { select: true, focus: false }).then(undefined, () => undefined);
+    }
+  };
+  const followSoon = () => {
+    if (followTimer) {
+      clearTimeout(followTimer);
+    }
+    followTimer = setTimeout(() => {
+      followTimer = undefined;
+      follow();
+    }, 150);
+  };
   provider.onMessage = (message) => {
     view.message = message;
+    followed = undefined;
+    followSoon();
   };
   void vscode.commands.executeCommand("setContext", "vfl.active", true);
 
@@ -369,9 +488,15 @@ export function registerHierarchy(client: () => HierarchyClient | undefined): vs
     view,
     provider,
     { dispose: () => timer && clearTimeout(timer) },
+    { dispose: () => followTimer && clearTimeout(followTimer) },
+    vscode.window.onDidChangeTextEditorSelection(followSoon),
+    vscode.window.onDidChangeActiveTextEditor(followSoon),
     view.onDidChangeVisibility((e) => {
       if (e.visible && stale) {
         refreshSoon(0);
+      } else if (e.visible) {
+        followed = undefined;
+        followSoon();
       }
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {

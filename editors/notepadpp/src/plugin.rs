@@ -750,6 +750,7 @@ fn on_notification(n: &ScNotification) {
         SCN_UPDATEUI if n.nmhdr.hwnd_from == current_scintilla().0 => {
             paint_visible_names(n.nmhdr.hwnd_from);
             tools::caret_moved(n.nmhdr.hwnd_from);
+            crate::panel::caret_moved(n.nmhdr.hwnd_from);
             if with(|s| s.tip.get()) == Tip::Parameters {
                 let sci = n.nmhdr.hwnd_from;
                 if send(sci, SCI_CALLTIPACTIVE, 0, 0) == 0 {

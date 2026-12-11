@@ -114,6 +114,10 @@ pub struct Node<P> {
     /// The instance's (or statement's) label; a top's entity name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<P>,
+    /// The whole instantiation statement, to find the instance at a
+    /// caret; the label for a Verilog instance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_location: Option<P>,
     /// The name of the entity (or module) declaration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entity_location: Option<P>,
@@ -153,6 +157,7 @@ impl<P> Node<P> {
             architecture: self.architecture,
             detail: self.detail,
             location: self.location.and_then(&mut *f),
+            statement_location: self.statement_location.and_then(&mut *f),
             entity_location: self.entity_location.and_then(&mut *f),
             architecture_location: self.architecture_location.and_then(&mut *f),
             unresolved: self.unresolved,
@@ -332,6 +337,8 @@ enum Item {
 struct Instance {
     label: String,
     label_range: Option<TextRange>,
+    /// The whole statement.
+    range: Option<TextRange>,
     /// The name as written, without its library.
     written: String,
     written_library: Option<String>,
@@ -544,6 +551,7 @@ impl<'a> Builder<'a> {
             let item = Item::Instance(Instance {
                 label: instance.name.clone(),
                 label_range: own.then_some(instance.name_range),
+                range: own.then_some(instance.name_range),
                 written: instance.module.clone(),
                 written_library: None,
                 unit_kind: match target {
@@ -668,6 +676,7 @@ impl<'a> Builder<'a> {
         Instance {
             label,
             label_range,
+            range: Some(node.text_range()),
             written,
             written_library,
             unit_kind,
@@ -733,6 +742,7 @@ impl<'a> Builder<'a> {
             architecture: None,
             detail: None,
             location: None,
+            statement_location: None,
             entity_location: None,
             architecture_location: None,
             unresolved: false,
@@ -825,6 +835,7 @@ impl<'a> Builder<'a> {
                     let mut node = self.blank(NodeKind::Instance, i.label.clone());
                     node.unit_kind = Some(i.unit_kind);
                     node.location = i.label_range.map(|r| (file, r));
+                    node.statement_location = i.range.map(|r| (file, r));
                     match i.entity {
                         Some(entity) => {
                             self.fill(&mut node, entity, i.architecture.as_deref(), stack);

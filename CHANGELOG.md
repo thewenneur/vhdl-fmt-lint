@@ -9,7 +9,13 @@
   goes to the entity (module) or architecture, sets the node as the top (**Show all tops**
   goes back), generates its testbench, or refreshes. It is only asked for while open: on
   opening, after a save and when another HDL file comes to the front, on the plugin's
-  background thread.
+  background thread. Each kind of node has its own icon.
+- The design hierarchy follows the caret, in VS Code and Notepad++: while the view is open,
+  the instance whose statement holds the caret (else the entity or architecture it is in)
+  is selected, the nodes above it expanded and the view scrolled to it. `vfl/hierarchy`
+  nodes carry a `statementLocation` for this.
+- VS Code: the Design Hierarchy view has icons for top Verilog modules, configuration and
+  module instances and nodes left unexpanded, as Notepad++ does.
 
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build

@@ -776,6 +776,8 @@ pub struct HierarchyRow {
     pub label: String,
     /// Where double-clicking goes: the instance, else the entity.
     pub place: Option<Location>,
+    /// The whole instantiation statement.
+    pub statement: Option<Location>,
     pub entity: Option<Location>,
     pub architecture: Option<Location>,
     /// The entity or module as `library.name`, when it was found: to set
@@ -783,6 +785,54 @@ pub struct HierarchyRow {
     pub unit: Option<String>,
     /// A Verilog module rather than an entity.
     pub module: bool,
+    pub icon: crate::icons::Icon,
+}
+
+/// The row of the caret at `offset` of the file at `path`: the first
+/// instance whose statement holds it, else the first node of the entity or
+/// architecture of that file, the nearest above the caret.
+pub fn row_at(rows: &[HierarchyRow], path: &Path, offset: usize) -> Option<usize> {
+    fn in_file<'a>(l: &'a Option<Location>, path: &Path) -> Option<&'a Location> {
+        l.as_ref().filter(|l| l.path == path)
+    }
+    if let Some(i) = rows.iter().position(|r| {
+        in_file(&r.statement, path)
+            .is_some_and(|l| l.range.start <= offset && offset <= l.range.end)
+    }) {
+        return Some(i);
+    }
+    // The unit whose declaration starts last before the caret.
+    let start = |r: &HierarchyRow| {
+        [&r.architecture, &r.entity]
+            .into_iter()
+            .filter_map(|l| in_file(l, path))
+            .map(|l| l.range.start)
+            .filter(|&s| s <= offset)
+            .max()
+    };
+    let best = rows.iter().filter_map(start).max()?;
+    rows.iter().position(|r| start(r) == Some(best))
+}
+
+fn icon(node: &Node<Location>) -> crate::icons::Icon {
+    use crate::icons::Icon;
+    let module = node.unit_kind == Some(UnitKind::Module);
+    match node.kind {
+        NodeKind::Generate => Icon::Generate,
+        NodeKind::Block => Icon::Block,
+        _ if node.unresolved => Icon::NotFound,
+        _ if node.recursive => Icon::Recursive,
+        _ if node.truncated => Icon::Truncated,
+        NodeKind::Entity if node.testbench => Icon::Testbench,
+        NodeKind::Entity if module => Icon::TopModule,
+        NodeKind::Entity => Icon::TopEntity,
+        NodeKind::Instance => match node.unit_kind {
+            Some(UnitKind::Component) => Icon::ComponentInstance,
+            Some(UnitKind::Configuration) => Icon::ConfigurationInstance,
+            Some(UnitKind::Module) => Icon::ModuleInstance,
+            _ => Icon::EntityInstance,
+        },
+    }
 }
 
 /// The design hierarchy as rows, in tree order.
@@ -832,10 +882,12 @@ pub fn hierarchy_rows(tree: &Hierarchy<Location>) -> Vec<HierarchyRow> {
                     .location
                     .clone()
                     .or_else(|| node.entity_location.clone()),
+                statement: node.statement_location.clone(),
                 entity: node.entity_location.clone(),
                 architecture: node.architecture_location.clone(),
                 unit,
                 module: node.unit_kind == Some(UnitKind::Module),
+                icon: icon(node),
             });
             walk(&node.children, depth + 1, out);
         }
@@ -1322,6 +1374,7 @@ endmodule
             .collect();
         assert_eq!(lines, [(0, "top", true), (1, "u : sub", true)]);
         assert_eq!(rows[1].unit.as_deref(), Some("work.sub"));
+        assert_eq!(rows[1].icon, crate::icons::Icon::ModuleInstance);
 
         // The commands for VHDL only find nothing.
         for o in 0..text.len() {
@@ -1856,6 +1909,26 @@ end architecture;
         assert_eq!(leaf_row.entity.as_ref().unwrap().path, leaf);
         assert_eq!(leaf_row.architecture.as_ref().unwrap().line, 3);
         assert!(rows[3].unit.is_none() && rows[3].entity.is_none());
+        use crate::icons::Icon;
+        let icons: Vec<Icon> = rows.iter().map(|r| r.icon).collect();
+        assert_eq!(
+            icons,
+            [
+                Icon::Testbench,
+                Icon::Generate,
+                Icon::EntityInstance,
+                Icon::NotFound
+            ]
+        );
+        // Focus on the caret: in the instance's statement, else the unit
+        // of the file.
+        let in_leaf = at(&text, "entity work.leaf");
+        assert_eq!(row_at(&rows, &top, in_leaf), Some(2));
+        let in_gone = at(&text, "work.gone");
+        assert_eq!(row_at(&rows, &top, in_gone), Some(3));
+        assert_eq!(row_at(&rows, &top, at(&text, "n <= width")), Some(0));
+        assert_eq!(row_at(&rows, &leaf, 40), Some(2));
+        assert_eq!(row_at(&rows, Path::new("/elsewhere.vhd"), 0), None);
         // From a top.
         let tree = engine.hierarchy(Some(&top), &text, Some("work.leaf".into()));
         let rows = hierarchy_rows(&tree);
