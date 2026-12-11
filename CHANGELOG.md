@@ -20,12 +20,6 @@
   `LCELL`, `GLOBAL`, `DFF`, `dffeas`...) and `altera_lnsim` (`altera_pll`,
   `altera_syncram`, `altera_mult_add`).
 
-### Fixed
-
-- A vendor library that is only named (`library altera_mf; use altera_mf.all;`, as in
-  Quartus's generated IP files) loads its bundled declarations, instead of a
-  `sema/unknown-library` note.
-
 ### Changed
 
 - Notepad++: the **Design hierarchy** panel is per project. It shows the project of the
@@ -34,6 +28,12 @@
   different projects.
 - Hover no longer lists the values of `std` and `ieee` enumerations (`std_ulogic`,
   `boolean`, `bit`, `character`...). Enumerations of the design still show theirs.
+
+### Fixed
+
+- A vendor library that is only named (`library altera_mf; use altera_mf.all;`, as in
+  Quartus's generated IP files) loads its bundled declarations, instead of a
+  `sema/unknown-library` note.
 
 ## [0.21.2] - 2026-12-11
 
