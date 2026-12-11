@@ -60,6 +60,7 @@ pub fn needs_analysis(method: &str) -> bool {
             | "textDocument/rangeFormatting"
             | "textDocument/onTypeFormatting"
             | "textDocument/foldingRange"
+            | "textDocument/willSaveWaitUntil"
     )
 }
 
@@ -79,6 +80,7 @@ pub fn request(world: &mut World, method: &str, params: Value) -> Result<Value, 
         "textDocument/rename" => json(rename(world, parse(params)?)?),
         "textDocument/completion" => json(completion(world, parse(params)?)),
         "textDocument/codeAction" => json(code_actions(world, parse(params)?)),
+        "textDocument/willSaveWaitUntil" => json(crate::header::will_save(world, parse(params)?)),
         "textDocument/signatureHelp" => json(crate::types::signature_help(world, parse(params)?)),
         "textDocument/semanticTokens/full" => json(crate::semantic::full(world, parse(params)?)),
         "textDocument/semanticTokens/full/delta" => {
@@ -96,6 +98,8 @@ pub fn request(world: &mut World, method: &str, params: Value) -> Result<Value, 
                 json(resolve_interface(world, action, interface).map_err(Error::Failed)?)
             } else if let Ok(fixture) = serde_json::from_value(data.clone()) {
                 json(resolve_fixture(world, action, fixture).map_err(Error::Failed)?)
+            } else if let Ok(header) = serde_json::from_value(data.clone()) {
+                json(crate::header::resolve(world, action, header).map_err(Error::Failed)?)
             } else if let Ok(config) = serde_json::from_value(data) {
                 json(crate::settings::resolve(world, action, config).map_err(Error::Failed)?)
             } else {

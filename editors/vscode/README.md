@@ -182,6 +182,10 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   is set there, else in the user settings.
 - `vfl: Toggle Format on Save` does the same for `vfl.format.onSave`.
 - `vfl: Show Language Server Output`.
+- `vfl: Insert or Update File Header` writes the header of `[header]` in `vfl.toml` at the
+  top of the file, with its git history, or brings the header there up to date (also
+  under **Source Action...**). Git runs only then, or on each save with
+  `update_on_save = true` under `[header]`.
 - `vfl: Insert Entity Instantiation...`, `vfl: Insert Component Instantiation...` and
   `vfl: Insert Component Declaration...` ask for an entity or a Verilog module of the
   project and insert the code at the cursor. The instantiation is written in the language

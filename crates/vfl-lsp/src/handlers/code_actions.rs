@@ -128,6 +128,9 @@ pub(super) fn code_actions(
             }));
         }
     }
+    if wants(&CodeActionKind::new(crate::header::HEADER_KIND)) {
+        out.extend(crate::header::code_actions(world, &uri));
+    }
     if wants(&CodeActionKind::new(crate::settings::GENERATE_CONFIG_KIND)) {
         out.extend(crate::settings::code_actions(world));
     }

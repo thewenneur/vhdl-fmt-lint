@@ -17,6 +17,7 @@ pub mod editor;
 pub mod format;
 pub mod generate;
 mod handlers;
+pub mod header;
 mod hierarchy;
 mod inlay;
 pub mod interface;
@@ -65,8 +66,14 @@ pub fn handle(
 
 pub fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
-        text_document_sync: Some(TextDocumentSyncCapability::Kind(
-            TextDocumentSyncKind::INCREMENTAL,
+        // Saves wait for the file header of `[header] update_on_save`.
+        text_document_sync: Some(TextDocumentSyncCapability::Options(
+            lsp_types::TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(TextDocumentSyncKind::INCREMENTAL),
+                will_save_wait_until: Some(true),
+                ..Default::default()
+            },
         )),
         document_formatting_provider: Some(OneOf::Left(true)),
         document_range_formatting_provider: Some(OneOf::Left(true)),
@@ -114,6 +121,7 @@ pub fn capabilities() -> ServerCapabilities {
                 CodeActionKind::new(generate::FIXTURE_KIND),
                 CodeActionKind::new(interface::KIND),
                 CodeActionKind::new(settings::GENERATE_CONFIG_KIND),
+                CodeActionKind::new(header::HEADER_KIND),
             ]),
             resolve_provider: Some(true),
             ..Default::default()

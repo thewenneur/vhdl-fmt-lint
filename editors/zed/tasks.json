@@ -24,6 +24,14 @@
     "hide": "on_success"
   },
   {
+    "label": "vfl: update file header",
+    "command": "vfl",
+    "args": ["header", "$ZED_FILE"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "reveal": "no_focus",
+    "hide": "on_success"
+  },
+  {
     "label": "vfl: lint project",
     "command": "vfl",
     "args": ["lint"],

@@ -108,6 +108,7 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("My Verilog mode (over vfl.toml)...", Some(cmd_verilog_mode)),
     ("", None),
     ("Refactor at caret", Some(cmd_refactor)),
+    ("Insert or update file header", Some(cmd_update_header)),
 ];
 
 // The entries are those of `menu::NAMES`, in its order, which keeps the
@@ -696,6 +697,9 @@ fn on_notification(n: &ScNotification) {
         NPPN_FILEBEFORESAVE if from_npp => {
             let id = n.nmhdr.id_from;
             let settings = with(|s| s.settings.get());
+            if id == current_buffer() && is_hdl(id) {
+                header_on_save(id);
+            }
             if settings.format_on_save && id == current_buffer() && is_hdl(id) {
                 let (sci, _) = current_scintilla();
                 let len = send(sci, SCI_GETLENGTH, 0, 0).max(0) as usize;
@@ -895,6 +899,10 @@ extern "C" fn cmd_generate_fixtures() {
 
 extern "C" fn cmd_refactor() {
     guard(tools::refactor);
+}
+
+extern "C" fn cmd_update_header() {
+    guard(tools::update_header);
 }
 
 extern "C" fn cmd_hierarchy() {
@@ -1287,6 +1295,21 @@ pub(crate) enum Trigger {
     Command,
     /// Re-show problems after a settings change, silently.
     Refresh,
+}
+
+/// Brings the file header up to date before a save, with `[header]
+/// update_on_save`.
+fn header_on_save(id: usize) {
+    let (sci, _) = current_scintilla();
+    let path = buffer_path(id);
+    let buffer = read_buffer(sci);
+    let result = with(|s| match s.formatter.try_borrow_mut() {
+        Ok(mut engine) => engine.header_on_save(path.as_deref(), &buffer.text),
+        Err(_) => None,
+    });
+    if let Some(new) = result {
+        replace_text(sci, &buffer, &new);
+    }
 }
 
 fn format_current(trigger: Trigger) {

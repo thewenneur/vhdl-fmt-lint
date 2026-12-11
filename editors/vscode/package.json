@@ -1445,6 +1445,12 @@
         "enablement": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
       },
       {
+        "command": "vfl.updateHeader",
+        "title": "Insert or Update File Header",
+        "category": "vfl",
+        "enablement": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
+      },
+      {
         "command": "vfl.generateFixtures",
         "title": "Generate Fixture Values for Selected Declarations",
         "category": "vfl",
@@ -1552,6 +1558,10 @@
       "commandPalette": [
         {
           "command": "vfl.fixAll",
+          "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
+        },
+        {
+          "command": "vfl.updateHeader",
           "when": "editorLangId =~ /^(vhdl|verilog|systemverilog)$/"
         },
         {

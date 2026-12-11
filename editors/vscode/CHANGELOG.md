@@ -19,6 +19,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 - Published to the Visual Studio Marketplace, which updates it like any other extension. The
   Marketplace build skips the extension's own GitHub update check; the release's `.vsix`
   keeps it.
+- `vfl: Insert or Update File Header` (also a source action): the `[header]` template of
+  `vfl.toml`, with the file's git history one commit per line.
 
 ## [0.20.2] - 2026-12-10
 
