@@ -6,6 +6,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-11
+
 ### Added
 
 - The Refactor menu (Ctrl+Shift+R) offers to update every instance or call to an edited
@@ -14,6 +16,9 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
   VHDL, Verilog and SystemVerilog files as you save them, rewriting only the changed lines.
 - `vfl.configFile`: a `vfl.toml` of your own, outside the project, with all your overrides
   over the project's (absolute, `~/...`, or relative to the workspace folder).
+- Published to the Visual Studio Marketplace, which updates it like any other extension. The
+  Marketplace build skips the extension's own GitHub update check; the release's `.vsix`
+  keeps it.
 - `vfl: Insert or Update File Header` (also a source action): the `[header]` template of
   `vfl.toml`, with the file's git history one commit per line.
 

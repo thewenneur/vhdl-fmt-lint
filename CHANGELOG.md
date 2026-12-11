@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-11
+
 ### Added
 
 - Notepad++: **Show design hierarchy** opens a docked **Design hierarchy** panel, a tree like
@@ -48,6 +50,11 @@
   the waivers zone. `update_on_save = true` updates it as the file is saved (VS Code and LSP
   clients with `willSaveWaitUntil`, Notepad++; Zed through `code_actions_on_format`). Git
   runs only on request or save, never while typing.
+
+### Changed
+
+- Dependencies updated: all Cargo lockfiles, rustc-hash 2, similar 3, sha2 0.11,
+  vscode-languageclient 12, TypeScript 7, esbuild 0.28, and the GitHub Actions used by CI.
 
 ## [0.20.2] - 2026-12-10
 
