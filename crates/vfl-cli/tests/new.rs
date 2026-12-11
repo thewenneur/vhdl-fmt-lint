@@ -268,4 +268,15 @@ fn component_package_and_package_body() {
         "{body:?}"
     );
     assert!(!vfl(dir.path(), &["new", "body", "nope"]).status.success());
+
+    // `[generate] components_package_name` names it.
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        "[generate]\ncomponents_package_name = \"{library}_comp_pkg\"\n",
+    )
+    .unwrap();
+    let out = vfl(dir.path(), &["new", "package", "work"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("package work_comp_pkg is\n"), "{text}");
 }

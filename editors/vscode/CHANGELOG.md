@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-11
+
+### Added
+
+- `[generate] package_name` and `components_package_name` in the `vfl.toml` schema; **Move to package** finds the entity's existing package under other names.
+
 ## [0.21.1] - 2026-12-11
 
 ### Added

@@ -370,7 +370,7 @@ library, for `body` a package.
 | `instance` | An entity instantiation (`u_e : entity work.e port map (...)`), printed. For a module, a Verilog instantiation with every parameter and port connected by name (`m #(.W(W)) u_m (.clk(clk), ...);`). |
 | `component` | A component declaration, printed. |
 | `component-instance` | A component instantiation (`u_e : e port map (...)`), printed. |
-| `package` (`pkg`) | A package declaring a component for every entity with ports of a library, after their library and use clauses, printed. `ENTITY` is the library: `vfl new package lib` names the package `lib_components`, `vfl new package lib.parts` names it `parts`. Run it again with `-o parts.vhd --force` to bring it up to date. |
+| `package` (`pkg`) | A package declaring a component for every entity with ports of a library, after their library and use clauses, printed. `ENTITY` is the library: `vfl new package lib` names the package `lib_components` (`[generate] components_package_name`), `vfl new package lib.parts` names it `parts`. Run it again with `-o parts.vhd --force` to bring it up to date. |
 | `body` | A package body with a stub for every subprogram, deferred constant and protected type a package declares, printed. `ENTITY` is the package. A function's stub returns `[generate] placeholder`, else a value of its return type. |
 
 | Option | |

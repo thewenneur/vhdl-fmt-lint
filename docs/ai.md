@@ -90,7 +90,7 @@ Run them from the project directory. They need no network and change no file.
 | Verilog naming conventions | `[lint.rules]` `"naming/module" = { case = "snake" }`, `"naming/parameter" = { case = "upper" }`, `"naming/task" = { prefix = "do_" }` |
 | `begin` on its own line, `else` after `end` | `[format.verilog]` `begin`, `else` |
 | Honour `// verilator lint_off` comments | `[verilog]` `verilator_pragmas = true` |
-| Testbench names, clock period, placeholder for values to fill in | `[generate]` `testbench_name`, `clock_period`, `placeholder`, ... |
+| Testbench names, clock period, placeholder for values to fill in | `[generate]` `testbench_name`, `clock_period`, `placeholder`, `package_name`, `components_package_name`, ... |
 | Documentation output | `[doc]` `out_dir`, `format`, `title`; `[doc.diagrams]` to pick diagrams |
 | Share one config across repositories | `extends = "../shared/vfl.toml"` at the top |
 

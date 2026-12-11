@@ -21,7 +21,7 @@ pub enum Kind {
     /// A component instantiation (`u_e : e port map (...)`).
     ComponentInstance,
     /// A package of component declarations, one for every entity with
-    /// ports of a library: `vfl new package lib` (named `lib_components`)
+    /// ports of a library: `vfl new package lib` (named by `[generate] components_package_name`, `lib_components` by default)
     /// or `vfl new package lib.name`.
     #[value(alias = "pkg")]
     Package,
@@ -177,14 +177,14 @@ fn output_of(options: &Options) -> Option<PathBuf> {
 
 /// `vfl new package lib[.name]`.
 fn package(options: &Options, project: &Project, sources: &[Source]) -> Result<()> {
+    let config = vfl_config::load_for_dir(&project.root.dir)?;
     let (library, name) = match options.entity.split_once('.') {
         Some((library, name)) => (library.to_owned(), name.to_owned()),
         None => (
             options.entity.clone(),
-            format!("{}_components", options.entity),
+            (config.generate.components_package_name).replace("{library}", &options.entity),
         ),
     };
-    let config = vfl_config::load_for_dir(&project.root.dir)?;
     let text = vfl_gen::component_package(&name, &library, sources, &config)?;
     let like = sources.first().map_or(Path::new(""), |s| s.path);
     write(options, output_of(options), &text, project, like)

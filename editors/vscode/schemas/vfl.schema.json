@@ -7523,6 +7523,16 @@
           "description": "Text inserted where a value must be chosen by hand (the actuals of a generated instance, the stimulus of a testbench, the associations and default values of quick fixes), instead of a guess such as `open`, the formal's name or `'0'`. Empty: the guess. A name declared nowhere, such as `TODO`, keeps the code from compiling until each one is replaced.",
           "type": "string",
           "default": ""
+},
+        "package_name": {
+          "description": "Name of the package \"Move to package\" fills (created when the library has none). `{entity}` is replaced by the entity name.",
+          "type": "string",
+          "default": "{entity}_pkg"
+        },
+        "components_package_name": {
+          "description": "Name of the package of a library's components (`vfl new package lib`). `{library}` is replaced by the library name.",
+          "type": "string",
+          "default": "{library}_components"
         }
       },
       "additionalProperties": false
