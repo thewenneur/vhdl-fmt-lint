@@ -63,7 +63,7 @@ function load() {
   return m.exports;
 }
 
-const { HierarchyProvider, assignIds, topItems } = load();
+const { HierarchyProvider, assignIds, topItems, nodeAt, iconId } = load();
 
 const place = (file, line, character) => ({
   uri: `file:///project/${file}`,
@@ -302,4 +302,56 @@ test("refreshing asks the view for the whole tree again", () => {
   provider.onDidChangeTreeData((e) => fired.push(e));
   provider.refresh();
   assert.deepEqual(fired, [undefined]);
+});
+
+test("each kind of node has its own icon, as in Notepad++", () => {
+  const node = (fields) => ({ kind: "instance", label: "u", children: [], ...fields });
+  const ids = [
+    node({ kind: "entity", unitKind: "entity" }),
+    node({ kind: "entity", unitKind: "entity", testbench: true }),
+    node({ kind: "entity", unitKind: "module" }),
+    node({ unitKind: "entity" }),
+    node({ unitKind: "component" }),
+    node({ unitKind: "configuration" }),
+    node({ unitKind: "module" }),
+    node({ kind: "generate" }),
+    node({ kind: "block" }),
+    node({ unitKind: "entity", unresolved: true }),
+    node({ unitKind: "entity", recursive: true }),
+    node({ unitKind: "entity", truncated: true }),
+  ].map(iconId);
+  assert.equal(new Set(ids).size, ids.length, ids.join());
+  assert.equal(ids[6], "circuit-board");
+});
+
+test("finds the node of the caret, with its parents for reveal", async () => {
+  const tree = answer();
+  const dut = tree.roots[0].children[0];
+  const fifo = dut.children[0].children[0];
+  dut.statementLocation = {
+    uri: "file:///project/tb/tb_uart.vhd",
+    range: { start: { line: 21, character: 2 }, end: { line: 30, character: 4 } },
+  };
+  dut.architectureLocation = place("rtl/uart.vhd", 20, 16);
+  fifo.statementLocation = {
+    uri: "file:///project/rtl/uart.vhd",
+    range: { start: { line: 41, character: 4 }, end: { line: 44, character: 10 } },
+  };
+  const tb = "file:///project/tb/tb_uart.vhd";
+  const uart = "file:///project/rtl/uart.vhd";
+  // In an instance statement.
+  assert.equal(nodeAt(tree.roots, tb, { line: 25, character: 0 }), dut);
+  assert.equal(nodeAt(tree.roots, uart, { line: 43, character: 0 }), fifo);
+  // Elsewhere in a file: the unit it declares, nearest above.
+  assert.equal(nodeAt(tree.roots, tb, { line: 40, character: 0 }), tree.roots[0]);
+  assert.equal(nodeAt(tree.roots, uart, { line: 30, character: 0 }), dut);
+  assert.equal(nodeAt(tree.roots, uart, { line: 0, character: 0 }), undefined);
+  assert.equal(nodeAt(tree.roots, "file:///project/other.vhd", { line: 3, character: 0 }), undefined);
+
+  const provider = new HierarchyProvider(() => fakeClient(tree));
+  const [root] = await provider.getChildren();
+  const fetched = root.children[0];
+  assert.equal(provider.getParent(fetched), root);
+  assert.equal(provider.getParent(fetched.children[0].children[0]), fetched.children[0]);
+  assert.equal(provider.getParent(root), undefined);
 });

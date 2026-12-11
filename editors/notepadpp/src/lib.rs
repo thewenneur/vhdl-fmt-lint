@@ -7,6 +7,7 @@
 
 pub mod docs;
 pub mod engine;
+pub mod icons;
 pub mod menu;
 pub mod overrides;
 pub mod parity;
@@ -14,6 +15,8 @@ pub mod trace;
 pub mod update;
 pub mod worker;
 
+#[cfg(windows)]
+mod panel;
 #[cfg(windows)]
 mod plugin;
 #[cfg(windows)]

@@ -4,6 +4,18 @@
 
 ### Added
 
+- Notepad++: **Show design hierarchy** opens a docked **Design hierarchy** panel, a tree like
+  VS Code's view instead of a list. Double-click goes to the instance; the right-click menu
+  goes to the entity (module) or architecture, sets the node as the top (**Show all tops**
+  goes back), generates its testbench, or refreshes. It is only asked for while open: on
+  opening, after a save and when another HDL file comes to the front, on the plugin's
+  background thread. Each kind of node has its own icon.
+- The design hierarchy follows the caret, in VS Code and Notepad++: while the view is open,
+  the instance whose statement holds the caret (else the entity or architecture it is in)
+  is selected, the nodes above it expanded and the view scrolled to it. `vfl/hierarchy`
+  nodes carry a `statementLocation` for this.
+- VS Code: the Design Hierarchy view has icons for top Verilog modules, configuration and
+  module instances and nodes left unexpanded, as Notepad++ does.
 - Refactors that carry a change across the project so that it stays valid (code actions of
   kind `refactor.rewrite.interface`, **Refactor at caret** in Notepad++). In an entity's
   header: its components take its generic and port clauses, every instance drops the

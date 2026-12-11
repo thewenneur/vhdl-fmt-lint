@@ -162,6 +162,7 @@ const ASSIST: usize = item("Code assistance");
 const HIGHLIGHT: usize = item("Highlight uses");
 const NAME_COLORS: usize = item("Color names by meaning");
 const AUTO_UPDATE: usize = item("Update automatically");
+const HIERARCHY: usize = item("Show design hierarchy");
 
 /// How long typing must pause before the buffer is linted again, unless
 /// `lint_delay_ms` under `[lsp]` in `vfl.toml` says otherwise.
@@ -687,7 +688,9 @@ fn on_notification(n: &ScNotification) {
             rescan(false);
             lint_current(Trigger::Auto);
             tools::schedule_highlight();
+            crate::panel::file_changed(current_buffer());
         }
+        NPPN_DARKMODECHANGED if from_npp => crate::panel::dark_mode_changed(),
         // Coming back to Notepad++, maybe after changing files elsewhere.
         SCN_FOCUSIN if n.nmhdr.hwnd_from == current_scintilla().0 => rescan(true),
         NPPN_FILEBEFORESAVE if from_npp => {
@@ -722,6 +725,7 @@ fn on_notification(n: &ScNotification) {
             if id == current_buffer() {
                 lint_current(Trigger::Auto);
             }
+            crate::panel::file_changed(id);
         }
         NPPN_FILEBEFORECLOSE if from_npp => {
             let id = n.nmhdr.id_from;
@@ -748,6 +752,7 @@ fn on_notification(n: &ScNotification) {
         SCN_UPDATEUI if n.nmhdr.hwnd_from == current_scintilla().0 => {
             paint_visible_names(n.nmhdr.hwnd_from);
             tools::caret_moved(n.nmhdr.hwnd_from);
+            crate::panel::caret_moved(n.nmhdr.hwnd_from);
             if with(|s| s.tip.get()) == Tip::Parameters {
                 let sci = n.nmhdr.hwnd_from;
                 if send(sci, SCI_CALLTIPACTIVE, 0, 0) == 0 {
@@ -893,7 +898,7 @@ extern "C" fn cmd_refactor() {
 }
 
 extern "C" fn cmd_hierarchy() {
-    guard(tools::design_hierarchy);
+    guard(|| crate::panel::toggle(HIERARCHY, cmd_id(HIERARCHY)));
 }
 
 extern "C" fn cmd_generate_config() {
