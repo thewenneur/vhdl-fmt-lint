@@ -155,6 +155,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         e.affectsConfiguration("vfl.lint.preset") ||
         e.affectsConfiguration("vfl.verilog") ||
         e.affectsConfiguration("vfl.config") ||
+        e.affectsConfiguration("vfl.configFile") ||
         e.affectsConfiguration("vfl.format") ||
         e.affectsConfiguration("vfl.inlayHints")
       ) {
@@ -390,6 +391,12 @@ function editorSettings(): {
     }
     table[path[path.length - 1]] = value;
   };
+  // A file of the user's under all that: the server reads it, at each reload.
+  const file = settings.get<string>("configFile", "").trim();
+  if (file) {
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    config.extends = path.isAbsolute(file) || file.startsWith("~") || !folder ? file : path.join(folder, file);
+  }
   const preset = settings.get<string>("lint.preset", "");
   if (preset) {
     put(["lint", "preset"], preset);

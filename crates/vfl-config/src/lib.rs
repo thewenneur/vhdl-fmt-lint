@@ -16,8 +16,8 @@ use vfl_syntax::Standard;
 mod layering;
 
 pub use layering::{
-    FileError, check_file, config_chain, editor_only, find_config, load_for_dir,
-    load_for_dir_checked, load_for_dir_with, load_layered, load_layered_with,
+    FileError, check_file, config_chain, editor_file, editor_only, find_config, load_for_dir,
+    load_for_dir_checked, load_for_dir_with, load_layered, load_layered_with, resolve_editor,
 };
 
 /// File names recognised as configuration, in priority order.

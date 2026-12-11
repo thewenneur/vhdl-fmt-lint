@@ -519,6 +519,12 @@
           "scope": "window",
           "markdownDescription": "Your own `vfl.toml` keys, over the project's: any key, as in `vfl.toml` but in JSON, such as `{ \"lint\": { \"rules\": { \"style/line-length\": { \"level\": \"warn\", \"max\": 100 } } } }`. The settings `vfl.lint.preset`, `vfl.verilog.*` and `vfl.format.*` win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`. An invalid value is reported, and your settings stay as they were."
         },
+        "vfl.configFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "A `vfl.toml` of your own, outside the project, whose keys go over the project's: the same keys as `vfl.toml`, read again when it changes. An absolute path, `~/` for your home folder, or a path relative to the workspace folder. `vfl.config` and the settings of single keys win over it. Only this editor uses it: the command line, CI and git hooks keep checking `vfl.toml`."
+        },
         "vfl.format.style": {
           "type": "string",
           "enum": [

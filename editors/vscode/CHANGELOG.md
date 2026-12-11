@@ -10,6 +10,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ### Added
 
+- `vfl.configFile`: a `vfl.toml` of your own, outside the project, with all your overrides
+  over the project's (absolute, `~/...`, or relative to the workspace folder).
 - Published to the Visual Studio Marketplace, which updates it like any other extension. The
   Marketplace build skips the extension's own GitHub update check; the release's `.vsix`
   keeps it.

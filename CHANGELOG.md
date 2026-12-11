@@ -6,6 +6,11 @@
 
 ### Added
 
+- Editor settings can point to a `vfl.toml` of your own, outside the project, holding all
+  your overrides: `vfl.configFile` in VS Code, `extends = "..."` in Notepad++'s
+  `vfl_npp.toml`, `"extends"` under `config` in Zed and other LSP clients. Its keys go over
+  the project's `vfl.toml`, the single-key editor settings over it, and an edit of it applies
+  at once (the server asks the editor to watch it).
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.
