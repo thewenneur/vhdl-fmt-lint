@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-11
+
 ### Added
 
 - `[generate] package_name` (`"{entity}_pkg"`) names the package **Move to package**
