@@ -218,6 +218,12 @@ the line above; `on_type = false` under `[format]` in `vfl.toml` turns it off fo
   which reads the project's `vfl.toml`: `vfl.verilog.*` and the other settings of the editor
   over `vfl.toml` do not apply to them.
 
+- `vfl: Search Hierarchy...` (the search button of the **Design Hierarchy** view) filters the
+  tree as you type: it keeps the nodes whose label, entity, architecture or generate scheme
+  holds the text (case ignored), with the nodes above them expanded and the nodes below them.
+  The search stays, shown beside the view's title, until `vfl: Clear Hierarchy Search` (the
+  button next to it) or an empty search; it filters the last tree, so the server is not asked.
+
 - `vfl: Select Hierarchy Top...` (the target button of the **Design Hierarchy** view) lists
   the entities and Verilog modules of the project, the tops first, and keeps the one picked in the workspace's
   `vfl.hierarchy.top`; **Automatic** clears it. `vfl: Refresh Hierarchy` asks the server

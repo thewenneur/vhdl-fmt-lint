@@ -349,6 +349,12 @@ VHDL instance that binds to it with its own instances under it, and a Verilog in
 a VHDL entity is expanded with the entity's architecture. Named generate blocks group the
 instances inside them.
 
+Both editors can search the tree: VS Code's **Search Hierarchy...** button and the search box at
+the top of the Notepad++ panel keep, as you type, the nodes whose text holds what is typed (case
+ignored: instance label, entity, architecture, generate scheme), with the nodes above them
+expanded and the nodes below them. The search filters the last tree, without asking for it again;
+an empty search shows the whole tree, with the nodes you had expanded.
+
 In VS Code, the title bar of the view picks the top (**Select Hierarchy Top...**: a
 quick pick of the entities and modules, the tops first) and refreshes it. The top is kept in the
 workspace's `vfl.hierarchy.top` setting (`name` or `library.name`; empty for every top),

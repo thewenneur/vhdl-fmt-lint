@@ -6,7 +6,9 @@
 //! the front. A hidden panel costs nothing. Double-click (or Enter) goes to
 //! the instance; the right-click menu goes to the entity or architecture,
 //! sets the node as the top, or generates a testbench for it. Nodes keep
-//! their expanded state across refreshes.
+//! their expanded state across refreshes. The search box above the tree
+//! keeps the nodes whose text holds what is typed, with the nodes above
+//! and below them; it filters the last tree, so it never asks the engine.
 
 #![allow(unsafe_code)]
 
@@ -26,6 +28,7 @@ use crate::worker::Key;
 #[derive(Default)]
 struct Panel {
     window: Hwnd,
+    search: Hwnd,
     tree: Hwnd,
     visible: bool,
     /// The menu entry that shows the panel.
@@ -37,16 +40,24 @@ struct Panel {
     followed: Option<usize>,
     /// The buffer and caret last seen.
     caret: Option<(usize, usize)>,
+    /// The last tree from the engine, and why it is empty.
+    all: Vec<HierarchyRow>,
+    message: Option<String>,
+    /// The search the tree on screen shows; empty for the whole tree.
+    shown_query: String,
+    /// Whether each node of the whole tree was expanded, by key, kept
+    /// while a search shows part of it.
+    expanded: HashMap<String, bool>,
     /// The rows on screen, by the item's `lParam` - 1.
     rows: Vec<HierarchyRow>,
     /// Each row's key and tree item.
-    /// tree item.
     items: Vec<(String, TreeItem)>,
 }
 
 thread_local! {
     static PANEL: RefCell<Panel> = RefCell::new(Panel {
         window: ptr::null_mut(),
+        search: ptr::null_mut(),
         tree: ptr::null_mut(),
         ..Panel::default()
     });
@@ -79,6 +90,10 @@ pub(crate) fn toggle(item: usize, cmd_id: usize) {
 /// How long the caret must rest before the tree follows it.
 const FOLLOW_DELAY_MS: u32 = 150;
 const FOLLOW_TIMER: usize = 1;
+/// How long typing in the search box must pause before the tree is
+/// filtered.
+const SEARCH_DELAY_MS: u32 = 150;
+const SEARCH_TIMER: usize = 2;
 
 /// The view was updated: if the caret moved and the panel is open, the
 /// tree follows it shortly.
@@ -141,9 +156,10 @@ fn set_bold(tree: Hwnd, item: TreeItem, bold: bool) {
 }
 
 fn create(item: usize, cmd_id: usize) {
-    let (window, tree) = tree_window("vfl_npp_hierarchy", npp(), on_message);
+    let (window, search, tree) = tree_window("vfl_npp_hierarchy", npp(), on_message);
     with(|p| {
         p.window = window;
+        p.search = search;
         p.tree = tree;
         p.item = item;
         p.cmd_id = cmd_id;
@@ -268,23 +284,63 @@ fn insert(tree: Hwnd, parent: TreeItem, text: &str, param: isize, icon: Option<I
     )
 }
 
+/// A new tree from the engine.
 fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
-    let (tree, old) = with(|p| (p.tree, std::mem::take(&mut p.items)));
+    with(|p| {
+        p.all = rows;
+        p.message = message;
+    });
+    render();
+}
+
+/// Puts the last tree on screen, filtered by the search box.
+fn render() {
+    let (tree, search, old, shown_query) = with(|p| {
+        (
+            p.tree,
+            p.search,
+            std::mem::take(&mut p.items),
+            std::mem::take(&mut p.shown_query),
+        )
+    });
     if tree.is_null() {
         return;
     }
-    let was_expanded: HashMap<String, bool> = old
-        .into_iter()
-        .map(|(key, item)| {
-            let state = send(
-                tree,
-                TVM_GETITEMSTATE,
-                item as usize,
-                TVIS_EXPANDED as isize,
-            );
-            (key, state as usize & TVIS_EXPANDED != 0)
-        })
-        .collect();
+    let query = window_text(search).trim().to_string();
+    // The expanded nodes of the whole tree are kept until it shows again.
+    if shown_query.is_empty() {
+        let expanded: HashMap<String, bool> = old
+            .into_iter()
+            .map(|(key, item)| {
+                let state = send(
+                    tree,
+                    TVM_GETITEMSTATE,
+                    item as usize,
+                    TVIS_EXPANDED as isize,
+                );
+                (key, state as usize & TVIS_EXPANDED != 0)
+            })
+            .collect();
+        if !expanded.is_empty() {
+            with(|p| p.expanded = expanded);
+        }
+    }
+    let (rows, leads, was_expanded, message) = with(|p| {
+        let (rows, leads): (Vec<HierarchyRow>, Vec<bool>) = if query.is_empty() {
+            (p.all.clone(), Vec::new())
+        } else {
+            crate::engine::search_rows(&p.all, &query)
+                .into_iter()
+                .map(|(i, lead)| (p.all[i].clone(), lead))
+                .unzip()
+        };
+        let message = if query.is_empty() || p.all.is_empty() {
+            p.message.clone()
+        } else {
+            Some(format!("Nothing matches \"{query}\"."))
+        };
+        (rows, leads, p.expanded.clone(), message)
+    });
     send(tree, WM_SETREDRAW, 0, 0);
     send(tree, TVM_DELETEITEM, 0, TVI_ROOT);
     let keys = keys(&rows);
@@ -297,9 +353,14 @@ fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
         parents.push(item);
         items.push(item);
     }
-    // Expanded after the children are in; new nodes show the first level.
-    for ((row, key), &item) in rows.iter().zip(&keys).zip(&items) {
-        if *was_expanded.get(key).unwrap_or(&(row.depth == 0)) {
+    // Expanded after the children are in; new nodes show the first level,
+    // and a search the nodes above its matches.
+    for (i, ((row, key), &item)) in rows.iter().zip(&keys).zip(&items).enumerate() {
+        let expand = match leads.get(i) {
+            Some(&lead) => lead,
+            None => *was_expanded.get(key).unwrap_or(&(row.depth == 0)),
+        };
+        if expand {
             send(tree, TVM_EXPAND, TVE_EXPAND, item);
         }
     }
@@ -312,6 +373,7 @@ fn show(rows: Vec<HierarchyRow>, message: Option<String>) {
     unsafe { InvalidateRect(tree, ptr::null(), 1) };
     with(|p| {
         p.followed = None;
+        p.shown_query = query;
         p.rows = rows;
         p.items = keys.into_iter().zip(items).collect();
     });
@@ -479,10 +541,25 @@ fn context_menu(window: Hwnd, tree: Hwnd, point: Option<[i32; 2]>) {
 unsafe extern "system" fn on_message(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
     match msg {
         WM_SIZE => {
-            let tree = with(|p| p.tree);
+            let (search, tree) = with(|p| (p.search, p.tree));
             let (width, height) = ((lparam & 0xFFFF) as i32, ((lparam >> 16) & 0xFFFF) as i32);
-            // SAFETY: resizing our own tree.
-            unsafe { MoveWindow(tree, 0, 0, width, height, 1) };
+            let top = scaled(hwnd, 22) as i32;
+            // SAFETY: placing our own search box and tree.
+            unsafe {
+                MoveWindow(search, 0, 0, width, top, 1);
+                MoveWindow(tree, 0, top, width, (height - top).max(0), 1);
+            }
+            return 0;
+        }
+        WM_COMMAND if wparam >> 16 == EN_CHANGE => {
+            // SAFETY: a timer on our own window; setting it again restarts it.
+            unsafe { SetTimer(hwnd, SEARCH_TIMER, SEARCH_DELAY_MS, None) };
+            return 0;
+        }
+        WM_TIMER if wparam == SEARCH_TIMER => {
+            // SAFETY: stopping our own timer.
+            unsafe { KillTimer(hwnd, SEARCH_TIMER) };
+            guard(render);
             return 0;
         }
         WM_NOTIFY if lparam != 0 => {

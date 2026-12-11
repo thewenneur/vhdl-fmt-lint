@@ -952,6 +952,39 @@ pub fn hierarchy_rows(tree: &Hierarchy<Location>) -> Vec<HierarchyRow> {
     out
 }
 
+/// The rows a search for `query` keeps, by index, case ignored: the rows
+/// whose label holds it, with the rows above them and the rows below them.
+/// The flag is set on the rows above a match, to show them expanded.
+pub fn search_rows(rows: &[HierarchyRow], query: &str) -> Vec<(usize, bool)> {
+    let query = query.to_lowercase();
+    let mut keep = vec![false; rows.len()];
+    let mut lead = vec![false; rows.len()];
+    let mut above: Vec<usize> = Vec::new();
+    // The depth of the match the rows are below.
+    let mut under: Option<usize> = None;
+    for (i, row) in rows.iter().enumerate() {
+        above.truncate(row.depth);
+        if under.is_some_and(|d| row.depth <= d) {
+            under = None;
+        }
+        if row.label.to_lowercase().contains(&query) {
+            keep[i] = true;
+            under.get_or_insert(row.depth);
+            for &a in &above {
+                keep[a] = true;
+                lead[a] = true;
+            }
+        } else if under.is_some() {
+            keep[i] = true;
+        }
+        above.push(i);
+    }
+    (0..rows.len())
+        .filter(|&i| keep[i])
+        .map(|i| (i, lead[i]))
+        .collect()
+}
+
 /// Completions for Scintilla's list: unique labels ignoring case, sorted,
 /// without labels that cannot be typed as they are.
 pub fn completion_list(completions: &Completions) -> Vec<&Completion> {
@@ -1955,6 +1988,22 @@ end architecture;
                 (1, "u_gone : gone  [not found]"),
             ]
         );
+        // A search keeps the matches, the rows above them, expanded, and
+        // the rows below them.
+        assert_eq!(
+            search_rows(&rows, "LEAF"),
+            [(0, true), (1, true), (2, false)]
+        );
+        assert_eq!(
+            search_rows(&rows, "gen"),
+            [(0, true), (1, false), (2, false)]
+        );
+        assert_eq!(
+            search_rows(&rows, "rtl)"),
+            [(0, true), (1, true), (2, false)]
+        );
+        assert!(search_rows(&rows, "nothing").is_empty());
+        assert_eq!(search_rows(&rows, "").len(), rows.len());
         let place = rows[2].place.as_ref().unwrap();
         assert_eq!((place.path.as_path(), place.line), (top.as_path(), 10));
         assert_eq!(&text[place.range.clone()], "u_leaf");

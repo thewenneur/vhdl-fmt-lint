@@ -282,6 +282,47 @@ test("says why the tree is empty", async () => {
   assert.equal(provider.message, "vfl: internal error");
 });
 
+test("a search keeps the matches, the nodes above them and below them, without asking again", async () => {
+  const client = fakeClient(answer());
+  const provider = new HierarchyProvider(() => client);
+  const messages = [];
+  provider.onMessage = (m) => messages.push(m);
+  await provider.getChildren();
+  provider.search(" FIFO ");
+  const [root] = await provider.getChildren();
+  assert.equal(client.calls.length, 1);
+  const [dut] = await provider.getChildren(root);
+  // u_gone is not kept, nor its own generate's siblings that miss.
+  const kept = await provider.getChildren(dut);
+  assert.deepEqual(kept.map((n) => n.label), ["gen"]);
+  const fifos = await provider.getChildren(kept[0]);
+  assert.equal(fifos.length, 2);
+  const dutItem = provider.getTreeItem(dut);
+  assert.equal(dutItem.collapsibleState, vscode.TreeItemCollapsibleState.Expanded);
+  assert.match(dutItem.id, /\?FIFO$/);
+  // Matched in the description: no highlight in the label.
+  provider.search("component");
+  await provider.getChildren();
+  assert.equal(provider.getTreeItem(fifos[0]).label, "u_fifo");
+  assert.deepEqual(await provider.getChildren(kept[0]), [fifos[0]]);
+  provider.search("u_f");
+  await provider.getChildren();
+  assert.deepEqual(provider.getTreeItem(fifos[0]).label, { label: "u_fifo", highlights: [[0, 3]] });
+  // The whole of a match is kept, expandable.
+  provider.search("dut");
+  await provider.getChildren();
+  assert.equal((await provider.getChildren(dut)).length, 2);
+  assert.equal(provider.getTreeItem(dut).collapsibleState, vscode.TreeItemCollapsibleState.Collapsed);
+  provider.search("nothing");
+  assert.deepEqual(await provider.getChildren(), []);
+  assert.equal(messages.at(-1), 'Nothing matches "nothing".');
+  provider.search("");
+  assert.equal((await provider.getChildren()).length, 1);
+  assert.equal(messages.at(-1), undefined);
+  assert.equal(provider.getTreeItem(dut).id, "/entity:tb_uart/instance:dut");
+  assert.equal(client.calls.length, 1);
+});
+
 test("lists automatic, then the tops, then the other entities to pick a top from", () => {
   const items = topItems(answer().entities, "work.fifo");
   assert.deepEqual(
