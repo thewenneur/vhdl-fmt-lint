@@ -66,6 +66,15 @@ sets wins over the config files, which give every other key: an editor that sets
 style from the editor sets the keys of that style, and the keys the config files set
 themselves stay.
 
+The editor settings can also point to a `vfl.toml` of your own, outside any project, that
+holds all your overrides: `vfl.configFile` in VS Code, `extends = "..."` in `vfl_npp.toml`
+in Notepad++, `"extends"` under `config` in Zed and other LSP clients. Its keys go over the
+project's, and the keys the editor sets one by one go over it. It is a full `vfl.toml`,
+`extends` of its own included, and it is read again when it changes (an error in it shows
+on the file, and the editor goes on without it). The path is absolute or starts with `~/`
+for your home folder; VS Code also takes it relative to the workspace folder, Notepad++
+relative to its `plugins\Config` folder.
+
 Only the editors read these settings. `vfl fmt`, `vfl lint` and `vfl check` on the command
 line, and so CI and git hooks, use the config files alone. The editors' **Generate project
 config** command writes the settings in effect to `vfl.toml`, with every key at its default

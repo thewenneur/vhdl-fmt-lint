@@ -77,9 +77,13 @@ pub fn spawn(root: PathBuf, settings: toml::Table, server: mpsc::Sender<Message>
 /// its root now: an invalid config file is left out, as the server does.
 fn list(root: &Path, settings: &toml::Table) -> Listing {
     let (config, _) = vfl_config::load_for_dir_checked(root, settings);
+    // shortcut: the settings are those of the start, so a config file the
+    // editor's settings extend later is not polled; pass the settings in
+    // a shared cell if an editor without file watchers needs it.
     vfl_project::collect_watched(root, &config)
         .unwrap_or_default()
         .into_iter()
+        .chain(vfl_config::editor_file(settings))
         .filter_map(|path| {
             let meta = std::fs::metadata(&path).ok()?;
             Some((path, (meta.modified().ok(), meta.len())))

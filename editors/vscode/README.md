@@ -136,6 +136,7 @@ from the release of the extension's version).
 | `vfl.format.<key>` | not set | Your own value of each `[format]` key of `vfl.toml`, over the project's: `vfl.format.keyword_case`, `vfl.format.align.assignment`, `vfl.format.declaration_case.signal`, `vfl.format.blank_lines.before_begin` (a number or `{ "min": 0, "max": 1 }`), ... Search `vfl.format` in the Settings editor for all of them. |
 | `vfl.verilog.mode` | `""` (not set) | Your own `mode` of `[verilog]`, over the project's `vfl.toml`: `off`, `names` or `full`. With `full`, Verilog and SystemVerilog files get everything without a `vfl.toml` that says so. |
 | `vfl.verilog.include_dirs`, `vfl.verilog.defines` | not set | Your own `` `include `` directories (relative to the project root) and macros (`"NAME"` or `"NAME=value"`), over the project's `[verilog]` keys. |
+| `vfl.configFile` | `""` (not set) | A `vfl.toml` of your own, outside the project, with all your overrides: absolute, `~/...`, or relative to the workspace folder. Its keys go over the project's, read again when it changes; `vfl.config` and the settings above win over it. |
 | `vfl.config` | `{}` | Any other `vfl.toml` key of your own, over the project's, as JSON: `{ "lint": { "rules": { "style/line-length": { "level": "warn", "max": 100 } } } }`. The settings above win over it. |
 | `vfl.format.onType` | `false` | Format the line you just finished as you type (`;` or Enter). |
 | `vfl.inlayHints.ports`, `.generics`, `.parameters` | `true` | Inlay hints with the formal name before positional port map, generic map and call actuals. |

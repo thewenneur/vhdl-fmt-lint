@@ -3,6 +3,8 @@
 //! and **My format settings (over vfl.toml)...** edits key by key, with
 //! `[verilog]` `mode` for **My Verilog mode (over vfl.toml)...**.
 
+use std::path::Path;
+
 use vfl_config::Config;
 
 /// The name of the file, in Notepad++'s plugin config folder.
@@ -12,6 +14,10 @@ pub const FILE_NAME: &str = "vfl_npp.toml";
 pub const TEMPLATE: &str = "\
 # Your own vfl settings, over each project's vfl.toml: the keys here win,
 # vfl.toml gives the others. Any vfl.toml key works, for example:
+#
+# # A vfl.toml of yours outside the projects, under the keys below
+# # (relative to this folder, or absolute):
+# extends = \"C:/Users/me/vfl.toml\"
 #
 # [lint]
 # preset = \"strict\"
@@ -195,16 +201,30 @@ pub fn apply(
 
 /// Reads the file's text: the table, once checked against the schema.
 pub fn parse(text: &str) -> Result<toml::Table, String> {
-    let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    parse_in(Path::new(""), text)
+}
+
+/// Like [`parse`], for the file in the folder `dir`: a relative `extends`
+/// is made absolute from it.
+pub fn parse_in(dir: &Path, text: &str) -> Result<toml::Table, String> {
+    let mut table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    if let Some(toml::Value::String(path)) = table.get_mut("extends")
+        && !path.starts_with('~')
+    {
+        *path = dir.join(&*path).to_string_lossy().into_owned();
+    }
     check(&table)?;
     Ok(table)
 }
 
-/// Whether `table` is a valid set of `vfl.toml` keys.
+/// Whether `table` is a valid set of `vfl.toml` keys, the keys of the file
+/// its `extends` names included.
 pub fn check(table: &toml::Table) -> Result<(), String> {
-    Config::try_from(table.clone())
+    vfl_config::resolve_editor(table)
+        .map_err(|e| e.to_string())
+        .and_then(|keys| Config::try_from(keys).map_err(|e| e.to_string()))
         .map(drop)
-        .map_err(|e| e.to_string().trim().to_owned())
+        .map_err(|e| e.trim().to_owned())
 }
 
 /// The file's text for `table`.
@@ -335,6 +355,14 @@ mod tests {
         assert!(parse("[format]\nkeyword_case = \"sideways\"\n").is_err());
         assert!(parse("[format]\nno_such_key = 1\n").is_err());
         assert!(parse(TEMPLATE).unwrap().is_empty());
+        // A file of the user's to extend, relative to the folder.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mine.toml"), "[format]\nindent = 3\n").unwrap();
+        let table = parse_in(dir.path(), "extends = \"mine.toml\"\n").unwrap();
+        let file = vfl_config::editor_file(&table).unwrap();
+        assert_eq!(file, dir.path().join("mine.toml"));
+        assert_eq!(vfl_config::editor_only(&table).format.indent, 3);
+        assert!(parse_in(dir.path(), "extends = \"missing.toml\"\n").is_err());
         assert_eq!(text(&toml::Table::new()), TEMPLATE);
     }
 }
