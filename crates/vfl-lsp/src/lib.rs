@@ -22,6 +22,7 @@ mod hierarchy;
 mod inlay;
 pub mod interface;
 mod navigate;
+mod package;
 mod publish;
 mod refactor;
 mod semantic;

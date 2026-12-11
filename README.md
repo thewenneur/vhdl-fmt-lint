@@ -184,6 +184,8 @@ vfl schema block top   # draw one diagram: block, fsm, dataflow, combinational, 
 vfl new tb counter     # write counter_tb.vhd, a testbench for entity counter
 vfl new instance counter     # print an instantiation (also: component, component-instance)
 vfl new component fifo       # the same from a Verilog module; --lang verilog|sv writes Verilog
+vfl new package work   # print a package of components for every entity of library work
+vfl new body util      # print a package body with a stub for every subprogram of package util
 vfl lsp                # language server over stdio
 ```
 

@@ -369,3 +369,125 @@ fn placeholder_replaces_guessed_values() {
     assert!(tb.contains("q     => q"), "{tb}");
     assert!(tb.contains("constant WIDTH : natural  := 8;"), "{tb}");
 }
+
+const PACKAGE: &str = "\
+library ieee;
+use ieee.std_logic_1164.all;
+package p is
+  constant c : integer;
+  type pt is protected
+    procedure inc(n : natural := 1);
+    impure function get return integer;
+  end protected pt;
+  function f(a : std_logic_vector; b : integer) return std_logic_vector;
+  procedure q(signal s : out std_logic);
+  function g return boolean;
+end package p;
+package body p is
+  function g return boolean is
+  begin
+    return true;
+  end function;
+end package body p;
+";
+
+fn package_units(text: &str) -> (SyntaxNode, SyntaxNode) {
+    let root = parse(text, Standard::Vhdl2008).syntax();
+    let find = |kind| root.descendants().find(|n| n.kind() == kind).unwrap();
+    let (decl, body) = (
+        find(SyntaxKind::PACKAGE_DECL),
+        find(SyntaxKind::PACKAGE_BODY),
+    );
+    (decl, body)
+}
+
+#[test]
+fn body_stubs_complete_what_the_body_lacks() {
+    let (decl, body) = package_units(PACKAGE);
+    let defined = body_defines([&body]);
+    assert_eq!(defined, ["s:g"]);
+    let stubs = body_stubs(&decl, &defined, &legacy()).unwrap();
+    assert_eq!(
+        stubs,
+        "  constant c : integer := 0;
+
+  type pt is protected body
+    procedure inc(n : natural := 1) is
+    begin
+      -- TODO: implement inc
+      null;
+    end procedure inc;
+    impure function get return integer is
+    begin
+      -- TODO: implement get
+      return 0;
+    end function get;
+  end protected body pt;
+
+  function f(a : std_logic_vector; b : integer) return std_logic_vector is
+  begin
+    -- TODO: implement f
+    return (others => '0');
+  end function f;
+
+  procedure q(signal s : out std_logic) is
+  begin
+    -- TODO: implement q
+    null;
+  end procedure q;
+"
+    );
+    // A complete body needs nothing.
+    let all = ["s:f", "s:q", "s:g", "c:c", "p:pt"].map(String::from);
+    assert_eq!(body_stubs(&decl, &all, &legacy()).unwrap(), "");
+    assert!(needs_body(&decl));
+}
+
+#[test]
+fn package_body_has_a_stub_for_everything() {
+    let (decl, _) = package_units(PACKAGE);
+    let body = package_body(&decl, &legacy()).unwrap();
+    assert!(body.starts_with("package body p is\n"), "{body}");
+    assert!(body.ends_with("end package body p;\n"), "{body}");
+    assert!(body.contains("function g return boolean is"), "{body}");
+    // What it generates parses.
+    assert!(
+        parse(&body, Standard::Vhdl2008).errors().is_empty(),
+        "{body}"
+    );
+}
+
+#[test]
+fn component_package_declares_every_entity_with_ports() {
+    let tb = "entity counter_tb is end;";
+    let other = "library ieee;\nuse ieee.std_logic_1164.all;\nentity adder is port (a, b : in std_logic; s : out std_logic); end;";
+    let roots: Vec<SyntaxNode> = [COUNTER, tb, other]
+        .iter()
+        .map(|t| parse(t, Standard::Vhdl2008).syntax())
+        .collect();
+    let path = std::path::Path::new("x.vhd");
+    let sources: Vec<Source> = roots
+        .iter()
+        .map(|root| Source {
+            path,
+            root: root.clone(),
+            libraries: vec!["lib".into()],
+        })
+        .collect();
+    let text = component_package("lib_components", "lib", &sources, &legacy()).unwrap();
+    assert!(
+        text.starts_with(
+            "library ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\npackage lib_components is\n"
+        ),
+        "{text}"
+    );
+    let adder = text.find("component adder").unwrap();
+    let counter = text.find("component counter").unwrap();
+    assert!(adder < counter, "{text}");
+    assert!(!text.contains("counter_tb"), "{text}");
+    assert!(
+        parse(&text, Standard::Vhdl2008).errors().is_empty(),
+        "{text}"
+    );
+    assert!(component_package("x", "other", &sources, &legacy()).is_err());
+}
