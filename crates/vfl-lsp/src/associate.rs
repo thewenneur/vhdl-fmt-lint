@@ -188,8 +188,9 @@ pub(crate) fn title(world: &World, missing: &Missing, all: bool) -> String {
 /// The edits adding the missing associations (all of them with `all`, else
 /// the required ones) to the file. A port gets the object of its own name
 /// when one is declared where the instantiation is, which is often the
-/// signal it is meant for; otherwise `open`, or, with the rule's option
-/// `undeclared = "name"`, its own name for a required port, to be filled in.
+/// signal it is meant for; otherwise `[generate] placeholder` when set, or
+/// `open`, or, with the rule's option `undeclared = "name"`, its own name
+/// for a required port, to be filled in.
 /// When the instantiation was laid out as the formatter would, the result
 /// is too.
 pub(crate) fn edits(
@@ -229,9 +230,11 @@ pub(crate) fn edits(
         .iter()
         .filter_map(|&id| analysis.decl(id).map(|d| (id, d)))
         .map(|(id, d)| {
-            let actual = if declared.contains(&d.name)
-                || (name_undeclared && missing.required.contains(&id))
-            {
+            let actual = if declared.contains(&d.name) {
+                d.spelling.clone()
+            } else if let Some(chosen) = config.generate.placeholder() {
+                chosen.to_owned()
+            } else if name_undeclared && missing.required.contains(&id) {
                 d.spelling.clone()
             } else {
                 "open".to_owned()

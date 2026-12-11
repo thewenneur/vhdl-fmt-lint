@@ -80,7 +80,9 @@ pub fn analyze(text: &str) -> String {
     // On demand: with clocked processes, and the driver checks.
     let branches: Vec<_> = (0..analysis.user_files().len() as u32)
         .flat_map(|file| {
-            let mut found = analysis.missing_branch_assignments(file, true).diagnostics;
+            let mut found = analysis
+                .missing_branch_assignments(file, true, None)
+                .diagnostics;
             let checks = DriverChecks {
                 multiple: Some(ResolvedDrivers::Rtl),
                 loops: true,
@@ -225,4 +227,34 @@ end architecture;
             "sema/unknown-library: library `xpm` is not part of the project; names from it are not checked",
         ]
     );
+}
+
+/// With a placeholder, the default-value fix assigns it instead of a guess.
+#[test]
+fn branch_default_fix_uses_the_placeholder() {
+    let text = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity e is
+  port (a : in std_logic; q : out std_logic);
+end entity;
+architecture rtl of e is
+begin
+  process (all)
+  begin
+    if a = '1' then
+      q <= '1';
+    end if;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("e.vhd", "work", text)]);
+    let file = analysis.user_files().len() as u32 - 1;
+    let fix_text = |placeholder| {
+        let found = analysis.missing_branch_assignments(file, false, placeholder);
+        let fix = found.diagnostics[0].fix.clone().expect("a fix");
+        fix.edits[0].text.clone()
+    };
+    assert_eq!(fix_text(None).trim(), "q <= '0';");
+    assert_eq!(fix_text(Some("TODO")).trim(), "q <= TODO;");
 }

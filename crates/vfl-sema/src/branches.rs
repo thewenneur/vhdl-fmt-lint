@@ -53,8 +53,14 @@ pub struct MissingBranches {
 impl Analysis {
     /// The `sema/missing-branch-assignment` findings of a file: in its
     /// combinational processes, and in the clocked branch of its clocked
-    /// processes too when `clocked`.
-    pub fn missing_branch_assignments(&self, file: FileId, clocked: bool) -> MissingBranches {
+    /// processes too when `clocked`. The fixes that assign a default value
+    /// assign `placeholder` instead, when given.
+    pub fn missing_branch_assignments(
+        &self,
+        file: FileId,
+        clocked: bool,
+        placeholder: Option<&str>,
+    ) -> MissingBranches {
         let Some(analyzed) = self.files().get(file as usize) else {
             return MissingBranches::default();
         };
@@ -67,6 +73,7 @@ impl Analysis {
             units: self.file_units(file).collect(),
             found: Vec::new(),
             latches: Vec::new(),
+            placeholder,
         };
         let root = analyzed.syntax();
         // Processes are statements of architectures, entities, blocks and
@@ -111,6 +118,8 @@ struct Branches<'a> {
     found: Vec<Found>,
     /// See [`MissingBranches::latches`].
     latches: Vec<TextRange>,
+    /// What the default-value fixes assign instead of a guess.
+    placeholder: Option<&'a str>,
 }
 
 impl<'a> Branches<'a> {
@@ -658,6 +667,9 @@ impl<'a> Branches<'a> {
     /// `(others => '0')` for vectors of them, `false`, `0` for `integer`
     /// and `natural`, else the type's first value.
     fn default_value(&self, id: DeclId) -> Option<String> {
+        if let Some(chosen) = self.placeholder {
+            return Some(chosen.to_owned());
+        }
         let decl = self.decl(id)?;
         let mark = self.decl(decl.subtype?)?;
         let scalar = |literals: &[String]| {
