@@ -16,6 +16,14 @@
   nodes carry a `statementLocation` for this.
 - VS Code: the Design Hierarchy view has icons for top Verilog modules, configuration and
   module instances and nodes left unexpanded, as Notepad++ does.
+- Refactors that carry a change across the project so that it stays valid (code actions of
+  kind `refactor.rewrite.interface`, **Refactor at caret** in Notepad++). In an entity's
+  header: its components take its generic and port clauses, every instance drops the
+  associations of what is gone and associates what it must, positional maps are named when
+  the formals before them changed, and signals wired to a port whose type changed take its
+  new type. In a component: its instances follow it. In a subprogram's parameters: the other
+  declaration or body and every call follow. On a signal: **Remove signal everywhere**
+  removes it with its assignments and sensitivity list entries, leaving `open` in port maps.
 - Editor settings can point to a `vfl.toml` of your own, outside the project, holding all
   your overrides: `vfl.configFile` in VS Code, `extends = "..."` in Notepad++'s
   `vfl_npp.toml`, `"extends"` under `config` in Zed and other LSP clients. Its keys go over
