@@ -3,6 +3,9 @@
 //! - `-- vfl-ignore rule-a, rule-b` at the end of a line silences those
 //!   rules on that line; on a line of its own, on the next line of code.
 //! - `-- vfl-ignore-file rule-a` anywhere silences them in the whole file.
+//! - `-- vfl-ignore-start rule-a` silences them from that line to the
+//!   `-- vfl-ignore-end rule-a` (a bare `vfl-ignore-end` ends every region),
+//!   or to the end of the file without one.
 //!
 //! Verilog files write them in `//` and `/* */` comments. With
 //! `verilator_pragmas` of `[verilog]`, the lines from a
@@ -23,6 +26,18 @@ pub struct Suppressions {
     file: Vec<Vec<String>>,
     /// (first line, last line, rules) of the Verilator regions.
     regions: Vec<(u32, u32, &'static [&'static str])>,
+    /// (first line, last line, rule; empty for all) of the
+    /// `vfl-ignore-start` regions.
+    blocks: Vec<(u32, u32, String)>,
+}
+
+/// What a suppression comment covers.
+#[derive(PartialEq)]
+enum Reach {
+    Line,
+    File,
+    Start,
+    End,
 }
 
 impl Suppressions {
@@ -126,15 +141,21 @@ impl Suppressions {
         comment: &str,
     ) -> Self {
         let mut out = Suppressions::default();
+        // (first line, rule; empty for all) of the regions not ended yet.
+        let mut open: Vec<(u32, String)> = Vec::new();
         for (range, body) in comments {
             let body = body.trim();
-            let (file_wide, rest) = if let Some(rest) = body.strip_prefix("vfl-ignore-file") {
-                (true, rest)
-            } else if let Some(rest) = body.strip_prefix("vfl-ignore") {
-                (false, rest)
-            } else {
+            let Some(rest) = body.strip_prefix("vfl-ignore") else {
                 continue;
             };
+            let (reach, rest) = [
+                ("-file", Reach::File),
+                ("-start", Reach::Start),
+                ("-end", Reach::End),
+            ]
+            .into_iter()
+            .find_map(|(suffix, reach)| rest.strip_prefix(suffix).map(|r| (reach, r)))
+            .unwrap_or((Reach::Line, rest));
             if !(rest.is_empty() || rest.starts_with([' ', '\t', ':'])) {
                 continue;
             }
@@ -148,9 +169,30 @@ impl Suppressions {
                 .take_while(|r| !r.starts_with(comment))
                 .map(str::to_owned)
                 .collect();
-            if file_wide {
-                out.file.push(rules);
-                continue;
+            match reach {
+                Reach::File => {
+                    out.file.push(rules);
+                    continue;
+                }
+                Reach::Start => {
+                    let line = index.line(range.start());
+                    if rules.is_empty() {
+                        open.push((line, String::new()));
+                    }
+                    open.extend(rules.into_iter().map(|rule| (line, rule)));
+                    continue;
+                }
+                Reach::End => {
+                    let line = index.line(range.start());
+                    let (ended, still): (Vec<_>, Vec<_>) = open
+                        .drain(..)
+                        .partition(|(_, rule)| rules.is_empty() || rules.contains(rule));
+                    open = still;
+                    out.blocks
+                        .extend(ended.into_iter().map(|(first, rule)| (first, line, rule)));
+                    continue;
+                }
+                Reach::Line => {}
             }
             let start = range.start();
             let line = index.line(start);
@@ -165,6 +207,11 @@ impl Suppressions {
                 out.lines.push((target, rules));
             }
         }
+        // One never ended holds to the end of the file.
+        out.blocks.extend(
+            open.into_iter()
+                .map(|(first, rule)| (first, u32::MAX, rule)),
+        );
         out
     }
 
@@ -177,6 +224,10 @@ impl Suppressions {
                 .any(|(l, rules)| *l == line && matches(rules, rule))
             || self.regions.iter().any(|(first, last, rules)| {
                 (*first..=*last).contains(&line) && rules.contains(&rule)
+            })
+            || self.blocks.iter().any(|(first, last, r)| {
+                (*first..=*last).contains(&line)
+                    && (r.is_empty() || matches(std::slice::from_ref(r), rule))
             })
     }
 }
@@ -381,6 +432,42 @@ mod tests {
         assert!(s.suppressed("sema/unused-signal", 4));
         assert!(s.suppressed("sema/unused-signal", 7));
         assert!(s.suppressed("sema/unused-signal", 9));
+    }
+
+    #[test]
+    fn start_end_regions() {
+        let text = "signal a : bit;\n\
+                    -- vfl-ignore-start naming, style/tabs : generated block\n\
+                    signal b : bit;\n\
+                    -- vfl-ignore-end naming\n\
+                    signal c : bit;\n\
+                    -- vfl-ignore-end\n\
+                    signal d : bit;\n\
+                    -- vfl-ignore-start\n\
+                    signal e : bit;\n";
+        let s = suppressions(text);
+        assert!(!s.suppressed("naming/signal", 0));
+        assert!(s.suppressed("naming/signal", 2));
+        assert!(s.suppressed("style/tabs", 2));
+        assert!(!s.suppressed("sema/unused-signal", 2));
+        // `naming` ended, `style/tabs` until the bare end.
+        assert!(!s.suppressed("naming/signal", 4));
+        assert!(s.suppressed("style/tabs", 4));
+        assert!(!s.suppressed("style/tabs", 6));
+        // Never ended, without rules: everything to the end of the file.
+        assert!(s.suppressed("anything/at-all", 8));
+        assert!(!s.suppressed("anything/at-all", 6));
+        // The justification words are not rules, and the start is no line ignore.
+        assert!(s.lines.is_empty());
+        assert_eq!(s.blocks.len(), 3);
+    }
+
+    #[test]
+    fn verilog_start_end_regions() {
+        let text = "module m;\n// vfl-ignore-start sema/unused-signal\nwire a;\n/* vfl-ignore-end */\nwire b;\nendmodule\n";
+        let s = verilog(text, false);
+        assert!(s.suppressed("sema/unused-signal", 2));
+        assert!(!s.suppressed("sema/unused-signal", 4));
     }
 
     #[test]
