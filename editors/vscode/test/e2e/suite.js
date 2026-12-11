@@ -242,6 +242,19 @@ async function run() {
   await vfl.update("verilog.mode", "full", vscode.ConfigurationTarget.Workspace);
   await until("SystemVerilog formatting from the setting", async () => (await svFormat())?.length > 0);
   await vfl.update("verilog.mode", undefined, vscode.ConfigurationTarget.Workspace);
+
+  // `vfl.format.onSave` formats the file as it is saved.
+  await vfl.update("format.onSave", true, vscode.ConfigurationTarget.Workspace);
+  const editor = await vscode.window.showTextDocument(doc);
+  await editor.edit((b) => b.insert(new vscode.Position(0, 0), "   "));
+  assert.ok(await doc.save(), "save failed");
+  assert.ok(!doc.lineAt(0).text.startsWith(" "), doc.lineAt(0).text);
+  const left = await vscode.commands.executeCommand("vscode.executeFormatDocumentProvider", uri, {
+    tabSize: 4,
+    insertSpaces: true,
+  });
+  assert.equal(left?.length ?? 0, 0, `not formatted on save: ${JSON.stringify(left)}`);
+  await vfl.update("format.onSave", undefined, vscode.ConfigurationTarget.Workspace);
 }
 
 module.exports = { run };
