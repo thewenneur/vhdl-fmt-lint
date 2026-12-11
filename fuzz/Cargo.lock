@@ -537,7 +537,7 @@ checksum = "417a3a9f582e349834051b8a10c8d71ca88da4211e4093528e36b9845f6b5f21"
 dependencies = [
  "countme",
  "hashbrown 0.14.5",
- "rustc-hash",
+ "rustc-hash 1.1.0",
  "text-size",
 ]
 
@@ -546,6 +546,12 @@ name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustversion"
@@ -645,9 +651,12 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "similar"
-version = "2.7.0"
+version = "3.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
+checksum = "d2f8bec09ae8fae0f4f265a4559a9334be3929d8504e9b536df0a41302bd1733"
+dependencies = [
+ "bstr",
+]
 
 [[package]]
 name = "smallvec"
@@ -800,7 +809,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vfl-config"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -810,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-fmt"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "rowan",
  "similar",
@@ -841,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "vfl-gen"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "regex",
  "rowan",
@@ -853,13 +862,13 @@ dependencies = [
 
 [[package]]
 name = "vfl-lint"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "globset",
  "rayon",
  "regex",
  "rowan",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "serde_json",
  "toml",
  "unicode-width",
@@ -873,14 +882,14 @@ dependencies = [
 
 [[package]]
 name = "vfl-lsp"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "anyhow",
  "lsp-server",
  "lsp-types",
  "regex",
  "rowan",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "toml",
@@ -897,12 +906,12 @@ dependencies = [
 
 [[package]]
 name = "vfl-project"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "globset",
  "ignore",
  "rayon",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "thiserror",
  "toml",
  "vfl-config",
@@ -915,36 +924,36 @@ dependencies = [
 
 [[package]]
 name = "vfl-sema"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "rayon",
  "rowan",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "smallvec",
  "vfl-syntax",
 ]
 
 [[package]]
 name = "vfl-syntax"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "vfl-vendor"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "vfl-syntax",
 ]
 
 [[package]]
 name = "vfl-verilog-syntax"
-version = "0.21.0"
+version = "0.21.1"
 dependencies = [
  "rowan",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "vfl-syntax",
 ]
 
