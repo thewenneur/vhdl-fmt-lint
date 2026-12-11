@@ -351,3 +351,21 @@ fn invalid_patterns_are_reported() {
         "{err}"
     );
 }
+
+#[test]
+fn placeholder_replaces_guessed_values() {
+    let e = entity(COUNTER);
+    let mut config = legacy();
+    config.generate.placeholder = "TODO".into();
+    let inst = instance(&e, &config).unwrap();
+    assert!(
+        inst.contains("WIDTH => TODO,") && inst.contains("q     => TODO"),
+        "{inst}"
+    );
+    let tb = testbench(&e, &config).unwrap();
+    // A generic without default and the data inputs; the DUT keeps its signals.
+    assert!(tb.contains("STEP  : positive := TODO; -- TODO"), "{tb}");
+    assert!(tb.contains("en <= TODO;"), "{tb}");
+    assert!(tb.contains("q     => q"), "{tb}");
+    assert!(tb.contains("constant WIDTH : natural  := 8;"), "{tb}");
+}

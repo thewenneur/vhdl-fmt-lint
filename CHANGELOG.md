@@ -14,6 +14,12 @@
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.
+- `[generate] placeholder`: text inserted where a value must be chosen by hand, instead of a
+  guess such as `open`, the formal's name or `'0'`: in generated instances and testbenches
+  (VHDL and Verilog), the associations of the `sema/unassociated-port` quick fix and the
+  default values of the `sema/missing-branch-assignment` fix. With a name declared nowhere,
+  such as `TODO`, the code does not compile until each value is chosen. Empty by default
+  (the guesses as before); settable from the editors through their config overrides.
 
 ### Changed
 

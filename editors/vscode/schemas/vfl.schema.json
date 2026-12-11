@@ -7518,6 +7518,11 @@
           "description": "Regular expression for the resets that are active low, when no architecture compares them with `'0'` or `'1'`.",
           "type": "string",
           "default": "(?i)([^i]n|_b|_ni|_n_i)$|^(.*_)?n_?(a|s)?(rst|reset)"
+        },
+        "placeholder": {
+          "description": "Text inserted where a value must be chosen by hand (the actuals of a generated instance, the stimulus of a testbench, the associations and default values of quick fixes), instead of a guess such as `open`, the formal's name or `'0'`. Empty: the guess. A name declared nowhere, such as `TODO`, keeps the code from compiling until each one is replaced.",
+          "type": "string",
+          "default": ""
         }
       },
       "additionalProperties": false
