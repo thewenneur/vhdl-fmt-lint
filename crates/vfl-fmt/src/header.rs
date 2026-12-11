@@ -20,6 +20,11 @@ pub struct HeaderData {
     pub author: String,
     /// Their email.
     pub email: String,
+    /// The author of the last commit, or the git user when the file has
+    /// changes since.
+    pub editor: String,
+    /// Their email.
+    pub editor_email: String,
     /// The date of the first commit, or today.
     pub created: String,
     /// The date of the last commit, or today when the file has changes.
@@ -90,6 +95,8 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
     }
     data.created = data.date.clone();
     data.modified = data.date.clone();
+    data.editor = data.author.clone();
+    data.editor_email = data.email.clone();
     let name = data.file.clone();
     let log = git(
         dir,
@@ -119,6 +126,8 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
         let changed = dirty || git(dir, &["diff", "--quiet", "HEAD", "--", &name]).is_none();
         if !changed {
             data.modified = last[0].to_owned();
+            data.editor = last[1].to_owned();
+            data.editor_email = last[2].to_owned();
         }
     }
     let limit = match config.history_limit {
@@ -308,6 +317,8 @@ fn render(config: &HeaderConfig, data: &HeaderData, prefix: &str) -> Vec<Templat
                     "path" => &data.path,
                     "author" => &data.author,
                     "email" => &data.email,
+                    "editor" => &data.editor,
+                    "editor_email" => &data.editor_email,
                     "created" => &data.created,
                     "modified" => &data.modified,
                     "date" => &data.date,
@@ -486,6 +497,8 @@ mod tests {
             path: "rtl/uart.vhd".into(),
             author: "Ada".into(),
             email: "ada@example.com".into(),
+            editor: "Bob".into(),
+            editor_email: "bob@example.com".into(),
             created: "2026-01-02".into(),
             modified: "2026-12-11".into(),
             date: "2026-12-11".into(),
@@ -562,6 +575,19 @@ mod tests {
         assert!(text.starts_with("// File        : uart.vhd\r\n"), "{text}");
         assert!(text.contains("\r\n// x\r\n"), "{text}");
         assert_eq!(apply(&text, &c, &data(&["-- x"]), true), None);
+    }
+
+    #[test]
+    fn last_editor() {
+        let c = HeaderConfig {
+            template: "-- Last edited by: {editor} <{editor_email}> on {modified}".into(),
+            ..HeaderConfig::default()
+        };
+        let text = apply("entity e is end;\n", &c, &data(&[]), false).unwrap();
+        assert!(
+            text.starts_with("-- Last edited by: Bob <bob@example.com> on 2026-12-11\n"),
+            "{text}"
+        );
     }
 
     #[test]

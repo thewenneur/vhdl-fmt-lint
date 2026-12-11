@@ -1102,6 +1102,8 @@ pub struct HeaderConfig {
     pub history_order: HistoryOrder,
     /// The most commits the history lists, the latest ones; 0: all.
     pub history_limit: u32,
+    /// Insert or update the header when an editor saves the file.
+    pub update_on_save: bool,
 }
 
 impl Default for HeaderConfig {
@@ -1112,6 +1114,7 @@ impl Default for HeaderConfig {
             history: "--   {date}  {author}  {subject}".into(),
             history_order: HistoryOrder::Newest,
             history_limit: 0,
+            update_on_save: false,
         }
     }
 }

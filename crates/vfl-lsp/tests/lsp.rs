@@ -2975,7 +2975,7 @@ fn file_header_action() {
     }
     std::fs::write(
         dir.path().join("vfl.toml"),
-        "[header]\ntemplate = \"\"\"\n-- File: {file}\n-- History:\n{history}\n\"\"\"\nhistory = \"--   {author}: {subject}\"\n",
+        "[header]\ntemplate = \"\"\"\n-- File: {file}\n-- History:\n{history}\n\"\"\"\nhistory = \"--   {author}: {subject}\"\nupdate_on_save = true\n",
     )
     .unwrap();
     let path = dir.path().join("a.vhd");
@@ -3006,6 +3006,12 @@ fn file_header_action() {
         edit["newText"],
         json!("-- File: a.vhd\n-- History:\n--   Ada: first\n\n")
     );
+    // The same edit before a save, with `update_on_save`.
+    let edits = client.request(
+        "textDocument/willSaveWaitUntil",
+        json!({ "textDocument": { "uri": uri }, "reason": 1 }),
+    );
+    assert_eq!(edits[0]["newText"], edit["newText"], "{edits}");
 }
 
 /// Multi-byte text before names: no-break spaces (two bytes, one UTF-16

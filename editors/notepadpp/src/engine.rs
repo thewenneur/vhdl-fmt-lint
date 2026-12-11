@@ -231,6 +231,20 @@ impl Engine {
         Ok((out != text).then_some(out))
     }
 
+    /// `text` with its file header brought up to date, before a save with
+    /// `[header] update_on_save`; `None` otherwise or when it is. Runs git.
+    pub fn header_on_save(&mut self, path: Option<&Path>, text: &str) -> Option<String> {
+        let path = path.filter(|p| p.is_absolute())?;
+        let root = root_of(Some(path));
+        let config = self.config(Some(path));
+        let (range, new) = vfl_lsp::header::on_save(config, &root, path, text)?;
+        Some(format!(
+            "{}{new}{}",
+            &text[..range.start],
+            &text[range.end..]
+        ))
+    }
+
     /// Formats the lines of `text` that bytes `range` touch (an empty range
     /// stands for its line), and the statements and aligned lines they are
     /// part of. Returns `None` when they are already formatted.

@@ -5,8 +5,12 @@
 use std::ops::Range;
 use std::path::Path;
 
-use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, TextEdit, Url, WorkspaceEdit};
+use lsp_types::{
+    CodeAction, CodeActionKind, CodeActionOrCommand, TextEdit, Url, WillSaveTextDocumentParams,
+    WorkspaceEdit,
+};
 use serde::{Deserialize, Serialize};
+use vfl_config::Config;
 use vfl_project::verilog_standard;
 use vfl_syntax::{TextRange, TextSize};
 
@@ -87,13 +91,70 @@ pub fn edit(
     path: &Path,
     text: &str,
 ) -> Result<Option<(Range<usize>, String)>, String> {
-    let config = world.config(path);
-    let header = config.header.clone();
+    let root = world.root.dir.clone();
+    edit_with(world.config(path), &root, path, text)
+}
+
+/// [`edit`] with the config of the file and the project root.
+pub fn edit_with(
+    config: &Config,
+    root: &Path,
+    path: &Path,
+    text: &str,
+) -> Result<Option<(Range<usize>, String)>, String> {
+    let header = &config.header;
+    vfl_fmt::header::check(header)?;
     let verilog = verilog_standard(config, path).is_some();
-    vfl_fmt::header::check(&header)?;
     // The buffer has changes when it is not what the file holds.
     let dirty = std::fs::read(path).map_or(true, |disk| disk != text.as_bytes());
-    let data = vfl_fmt::header::collect(&header, &world.root.dir, path, dirty);
-    let (start, end, new) = vfl_fmt::header::header_edit(text, &header, &data, verilog);
+    let data = vfl_fmt::header::collect(header, root, path, dirty);
+    let (start, end, new) = vfl_fmt::header::header_edit(text, header, &data, verilog);
     Ok((text[start..end] != new).then_some((start..end, new)))
+}
+
+/// The header edit to make before the file at `path` is saved, with
+/// `[header] update_on_save`; `None` otherwise. Git runs only then.
+pub fn on_save(
+    config: &Config,
+    root: &Path,
+    path: &Path,
+    text: &str,
+) -> Option<(Range<usize>, String)> {
+    let header = &config.header;
+    if !header.update_on_save || header.template.trim().is_empty() {
+        return None;
+    }
+    edit_with(config, root, path, text).ok().flatten()
+}
+
+/// `textDocument/willSaveWaitUntil`: the header edit of
+/// [`on_save`].
+pub fn will_save(world: &mut World, params: WillSaveTextDocumentParams) -> Vec<TextEdit> {
+    let Ok(path) = params.text_document.uri.to_file_path() else {
+        return Vec::new();
+    };
+    if !world.config(&path).header.update_on_save {
+        return Vec::new();
+    }
+    let text = match world.overlays.get(&path) {
+        Some(text) => text.clone(),
+        None => return Vec::new(),
+    };
+    let root = world.root.dir.clone();
+    let Some((range, new)) = on_save(world.config(&path), &root, &path, &text) else {
+        return Vec::new();
+    };
+    let index = vfl_syntax::LineIndex::new(&text);
+    let doc = crate::world::Doc {
+        text: &text,
+        index: &index,
+    };
+    let range = TextRange::new(
+        TextSize::from(range.start as u32),
+        TextSize::from(range.end as u32),
+    );
+    vec![TextEdit {
+        range: doc.range(range),
+        new_text: new,
+    }]
 }

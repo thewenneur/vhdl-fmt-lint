@@ -60,6 +60,7 @@ pub fn needs_analysis(method: &str) -> bool {
             | "textDocument/rangeFormatting"
             | "textDocument/onTypeFormatting"
             | "textDocument/foldingRange"
+            | "textDocument/willSaveWaitUntil"
     )
 }
 
@@ -79,6 +80,7 @@ pub fn request(world: &mut World, method: &str, params: Value) -> Result<Value, 
         "textDocument/rename" => json(rename(world, parse(params)?)?),
         "textDocument/completion" => json(completion(world, parse(params)?)),
         "textDocument/codeAction" => json(code_actions(world, parse(params)?)),
+        "textDocument/willSaveWaitUntil" => json(crate::header::will_save(world, parse(params)?)),
         "textDocument/signatureHelp" => json(crate::types::signature_help(world, parse(params)?)),
         "textDocument/semanticTokens/full" => json(crate::semantic::full(world, parse(params)?)),
         "textDocument/semanticTokens/full/delta" => {

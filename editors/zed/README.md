@@ -120,7 +120,9 @@ To apply every safe fix when formatting, add to `settings.json`:
 ```
 
 With a `[header]` template in `vfl.toml`, the code action **Insert or update file header**
-writes the file header with the file's git history, or brings it up to date.
+writes the file header with the file's git history, or brings it up to date. To run it on
+every save, add `"source.vfl.header": true` to
+`code_actions_on_format` below.
 
 The rest runs `vfl` as a [task](https://zed.dev/docs/tasks). Tasks run `vfl` from the `PATH`,
 not the binary the extension downloads, so install it (see the

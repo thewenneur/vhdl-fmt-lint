@@ -7533,7 +7533,7 @@
       "additionalProperties": false,
       "properties": {
         "template": {
-          "description": "The header: `--` comment lines with fields (`{file}`, `{path}`, `{author}`, `{email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line, replaced by one line per commit. Empty: no header.",
+          "description": "The header: `--` comment lines with fields (`{file}`, `{path}`, `{author}`, `{email}`, `{editor}`, `{editor_email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line, replaced by one line per commit. Empty: no header.",
           "type": "string",
           "default": ""
         },
@@ -7561,6 +7561,11 @@
           "type": "integer",
           "minimum": 0,
           "default": 0
+        },
+        "update_on_save": {
+          "description": "Insert or update the header when an editor saves the file (VS Code and other LSP clients that send willSaveWaitUntil, Notepad++).",
+          "type": "boolean",
+          "default": false
         }
       }
     },

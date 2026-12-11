@@ -81,6 +81,10 @@ pub const FEATURES: &[(&str, &[&str])] = &[
         vfl_lsp::header::HEADER_KIND,
         &["Insert or update file header"],
     ),
+    (
+        "textDocument/willSaveWaitUntil",
+        &["Insert or update file header"],
+    ),
     (vfl_lsp::generate::TESTBENCH_KIND, &["Generate testbench"]),
     (
         vfl_lsp::generate::FIXTURE_KIND,

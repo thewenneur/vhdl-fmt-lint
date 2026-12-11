@@ -1091,10 +1091,12 @@ commit per line. Git runs only then: never while typing, formatting or linting.
 | `history` | string | `"--   {date}  {author}  {subject}"` | One line of `{history}` per commit of the file (renames followed), a `--` comment with `{date}`, `{author}`, `{email}`, `{subject}` (the first line of the commit message) and `{hash}` (abbreviated). |
 | `history_order` | `"newest"` \| `"oldest"` | `"newest"` | The latest commit first, or the first commit first. |
 | `history_limit` | integer | `0` | The most commits listed, the latest ones; `0`: all. |
+| `update_on_save` | boolean | `false` | Insert or update the header each time an editor saves the file (see below). |
 
 The fields of `template`: `{file}` (the file name), `{path}` (relative to the project root),
 `{author}` and `{email}` (of the first commit of the file, or the git user when it has
-none), `{created}` (the date of the first commit, or today), `{modified}` (the date of the
+none), `{editor}` and `{editor_email}` (the last editor: the author of the last commit, or
+the git user when the file has changes since), `{created}` (the date of the first commit, or today), `{modified}` (the date of the
 last commit, or today when the file has changes since), `{date}` (today) and `{year}` (this
 year). An unknown `{name}` is written as is. In a Verilog or SystemVerilog file every
 leading `--` becomes `//`, so one template serves both languages.
@@ -1106,7 +1108,7 @@ template = """
 -- File        : {file}
 -- Author      : {author} <{email}>
 -- Created     : {created}
--- Modified    : {modified}
+-- Modified    : {modified} by {editor}
 -- Copyright (c) {year} Example Corp
 -- Description :
 -- Lint waivers:
@@ -1139,6 +1141,13 @@ of the template can change. In a file git does not know yet, `{author}`, `{email
 **Waivers zone**: with [`[lint]` `ignore_file_zone`](#lint) matching a line of the template
 (`-- Lint waivers:` above), the editor's **Ignore in this file** quick fix writes its
 `vfl-ignore-file` comments under it, and updating the header keeps them there.
+
+**On save**: with `update_on_save = true`, VS Code (and any LSP client that sends
+`textDocument/willSaveWaitUntil`, such as Neovim) and Notepad++ bring the header up to date
+as the file is saved, before formatting on save; git runs then, once per save. Zed does
+not ask before saving: run the action with the formatter instead, with
+`"code_actions_on_format": { "source.vfl.header": true }` in its settings (formatting on
+save is on by default there).
 
 The history lists commits, so the commit being made is not in it yet: run `vfl header`
 after committing (`vfl header --check` fails when a header is out of date, for CI), or
@@ -1456,6 +1465,7 @@ date_format = "%Y-%m-%d"
 history = "--   {date}  {author}  {subject}"
 history_order = "newest"
 history_limit = 0
+update_on_save = false
 
 [verilog]
 mode = "names"
