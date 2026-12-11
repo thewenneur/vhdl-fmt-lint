@@ -82,6 +82,9 @@ pub struct UnitRef {
 pub struct FileSummary {
     pub units: Vec<UnitSummary>,
     pub refs: Vec<UnitRef>,
+    /// The libraries its library clauses name, `work` aside, as identifier
+    /// keys: `library altera_mf; use altera_mf.all;` names no unit.
+    pub libraries: Vec<String>,
 }
 
 /// The first identifier token directly under `node`.
@@ -107,7 +110,10 @@ pub fn summarize(root: &SyntaxNode) -> FileSummary {
         for list in clause.children() {
             for token in list.children_with_tokens().filter_map(|e| e.into_token()) {
                 if matches!(token.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT) {
-                    libraries.insert(identifier_key(token.text()));
+                    let key = identifier_key(token.text());
+                    if libraries.insert(key.clone()) {
+                        summary.libraries.push(key);
+                    }
                 }
             }
         }

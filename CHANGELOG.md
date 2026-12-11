@@ -11,6 +11,12 @@
   `sld_virtual_jtag`. Hover, go to definition and completion now work on them, and an
   actual of the wrong type is reported.
 
+### Fixed
+
+- A vendor library that is only named (`library altera_mf; use altera_mf.all;`, as in
+  Quartus's generated IP files) loads its bundled declarations, instead of a
+  `sema/unknown-library` note.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added

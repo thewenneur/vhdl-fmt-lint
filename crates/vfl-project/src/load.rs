@@ -488,20 +488,20 @@ impl Project {
     }
 
     /// The vendor libraries whose bundled stubs the analysis needs: those a
-    /// VHDL file uses (`unisim.vcomponents`, `entity xpm.xpm_cdc_single`)
-    /// that no file of the project is in, unless `[project]` `vendor-stubs`
+    /// VHDL file names (`library altera_mf;`) or uses (`unisim.vcomponents`,
+    /// `entity xpm.xpm_cdc_single`) that no file of the project is in, unless `[project]` `vendor-stubs`
     /// is off. In the order of [`vfl_sema::VENDOR_LIBRARIES`].
     pub fn vendor_stubs(&self) -> Vec<&'static str> {
         if !self.config.project.vendor_stubs {
             return Vec::new();
         }
         let mut used = [false; vfl_sema::VENDOR_LIBRARIES.len()];
-        for r in self.files.iter().flat_map(|f| &f.summary.refs) {
-            if r.library != "work"
-                && let Some(i) = vfl_sema::VENDOR_LIBRARIES
-                    .iter()
-                    .position(|l| *l == r.library)
-            {
+        let named = self.files.iter().flat_map(|f| {
+            let refs = f.summary.refs.iter().map(|r| &r.library);
+            refs.chain(&f.summary.libraries)
+        });
+        for library in named {
+            if let Some(i) = vfl_sema::VENDOR_LIBRARIES.iter().position(|l| l == library) {
                 used[i] = true;
             }
         }
@@ -942,11 +942,12 @@ mod tests {
             })
             .unwrap()
         };
-        // `altera_mf` is named but not used.
-        assert_eq!(load().vendor_stubs(), ["unisim", "xpm"]);
+        // `altera_mf` is only named, as Quartus's generated files do
+        // (`library altera_mf; use altera_mf.all;`): it is loaded too.
+        assert_eq!(load().vendor_stubs(), ["unisim", "xpm", "altera_mf"]);
         // A real copy of a library wins.
         fs::write(root.join("vcomponents.vhd"), "package vcomponents is end;").unwrap();
-        assert_eq!(load().vendor_stubs(), ["xpm"]);
+        assert_eq!(load().vendor_stubs(), ["xpm", "altera_mf"]);
         fs::write(root.join("vfl.toml"), "[project]\nvendor-stubs = false\n").unwrap();
         assert!(load().vendor_stubs().is_empty());
     }
