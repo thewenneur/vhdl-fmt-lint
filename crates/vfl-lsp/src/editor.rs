@@ -764,26 +764,30 @@ pub fn rename(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refactor {
     pub title: String,
-    /// The byte range of the name it is about.
+    /// The byte range of the name it is about (of the package, or the
+    /// selection, for the package refactors).
     pub name: Range<usize>,
-    /// Removes a signal, rather than updating what uses an interface.
-    pub signal: bool,
+    pub what: crate::interface::What,
 }
 
 /// The refactors offered at byte `offset` of the file at `path`: updating
 /// the components, instances or calls of the entity, component or
 /// subprogram whose interface is there, or removing the signal declared
-/// there.
-pub fn refactors(world: &mut World, path: &Path, offset: usize) -> Vec<Refactor> {
-    let Some((file, offset)) = locate(world, path, offset) else {
+/// there; in a package, adding its body stubs; on declarations of an
+/// architecture selected by `range`, moving them to a package.
+pub fn refactors(world: &mut World, path: &Path, range: Range<usize>) -> Vec<Refactor> {
+    let Some((file, offset)) = locate(world, path, range.start) else {
         return Vec::new();
     };
-    crate::interface::offers(world, file, offset)
+    let end = TextSize::from(range.end.min(world.doc(file).text.len()) as u32);
+    let offers = crate::interface::offers(world, file, offset);
+    offers
         .into_iter()
+        .chain(crate::package::offers(world, file, offset, end.max(offset)))
         .map(|o| Refactor {
             title: o.title,
             name: o.name.into(),
-            signal: o.what == crate::interface::What::Signal,
+            what: o.what,
         })
         .collect()
 }
@@ -797,12 +801,12 @@ pub fn refactor(
     let (file, start) =
         locate(world, path, refactor.name.start).ok_or("this file is not analyzed")?;
     let end = TextSize::from(refactor.name.end.min(u32::MAX as usize) as u32);
-    let what = if refactor.signal {
-        crate::interface::What::Signal
-    } else {
-        crate::interface::What::Interface
-    };
-    let edits = crate::interface::edits(world, file, vfl_syntax::TextRange::new(start, end), what)?;
+    let edits = crate::interface::edits(
+        world,
+        file,
+        vfl_syntax::TextRange::new(start, end),
+        refactor.what,
+    )?;
     Ok(file_edits(world, edits))
 }
 

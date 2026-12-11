@@ -259,6 +259,7 @@ for vfl and can be rebound the same way:
 | Generate testbench (on an entity) | `editor.action.refactor` | Ctrl+Shift+R |
 | Generate fixture values (on selected constants, signals, variables) | `vfl.generateFixtures`, or `editor.action.refactor` | Ctrl+Shift+R |
 | Update instances or calls to an interface, remove a signal everywhere (in an entity's header, a component, a subprogram's parameters, a signal declaration) | `editor.action.refactor` | Ctrl+Shift+R |
+| Add package body stubs (in a package), move the selected types, subtypes, constants and components of an architecture to the package `<entity>_pkg` | `editor.action.refactor` | Ctrl+Shift+R |
 | Next / previous problem | `editor.action.marker.nextInFiles`, `editor.action.marker.prevInFiles` | F8, Shift+F8 |
 | Problems of the project | `workbench.actions.view.problems` | Ctrl+Shift+M |
 | Go to definition | `editor.action.revealDefinition` | F12 |

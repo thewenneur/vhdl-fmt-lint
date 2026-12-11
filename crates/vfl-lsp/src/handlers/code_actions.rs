@@ -60,6 +60,47 @@ pub(super) fn code_actions(
             }));
         }
     }
+    if wants(&CodeActionKind::QUICKFIX) && world.is_vhdl(file) {
+        // Stubs for what `sema/missing-body` reports, worked out when
+        // chosen since the body may be in another file.
+        let root = world.analysis.files()[file as usize].syntax();
+        let mut seen = Vec::new();
+        for problem in world.lint.iter().filter(|d| {
+            d.file == file
+                && d.rule == vfl_sema::extra_codes::MISSING_BODY
+                && d.range.start() <= end
+                && start <= d.range.end()
+        }) {
+            let Some(package) = root
+                .token_at_offset(problem.range.start())
+                .right_biased()
+                .and_then(|t| {
+                    t.parent_ancestors()
+                        .find(|n| n.kind() == vfl_syntax::SyntaxKind::PACKAGE_DECL)
+                })
+            else {
+                continue;
+            };
+            let range = package.text_range();
+            if seen.contains(&range) {
+                continue;
+            }
+            seen.push(range);
+            let name = vfl_gen::package_name(&package).unwrap_or_default();
+            out.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: format!("Add package body stubs for `{name}`"),
+                kind: Some(CodeActionKind::QUICKFIX),
+                diagnostics: Some(vec![lsp_diagnostic(world, problem)]),
+                data: serde_json::to_value(InterfaceData {
+                    interface: crate::interface::What::Body,
+                    uri: uri.clone(),
+                    name: [range.start().into(), range.end().into()],
+                })
+                .ok(),
+                ..Default::default()
+            }));
+        }
+    }
     let fix_all = CodeActionKind::new("source.fixAll.vfl");
     if wants(&fix_all) {
         let in_file = world.lint.iter().filter(|d| d.file == file);
@@ -114,7 +155,11 @@ pub(super) fn code_actions(
     let interface = CodeActionKind::new(crate::interface::KIND);
     if world.is_vhdl(file) && wants(&interface) {
         // Worked out when chosen: they reach across the project.
-        for offer in crate::interface::offers(world, file, start) {
+        let offers = crate::interface::offers(world, file, start);
+        for offer in offers
+            .into_iter()
+            .chain(crate::package::offers(world, file, start, end))
+        {
             out.push(CodeActionOrCommand::CodeAction(CodeAction {
                 title: offer.title,
                 kind: Some(interface.clone()),

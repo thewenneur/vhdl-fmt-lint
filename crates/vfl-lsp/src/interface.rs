@@ -25,11 +25,15 @@ pub const KIND: &str = "refactor.rewrite.interface";
 /// What a refactor works on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum What {
+pub enum What {
     /// An entity, component or subprogram whose interface users follow.
     Interface,
     /// A signal to remove everywhere.
     Signal,
+    /// The package body stubs of the package declared at the range.
+    Body,
+    /// The declarations the range touches, to move to a package.
+    Move,
 }
 
 /// A refactor offered at a position: what, and the name it is about.
@@ -148,8 +152,14 @@ pub(crate) fn edits(
     name: TextRange,
     what: What,
 ) -> Result<Edits, String> {
+    match what {
+        What::Body => return crate::package::body_edits(world, file, name),
+        What::Move => return crate::package::move_edits(world, file, name),
+        What::Interface | What::Signal => {}
+    }
     let id = decl_named(world, file, name).ok_or("the declaration has changed")?;
     let edits = match what {
+        What::Body | What::Move => unreachable!("handled above"),
         What::Signal => {
             let fix = world.analysis.remove_signal(id)?;
             fix.edits

@@ -542,9 +542,14 @@ impl Engine {
 
     /// The refactors offered at `offset`: updating what uses the interface
     /// there, or removing the signal declared there.
-    pub fn refactors(&mut self, path: Option<&Path>, text: &str, offset: usize) -> Vec<Refactor> {
+    pub fn refactors(
+        &mut self,
+        path: Option<&Path>,
+        text: &str,
+        range: Range<usize>,
+    ) -> Vec<Refactor> {
         let (world, file_path) = self.sync(path, text);
-        editor::refactors(world, &file_path, offset)
+        editor::refactors(world, &file_path, range)
     }
 
     /// The edits of `refactor`, by file.

@@ -20,6 +20,14 @@ pub enum Kind {
     Component,
     /// A component instantiation (`u_e : e port map (...)`).
     ComponentInstance,
+    /// A package of component declarations, one for every entity with
+    /// ports of a library: `vfl new package lib` (named `lib_components`)
+    /// or `vfl new package lib.name`.
+    #[value(alias = "pkg")]
+    Package,
+    /// A package body with a stub for every subprogram, deferred constant
+    /// and protected type a package declares: `vfl new body pkg`.
+    Body,
 }
 
 /// The language of the generated code.
@@ -56,6 +64,11 @@ pub fn run(options: Options) -> Result<()> {
             libraries: libraries.iter().map(|(l, _)| l.clone()).collect(),
         })
         .collect();
+    match options.kind {
+        Kind::Package => return package(&options, &project, &sources),
+        Kind::Body => return body(&options, &project, &sources),
+        _ => {}
+    }
     let mut found = vfl_gen::find_entities(&sources, Some(&options.entity));
     // Modules are sources too; a project without Verilog files has none.
     let modules: Vec<VerilogSource> = (project.verilog.iter().enumerate())
@@ -110,6 +123,7 @@ pub fn run(options: Options) -> Result<()> {
         Kind::Instance => vfl_gen::Kind::Instance,
         Kind::Component => vfl_gen::Kind::Component,
         Kind::ComponentInstance => vfl_gen::Kind::ComponentInstance,
+        Kind::Package | Kind::Body => unreachable!("handled above"),
     };
     let language = match options.lang {
         Some(Lang::Vhdl) => vfl_gen::Language::Vhdl,
@@ -125,6 +139,18 @@ pub fn run(options: Options) -> Result<()> {
         (None, Kind::Tb) => Some(vfl_gen::testbench_path(&found, language, &config.generate)),
         (None, _) => None,
     };
+    write(&options, output, &text, &project, &found.path)
+}
+
+/// Prints `text`, or writes it to `output` in the encoding of the file at
+/// `like`.
+fn write(
+    options: &Options,
+    output: Option<PathBuf>,
+    text: &str,
+    project: &Project,
+    like: &Path,
+) -> Result<()> {
     match output {
         None => print!("{text}"),
         Some(path) => {
@@ -134,12 +160,58 @@ pub fn run(options: Options) -> Result<()> {
             let encodings = (project.files.iter().map(|f| (&f.path, f.encoding)))
                 .chain(project.verilog.iter().map(|f| (&f.path, f.encoding)));
             let encoding = { encodings }
-                .find(|(path, _)| **path == found.path)
+                .find(|(path, _)| **path == like)
                 .map_or(Encoding::Utf8, |(_, encoding)| encoding);
-            std::fs::write(&path, encode(&text, encoding))
+            std::fs::write(&path, encode(text, encoding))
                 .with_context(|| format!("writing {}", path.display()))?;
             eprintln!("wrote {}", path.display());
         }
     }
     Ok(())
+}
+
+/// Where `-o` sends the code: standard output by default.
+fn output_of(options: &Options) -> Option<PathBuf> {
+    options.output.clone().filter(|p| p != Path::new("-"))
+}
+
+/// `vfl new package lib[.name]`.
+fn package(options: &Options, project: &Project, sources: &[Source]) -> Result<()> {
+    let (library, name) = match options.entity.split_once('.') {
+        Some((library, name)) => (library.to_owned(), name.to_owned()),
+        None => (
+            options.entity.clone(),
+            format!("{}_components", options.entity),
+        ),
+    };
+    let config = vfl_config::load_for_dir(&project.root.dir)?;
+    let text = vfl_gen::component_package(&name, &library, sources, &config)?;
+    let like = sources.first().map_or(Path::new(""), |s| s.path);
+    write(options, output_of(options), &text, project, like)
+}
+
+/// `vfl new body pkg`.
+fn body(options: &Options, project: &Project, sources: &[Source]) -> Result<()> {
+    let wanted = vfl_syntax::identifier_key(options.entity.rsplit('.').next().unwrap_or_default());
+    let found: Vec<(&Source, vfl_syntax::SyntaxNode)> = sources
+        .iter()
+        .flat_map(|s| {
+            s.root
+                .children()
+                .flat_map(|u| u.children())
+                .filter(|n| n.kind() == vfl_syntax::SyntaxKind::PACKAGE_DECL)
+                .map(move |n| (s, n))
+        })
+        .filter(|(_, n)| {
+            vfl_gen::package_name(n).is_some_and(|name| vfl_syntax::identifier_key(&name) == wanted)
+        })
+        .collect();
+    let (source, package) = match found.as_slice() {
+        [] => bail!("no package `{}` in the project", options.entity),
+        [one] => one,
+        _ => bail!("several packages are named `{}`", options.entity),
+    };
+    let config = vfl_config::load_for_dir(source.path.parent().unwrap_or(Path::new(".")))?;
+    let text = vfl_gen::package_body(package, &config)?;
+    write(options, output_of(options), &text, project, source.path)
 }

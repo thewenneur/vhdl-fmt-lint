@@ -4595,3 +4595,126 @@ fn interface_refactors_over_the_protocol() {
     );
     assert!(top.contains("port map (a => a, y => y, b => b);"), "{top}");
 }
+
+const STUB_PKG: &str = "package util is\n  function twice(x : integer) return integer;\n  procedure tick;\nend package util;\n";
+const STUB_BODY: &str = "package body util is\n  procedure tick is\n  begin\n  end procedure;\nend package body util;\n";
+const MOVE_TOP: &str = "library ieee;\nuse ieee.std_logic_1164.all;\n\
+entity top is\n  port (q : out std_logic);\nend entity top;\n\
+architecture rtl of top is\n  type t_state is (idle, run);\n  constant N : natural := 4;\n  signal s : t_state;\nbegin\n  q <= '0';\nend architecture;\n";
+
+fn refactor_actions(client: &mut Client, uri: &str, range: Value, only: &str) -> Vec<Value> {
+    client
+        .request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": range,
+                "context": { "diagnostics": [], "only": [only] }
+            }),
+        )
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn package_body_stubs_and_moving_declarations_to_a_package() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("vfl.toml"),
+        format!("{LEGACY_FORMAT}[lint.rules]\n\"sema/missing-body\" = \"error\"\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("util.vhd"), STUB_PKG).unwrap();
+    std::fs::write(dir.path().join("util_body.vhd"), STUB_BODY).unwrap();
+    std::fs::write(dir.path().join("top.vhd"), MOVE_TOP).unwrap();
+    let [pkg, body, top] =
+        ["util.vhd", "util_body.vhd", "top.vhd"].map(|f| url(&dir.path().join(f)));
+    let mut client = Client::start(dir.path());
+
+    // In the package: stubs go to the body in its own file.
+    let here =
+        json!({ "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 4 } });
+    let actions = refactor_actions(
+        &mut client,
+        &pkg,
+        here.clone(),
+        "refactor.rewrite.interface",
+    );
+    let action = fix(&actions, "Add package body stubs for `util`");
+    assert!(action.get("edit").is_none(), "{action}");
+    let action = client.request("codeAction/resolve", action.clone());
+    let new_body = apply(STUB_BODY, &action["edit"], &body);
+    assert!(
+        new_body.ends_with(
+            "  end procedure;\n\n  function twice(x : integer) return integer is\n  begin\n    \
+             -- TODO: implement twice\n    return 0;\n  end function twice;\n\nend package body util;\n"
+        ),
+        "{new_body}"
+    );
+    // The quick fix of sema/missing-body does the same.
+    let fixes = quick_fixes(&mut client, &pkg, 1);
+    let quick = fix(&fixes, "Add package body stubs for `util`");
+    let quick = client.request("codeAction/resolve", quick.clone());
+    assert_eq!(apply(STUB_BODY, &quick["edit"], &body), new_body);
+
+    // Selected declarations of an architecture move to a new package.
+    let range = json!({
+        "start": find(&top, MOVE_TOP, "type t_state", 0, 0)["position"],
+        "end": find(&top, MOVE_TOP, "N : natural", 0, 0)["position"],
+    });
+    let actions = refactor_actions(&mut client, &top, range, "refactor.rewrite.interface");
+    let action = fix(&actions, "Move 2 declarations to package `top_pkg`");
+    let action = client.request("codeAction/resolve", action.clone());
+    let moved = apply(MOVE_TOP, &action["edit"], &top);
+    assert_eq!(
+        moved,
+        "library ieee;\nuse ieee.std_logic_1164.all;\n\
+entity top is\n  port (q : out std_logic);\nend entity top;\n\
+library ieee;\nuse ieee.std_logic_1164.all;\n\npackage top_pkg is\n  type t_state is (idle, run);\n  constant N : natural := 4;\nend package top_pkg;\n\n\
+use work.top_pkg.all;\n\narchitecture rtl of top is\n  signal s : t_state;\nbegin\n  q <= '0';\nend architecture;\n"
+    );
+}
+
+#[test]
+fn package_body_stubs_without_a_body_and_moving_to_an_existing_package() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), LEGACY_FORMAT).unwrap();
+    std::fs::write(dir.path().join("util.vhd"), STUB_PKG).unwrap();
+    let top_pkg = "package top_pkg is\n  constant M : natural := 2;\nend package top_pkg;\n";
+    std::fs::write(dir.path().join("top_pkg.vhd"), top_pkg).unwrap();
+    std::fs::write(dir.path().join("top.vhd"), MOVE_TOP).unwrap();
+    let [pkg, top_pkg_uri, top] =
+        ["util.vhd", "top_pkg.vhd", "top.vhd"].map(|f| url(&dir.path().join(f)));
+    let mut client = Client::start(dir.path());
+
+    // No body yet: a new one after the package.
+    let here =
+        json!({ "start": { "line": 0, "character": 9 }, "end": { "line": 0, "character": 9 } });
+    let actions = refactor_actions(&mut client, &pkg, here, "refactor.rewrite.interface");
+    let action = fix(&actions, "Add package body stubs for `util`");
+    let action = client.request("codeAction/resolve", action.clone());
+    let text = apply(STUB_PKG, &action["edit"], &pkg);
+    assert!(
+        text.starts_with(&format!(
+            "{STUB_PKG}\npackage body util is\n\n  function twice"
+        )),
+        "{text}"
+    );
+    assert!(text.ends_with("end package body util;\n"), "{text}");
+
+    // The package exists: the declaration goes to its end.
+    let range = json!({
+        "start": find(&top, MOVE_TOP, "constant N", 0, 0)["position"],
+        "end": find(&top, MOVE_TOP, "constant N", 0, 3)["position"],
+    });
+    let actions = refactor_actions(&mut client, &top, range, "refactor.rewrite.interface");
+    let action = fix(&actions, "Move 1 declaration to package `top_pkg`");
+    let action = client.request("codeAction/resolve", action.clone());
+    assert_eq!(
+        apply(top_pkg, &action["edit"], &top_pkg_uri),
+        "package top_pkg is\n  constant M : natural := 2;\n\n  constant N : natural := 4;\nend package top_pkg;\n"
+    );
+    let moved = apply(MOVE_TOP, &action["edit"], &top);
+    assert!(moved.contains("end entity top;\nuse work.top_pkg.all;\n\narchitecture rtl of top is\n  type t_state is (idle, run);\n  signal s"), "{moved}");
+}

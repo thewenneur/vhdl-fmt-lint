@@ -238,3 +238,34 @@ fn escaped_names_of_a_module() {
     assert_eq!(svg.matches(">q.out<").count(), 1, "{svg}");
     assert!(!svg.contains("=&gt;"), "{svg}");
 }
+
+#[test]
+fn component_package_and_package_body() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "").unwrap();
+    std::fs::write(dir.path().join("alu.vhd"), ALU).unwrap();
+    std::fs::write(
+        dir.path().join("util.vhd"),
+        "package util is\n  procedure tick;\nend package;\n",
+    )
+    .unwrap();
+
+    let out = vfl(dir.path(), &["new", "package", "work"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("package work_components is\n"), "{text}");
+    assert!(text.contains("    component alu is\n"), "{text}");
+
+    let named = vfl(dir.path(), &["new", "pkg", "work.parts", "-o", "parts.vhd"]);
+    assert!(named.status.success(), "{named:?}");
+    let parts = std::fs::read_to_string(dir.path().join("parts.vhd")).unwrap();
+    assert!(parts.contains("package parts is\n"), "{parts}");
+
+    let body = vfl(dir.path(), &["new", "body", "util"]);
+    assert!(body.status.success(), "{body:?}");
+    assert!(
+        String::from_utf8_lossy(&body.stdout).contains("    procedure tick is\n"),
+        "{body:?}"
+    );
+    assert!(!vfl(dir.path(), &["new", "body", "nope"]).status.success());
+}

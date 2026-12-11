@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- `vfl new package lib` prints a package declaring a component for every entity with ports
+  of a library (`lib.name` names the package), and `vfl new body pkg` a package body with a
+  stub for every subprogram, deferred constant and protected type of a package.
+- Package refactors (kind `refactor.rewrite.interface`, **Refactor at caret** in Notepad++):
+  in a package, **Add package body stubs** writes into its body, in any file of the library,
+  or into a new body after it, a stub for what the body lacks; it is also the quick fix of
+  `sema/missing-body`. On a selection of types, subtypes, constants and components of an
+  architecture, **Move to package** moves them to `<entity>_pkg` (at its end when the
+  project has it, else a new package before the architecture) and adds the use clause.
+
 ## [0.21.0] - 2026-12-11
 
 ### Added
