@@ -1986,7 +1986,7 @@ mod tests {
         for name in settings.keys() {
             if let Some(path) = name.strip_prefix("vfl.format.") {
                 assert!(
-                    path == "onType" || keys.iter().any(|(k, _)| k == path),
+                    path == "onType" || path == "onSave" || keys.iter().any(|(k, _)| k == path),
                     "{name} is not a [format] key"
                 );
             }
