@@ -2,8 +2,8 @@
 //! could not be resolved.
 
 use vfl_verilog_syntax::{
-    Options, Parse, Standard, SyntaxKind, TextRange, TextSize, parse_expanded, parse_with,
-    predefine, summary,
+    Options, Parse, Standard, SyntaxKind, TextRange, TextSize, parse_compiled, parse_expanded,
+    parse_with, predefine, summary,
 };
 
 fn expand(text: &str) -> Parse {
@@ -348,4 +348,106 @@ fn macros_that_repeat_each_other_are_bounded() {
     let parse = expand(&huge);
     assert!(parse.errors().is_empty(), "{:?}", parse.errors());
     assert!(parse.expanded().is_none());
+}
+
+/// What `parse_compiled` reads for the tests below.
+fn read_included(name: &str) -> Option<String> {
+    match name {
+        "defs.vh" => Some("`ifndef DEFS\n`define DEFS\n`define W 8\n`endif\n".into()),
+        "body.vh" => {
+            Some("// The wires.\nwire [`W-1:0] a;\n`include \"more.vh\"\nwire c;\n".into())
+        }
+        "more.vh" => Some("wire b;\nwire d;\n".into()),
+        "bad.vh" => Some("wire ok;\nwire = ;\n".into()),
+        _ => None,
+    }
+}
+
+#[test]
+fn compiled_code_has_its_included_files_in_place() {
+    let options = Options {
+        include: Some(&read_included),
+        ..Options::default()
+    };
+    let text = "`include \"defs.vh\"\n`include \"defs.vh\"\nmodule m;\n  \
+                `include \"body.vh\"\n  wire e;\nendmodule\n";
+    let parse = parse_compiled(text, &options);
+    assert_eq!(parse.syntax().to_string(), text, "the tree is the file");
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let expanded = parse.expanded().expect("files to put in place");
+    assert_eq!(expanded.syntax().to_string(), expanded.text());
+    // Every wire is declared in the module, the macro of `defs.vh` expanded.
+    let module = expanded.syntax().first_child().expect("a module");
+    let wires: Vec<String> = module
+        .children()
+        .filter(|c| c.kind() == SyntaxKind::NET_DECL)
+        .map(|c| c.text().to_string().split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        wires,
+        ["wire[8-1:0]a;", "wireb;", "wired;", "wirec;", "wiree;"]
+    );
+    // Where each comes from: the file and its line from 0, and the `include of the file.
+    let place = |what: &str| {
+        let at = TextSize::from(expanded.text().find(what).expect(what) as u32);
+        let directive = expanded.range(TextRange::at(at, TextSize::from(4)));
+        (expanded.included(at), directive.start())
+    };
+    let body = TextSize::from(text.find("`include \"body.vh\"").unwrap() as u32);
+    assert_eq!(place("wire [").0, Some(("body.vh", 1)));
+    assert_eq!(place("wire [").1, body);
+    assert_eq!(place("wire d").0, Some(("more.vh", 1)));
+    assert_eq!(place("wire c").0, Some(("body.vh", 3)));
+    assert_eq!(place("wire e").0, None);
+    assert_eq!(
+        place("wire e").1,
+        TextSize::from(text.find("wire e").unwrap() as u32)
+    );
+}
+
+#[test]
+fn an_error_in_an_included_file_names_the_file_and_the_line() {
+    let options = Options {
+        include: Some(&read_included),
+        ..Options::default()
+    };
+    let text = "module m;\n`include \"bad.vh\"\nendmodule\n";
+    let parse = parse_compiled(text, &options);
+    let [error, ..] = parse.errors() else {
+        panic!("expected an error");
+    };
+    // At the `include: an error with no extent is after it.
+    assert!(text[..usize::from(error.range.end())].ends_with("`include \"bad.vh\""));
+    let message = &error.message;
+    assert!(
+        message.ends_with("(in the included file `bad.vh`, line 2)"),
+        "{message}"
+    );
+}
+
+#[test]
+fn expanded_code_keeps_its_includes_as_written() {
+    let options = Options {
+        include: Some(&read_included),
+        ..Options::default()
+    };
+    let text = "`include \"defs.vh\"\nmodule m;\n`include \"body.vh\"\nwire [`W:0] e;\nendmodule\n";
+    let parse = parse_expanded(text, &options);
+    let expanded = parse.expanded().expect("a macro to expand");
+    assert!(!expanded.text().contains("wire b"), "{}", expanded.text());
+    assert_eq!(expanded.text().lines().count(), text.lines().count());
+    assert_eq!(expanded.included(TextSize::from(30)), None);
+}
+
+#[test]
+fn a_file_that_includes_itself_is_put_in_place_a_bounded_number_of_times() {
+    let read = |_: &str| Some("wire w;\n`include \"self.vh\"\n`include \"self.vh\"\n".to_owned());
+    let options = Options {
+        include: Some(&read),
+        ..Options::default()
+    };
+    let parse = parse_compiled("`include \"self.vh\"\n", &options);
+    let expanded = parse.expanded().expect("files to put in place");
+    let wires = expanded.text().matches("wire w;").count();
+    assert!((1..=1024).contains(&wires), "{wires}");
 }

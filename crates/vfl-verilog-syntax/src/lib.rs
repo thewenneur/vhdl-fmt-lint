@@ -180,12 +180,15 @@ pub struct Parse {
 /// A file with its macro uses replaced by what they stand for: the code
 /// the compiler sees. Its tree is not the file's text; [`Expanded::range`]
 /// gives where in the file a range of it comes from. Each line of the
-/// file is one line of it, so line numbers are the same in both.
+/// file is one line of it, so line numbers are the same in both, unless
+/// included files are in place in it ([`parse_compiled`]): [`Expanded::included`]
+/// then gives the file and the line of what comes from one.
 #[derive(Debug, PartialEq)]
 pub struct Expanded {
     green: GreenNode,
     text: String,
     map: Vec<lexer::Segment>,
+    inclusions: Vec<lexer::Inclusion>,
 }
 
 impl Expanded {
@@ -227,6 +230,32 @@ impl Expanded {
             use_end => use_end,
         };
         TextRange::new(start.into(), end.max(start).into())
+    }
+
+    /// The included file that `offset` of the expanded text comes from,
+    /// when included files are in place ([`parse_compiled`]): its name as
+    /// written after the innermost `` `include `` that leads to it, and
+    /// the line of the file, from 0. `None` for the text of the file
+    /// that was parsed.
+    pub fn included(&self, offset: TextSize) -> Option<(&str, u32)> {
+        let offset = u32::from(offset);
+        let lines = |from: u32, to: u32| {
+            let text = &self.text.as_bytes()[from as usize..to as usize];
+            text.iter().filter(|&&b| b == b'\n').count() as u32
+        };
+        let (mut list, mut base, mut found) = (&self.inclusions, 0, None);
+        while let Some(file) = list
+            .iter()
+            .find(|i| base + i.start <= offset && offset < base + i.end)
+        {
+            let start = base + file.start;
+            // The lines before, without those of the files in place there.
+            let before = file.inner.iter().filter(|i| start + i.end <= offset);
+            let theirs: u32 = before.map(|i| lines(start + i.start, start + i.end)).sum();
+            found = Some((file.name.as_str(), lines(start, offset) - theirs));
+            (list, base) = (&file.inner, start);
+        }
+        found
     }
 
     /// Whether `range` of the expanded text is the file's text as
@@ -346,6 +375,18 @@ pub fn parse_expanded(text: &str, options: &Options) -> Parse {
     parse_lexed(text, options, lexer::lex_expanded(text, options), true)
 }
 
+/// Parses a whole file as a compiler reads it: like [`parse_expanded`],
+/// and each included file that `options.include` reads is in place of its
+/// `` `include `` in the expanded code, with its own macros expanded and
+/// the files it includes in place too. [`Expanded::included`] tells which
+/// file and line a place of the expanded code comes from, and
+/// [`Expanded::range`] gives the `` `include `` of the file for it. An
+/// error in an included file is reported at that `` `include ``, with
+/// the name of the file and the line in its message.
+pub fn parse_compiled(text: &str, options: &Options) -> Parse {
+    parse_lexed(text, options, lexer::lex_compiled(text, options), true)
+}
+
 /// Whether `text`, which does not parse as a file, is as written a piece
 /// of code that another file includes where it goes: see
 /// [`parse_expanded`].
@@ -366,11 +407,15 @@ fn parse_lexed(text: &str, options: &Options, lexed: lexer::Lexed, pieces: bool)
             green,
             text: expansion.text,
             map: expansion.map,
+            inclusions: expansion.inclusions,
         };
         // The errors of the code that is compiled, where the file has it.
         parse_errors = errors;
         for error in &mut parse_errors {
-            if let Some(macro_use) = expanded.macro_use(error.range) {
+            if let Some((file, line)) = expanded.included(error.range.start()) {
+                let (message, line) = (&error.message, line + 1);
+                error.message = format!("{message} (in the included file `{file}`, line {line})");
+            } else if let Some(macro_use) = expanded.macro_use(error.range) {
                 let name = text[macro_use]
                     .split(|c: char| {
                         !(c == '`' || c == '$' || c == '_' || c.is_ascii_alphanumeric())
