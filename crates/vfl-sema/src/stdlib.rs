@@ -135,6 +135,21 @@ pub const VENDOR: &[(&str, &str, &str)] = &[
         include_str!("../stdlib/vendor/altera_mf/altera_mf_components.vhd"),
     ),
     (
+        "lpm",
+        "lpm_components.vhd",
+        include_str!("../stdlib/vendor/lpm/lpm_components.vhd"),
+    ),
+    (
+        "altera",
+        "altera_primitives_components.vhd",
+        include_str!("../stdlib/vendor/altera/altera_primitives_components.vhd"),
+    ),
+    (
+        "altera_lnsim",
+        "altera_lnsim_components.vhd",
+        include_str!("../stdlib/vendor/altera_lnsim/altera_lnsim_components.vhd"),
+    ),
+    (
         "ecp5u",
         "components.vhd",
         include_str!("../stdlib/vendor/ecp5u/components.vhd"),
@@ -156,6 +171,9 @@ pub const VENDOR_LIBRARIES: &[&str] = &[
     "unisim",
     "xpm",
     "altera_mf",
+    "lpm",
+    "altera",
+    "altera_lnsim",
     "ecp5u",
     "machxo2",
     "sb_ice40_components_syn",

@@ -14,6 +14,11 @@
   `altera_std_synchronizer`, `altera_std_synchronizer_bundle`, `altsource_probe` and
   `sld_virtual_jtag`. Hover, go to definition and completion now work on them, and an
   actual of the wrong type is reported.
+- Bundled declarations for three more Intel libraries: `lpm` (`lpm_components`: counters,
+  adders, comparators, multipliers, dividers, muxes, RAM/ROM...), `altera`
+  (`altera_primitives_components`: `ALT_INBUF`/`ALT_OUTBUF`/`ALT_IOBUF` and their forms,
+  `LCELL`, `GLOBAL`, `DFF`, `dffeas`...) and `altera_lnsim` (`altera_pll`,
+  `altera_syncram`, `altera_mult_add`).
 
 ### Fixed
 

@@ -68,7 +68,7 @@
           "default": "fallback"
         },
         "vendor-stubs": {
-          "description": "Load vfl's bundled declarations of vendor primitive libraries (`unisim`, `xpm`, `altera_mf`, `ecp5u`, `machxo2`, `sb_ice40_components_syn`) for a library the design uses and the project does not hold. See Vendor libraries.",
+          "description": "Load vfl's bundled declarations of vendor primitive libraries (`unisim`, `xpm`, `altera_mf`, `lpm`, `altera`, `altera_lnsim`, `ecp5u`, `machxo2`, `sb_ice40_components_syn`) for a library the design uses and the project does not hold. See Vendor libraries.",
           "type": "boolean",
           "default": true
         },

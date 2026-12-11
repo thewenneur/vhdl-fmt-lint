@@ -179,7 +179,7 @@ language server applies its `max-file-size` to the files under it.
 | `libraries` | table | `{}` | Explicit library assignments; see below. |
 | `vhdl-ls` | string | `"fallback"` | How rust_hdl's `vhdl_ls.toml` places files in libraries: `"fallback"` (merged file by file with tool files and the code, ranking last on a tie), `"prefer"` (taken as is, like `[project.libraries]`) or `"off"` (not read). See below. |
 | `max-file-size` | integer or string | `"2MB"` | The language server's limit for generated files such as netlists: in a VHDL file larger than this, only the entities and packages are analyzed (so other files can still instantiate and use them), and the file is not linted; an information diagnostic at its start says so. Formatting is not affected. A number of bytes, or a string with a `KB` or `MB` unit (1024 bytes, 1024 KB); `0` for no limit. `vfl lint` is not limited. |
-| `vendor-stubs` | boolean | `true` | Load vfl's bundled declarations of vendor primitive libraries (`unisim`, `xpm`, `altera_mf`, `ecp5u`, `machxo2`, `sb_ice40_components_syn`) for a library the design uses and the project does not hold. See [Vendor libraries](#vendor-libraries). |
+| `vendor-stubs` | boolean | `true` | Load vfl's bundled declarations of vendor primitive libraries (`unisim`, `xpm`, `altera_mf`, `lpm`, `altera`, `altera_lnsim`, `ecp5u`, `machxo2`, `sb_ice40_components_syn`) for a library the design uses and the project does not hold. See [Vendor libraries](#vendor-libraries). |
 
 ### `[project.libraries]`
 
@@ -250,6 +250,9 @@ is in it:
 | `unisim` | `vcomponents` | Xilinx 7 series and later: clock buffers (`BUFG`, `BUFGCE`, `BUFGMUX`, `BUFR`, ...), I/O buffers (`IBUF`, `OBUF`, `IOBUF`, `IBUFDS`, `OBUFDS`, ...), flip-flops (`FDRE`, `FDSE`, `FDCE`, `FDPE`), `LUT1`-`LUT6`, `SRL16E`, `SRLC32E`, `CARRY4`, `MUXF7/8`, `ODDR`, `IDDR`, `IDELAYE2`, `ODELAYE2`, `IDELAYCTRL`, `ISERDESE2`, `OSERDESE2`, `MMCME2_BASE/ADV`, `PLLE2_BASE/ADV`, `RAMB18E1`, `RAMB36E1`, `FIFO36E1`, `DSP48E1`, `STARTUPE2`, `DNA_PORT` |
 | `xpm` | `vcomponents` | `xpm_cdc_*`, `xpm_fifo_sync`, `xpm_fifo_async`, `xpm_memory_spram/sdpram/tdpram/sprom/dprom` |
 | `altera_mf` | `altera_mf_components` | Intel (Altera) megafunctions: RAM (`altsyncram`, `altdpram`, `altshift_taps`), FIFOs (`scfifo`, `dcfifo`, `dcfifo_mixed_widths`), `altpll`, DDR I/O (`altddio_in/out/bidir`), I/O buffers (`altiobuf_in/out/bidir`), LVDS (`altlvds_rx/tx`), arithmetic (`altmult_add`, `altmult_accum`, `altaccumulate`, `altsqrt`), `altera_std_synchronizer(_bundle)`, debug (`altsource_probe`, `sld_virtual_jtag`) |
+| `lpm` | `lpm_components` | LPM functions: `lpm_counter`, `lpm_add_sub`, `lpm_compare`, `lpm_mult`, `lpm_divide`, `lpm_mux`, `lpm_decode`, `lpm_shiftreg`, `lpm_ff`, `lpm_constant`, `lpm_abs`, `lpm_clshift`, `lpm_bustri`, `lpm_ram_dq`, `lpm_rom` |
+| `altera` | `altera_primitives_components` | I/O buffers (`ALT_INBUF`, `ALT_OUTBUF`, `ALT_IOBUF`, their `_DIFF`/`_TRI` forms), `LCELL`, `GLOBAL`, `CARRY`, `CASCADE`, `OPNDRN`, `TRI`, `DFF`, `DFFE`, `dffeas` |
+| `altera_lnsim` | `altera_lnsim_components` | `altera_pll`, `altera_syncram`, `altera_mult_add` |
 | `ecp5u`, `machxo2` | `components` | Lattice I/O buffers, flip-flops, `DCCA`, `GSR`, `PUR`, PLLs (`EHXPLLL`, `EHXPLLJ`), oscillators, DDR registers, block RAM (`DP16KD`, `DP8KC`) |
 | `sb_ice40_components_syn` | `components` | Lattice iCE40: `SB_IO`, `SB_GB`, `SB_PLL40_CORE`, `SB_RAM40_4K`, oscillators, `SB_LUT4`, `SB_CARRY`, flip-flops |
 
