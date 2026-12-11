@@ -52,7 +52,8 @@ follow its [naming convention](#naming), adding the `use` clause for an
 silencing it on the line or in the file with a `-- vfl-ignore` comment.
 
 A finding can be silenced in the source with `-- vfl-ignore rule-id` at the end of its line
-(or on the line above), or for a whole file with `-- vfl-ignore-file rule-id`; see
+(or on the line above), for a region from `-- vfl-ignore-start rule-id` to
+`-- vfl-ignore-end rule-id`, or for a whole file with `-- vfl-ignore-file rule-id`; see
 [In-source comments](configuration.md#in-source-comments). Verilog files write the same
 comments with `//`: `// vfl-ignore rule-id`.
 

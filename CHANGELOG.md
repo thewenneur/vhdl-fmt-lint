@@ -4,6 +4,10 @@
 
 ### Added
 
+- `-- vfl-ignore-start rule-a, rule-b` turns off only those rules up to
+  `-- vfl-ignore-end rule-a` (a bare `-- vfl-ignore-end` ends every region), or to the end
+  of the file. It takes a justification after `:` like `vfl-ignore`, and works with `//`
+  and `/* */` in Verilog and `#` in vendor files.
 - The bundled `altera_mf` declarations cover 17 more Intel megafunctions: `altdpram`,
   `altshift_taps`, `dcfifo_mixed_widths`, `altddio_bidir`, `altiobuf_in/out/bidir`,
   `altlvds_rx/tx`, `altmult_add`, `altmult_accum`, `altaccumulate`, `altsqrt`,

@@ -110,7 +110,8 @@ vfl lint --changed-since origin/main --changed-lines   # in a pull request
 ```
 
 A finding can be silenced with `-- vfl-ignore rule-id` at the end of its line or on the
-line above, or for a whole file with `-- vfl-ignore-file rule-id`. Without touching the
+line above, for a region from `-- vfl-ignore-start rule-id` to `-- vfl-ignore-end rule-id`,
+or for a whole file with `-- vfl-ignore-file rule-id`. Without touching the
 sources, [`[[lint.waiver]]`](configuration.md#lintwaiver) entries in `vfl.toml` silence
 findings by file, rule, line and message; editors apply them too.
 
