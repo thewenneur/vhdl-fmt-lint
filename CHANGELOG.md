@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `-- vfl-ignore-start rule-a, rule-b` turns off only those rules up to
+  `-- vfl-ignore-end rule-a` (a bare `-- vfl-ignore-end` ends every region), or to the end
+  of the file. It takes a justification after `:` like `vfl-ignore`, and works with `//`
+  and `/* */` in Verilog and `#` in vendor files.
+
 ## [0.21.2] - 2026-12-11
 
 ### Added

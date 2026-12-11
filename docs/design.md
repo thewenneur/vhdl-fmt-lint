@@ -292,7 +292,8 @@ Guarantees, enforced in tests, in the corpus job and at runtime:
   (everything but naming). Per-rule overrides set a level, options, or both; options alone
   turn a rule on at `warn`.
 - Suppression: `-- vfl-ignore [rules]` at the end of a line silences that line, on a line
-  of its own the next line of code; `-- vfl-ignore-file [rules]` the whole file. Without
+  of its own the next line of code; `-- vfl-ignore-file [rules]` the whole file;
+  `-- vfl-ignore-start [rules]` up to `-- vfl-ignore-end [rules]` the lines between. Without
   rules, everything; a category (`naming`) silences all its rules.
 - `vfl lint` analyzes the whole project around the given paths but reports only the given
   files. `--fix` applies safe fixes (`--unsafe-fixes` also the others) and re-lints.
