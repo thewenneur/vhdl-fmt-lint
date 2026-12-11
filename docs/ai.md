@@ -51,7 +51,8 @@ Run them from the project directory. They need no network and change no file.
   `style/magic-number` and `style/file-header` are off in every preset and need this.
 - **Prefer config to source comments** for whole files or directories: a `[[lint.waiver]]`
   with a `reason` instead of `-- vfl-ignore-file` in generated or vendor code. Use
-  `-- vfl-ignore rule` in the source for a single line.
+  `-- vfl-ignore rule` in the source for a single line, and `-- vfl-ignore-start rule` /
+  `-- vfl-ignore-end rule` around a region.
 - **Editor settings override vfl.toml key by key, in the editor only.** Any key set in VS Code,
   Notepad++ or Zed (a format setting, a lint preset, a rule) wins over `vfl.toml` for that key; the command
   line, CI and git hooks read `vfl.toml` alone. Write the team's rules in `vfl.toml`, not in
