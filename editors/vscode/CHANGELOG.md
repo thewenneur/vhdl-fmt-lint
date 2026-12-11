@@ -14,6 +14,8 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
   VHDL, Verilog and SystemVerilog files as you save them, rewriting only the changed lines.
 - `vfl.configFile`: a `vfl.toml` of your own, outside the project, with all your overrides
   over the project's (absolute, `~/...`, or relative to the workspace folder).
+- `vfl: Insert or Update File Header` (also a source action): the `[header]` template of
+  `vfl.toml`, with the file's git history one commit per line.
 
 ## [0.20.2] - 2026-12-10
 

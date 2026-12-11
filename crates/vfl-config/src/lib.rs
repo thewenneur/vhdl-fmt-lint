@@ -54,6 +54,7 @@ pub(crate) struct ConfigFile {
     lint: LintConfig,
     doc: DocConfig,
     generate: GenerateConfig,
+    header: HeaderConfig,
     verilog: VerilogConfig,
     lsp: LspConfig,
     extends: Option<String>,
@@ -69,6 +70,7 @@ impl Default for ConfigFile {
             lint,
             doc,
             generate,
+            header,
             verilog,
             lsp,
         } = Config::default();
@@ -78,6 +80,7 @@ impl Default for ConfigFile {
             lint,
             doc,
             generate,
+            header,
             verilog,
             lsp,
             extends: None,
@@ -95,6 +98,7 @@ pub struct Config {
     pub lint: LintConfig,
     pub doc: DocConfig,
     pub generate: GenerateConfig,
+    pub header: HeaderConfig,
     pub verilog: VerilogConfig,
     pub lsp: LspConfig,
 }
@@ -1078,6 +1082,51 @@ impl GenerateConfig {
     pub fn placeholder(&self) -> Option<&str> {
         Some(self.placeholder.as_str()).filter(|p| !p.is_empty())
     }
+}
+
+/// `[header]`: the file header that `vfl header` and the editor's "Insert
+/// or update file header" action write at the top of a file, with its
+/// git history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HeaderConfig {
+    /// The header, one comment line per line, with fields such as `{file}`
+    /// and a `{history}` line. Empty: no header.
+    pub template: String,
+    /// The `strftime` format of the dates of the header and its history.
+    pub date_format: String,
+    /// One line of `{history}` per commit of the file, with `{date}`,
+    /// `{author}`, `{email}`, `{subject}` and `{hash}`.
+    pub history: String,
+    /// The order of the history lines.
+    pub history_order: HistoryOrder,
+    /// The most commits the history lists, the latest ones; 0: all.
+    pub history_limit: u32,
+    /// Insert or update the header when an editor saves the file.
+    pub update_on_save: bool,
+}
+
+impl Default for HeaderConfig {
+    fn default() -> Self {
+        HeaderConfig {
+            template: String::new(),
+            date_format: "%Y-%m-%d".into(),
+            history: "--   {date}  {author}  {subject}".into(),
+            history_order: HistoryOrder::Newest,
+            history_limit: 0,
+            update_on_save: false,
+        }
+    }
+}
+
+/// The order of the history lines of a file header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryOrder {
+    /// The latest commit first.
+    Newest,
+    /// The first commit first.
+    Oldest,
 }
 
 /// How a testbench instantiates the design under test.

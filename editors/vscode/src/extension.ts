@@ -102,6 +102,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         apply: "first",
       }),
     ),
+    vscode.commands.registerCommand("vfl.updateHeader", () =>
+      vscode.commands.executeCommand("editor.action.sourceAction", {
+        kind: "source.vfl.header",
+        apply: "first",
+      }),
+    ),
     vscode.commands.registerCommand("vfl.generateFixtures", () => {
       // The server offers the action on a selection: a caret alone stands
       // for its line.

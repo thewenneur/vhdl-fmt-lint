@@ -293,3 +293,36 @@ fn a_closed_pipe_stops_output_quietly() {
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert_eq!(out.status.code(), Some(141));
 }
+
+/// `vfl header` writes the git history; `--check` fails until it is up to
+/// date.
+#[test]
+fn header_with_history() {
+    let dir = project(&[
+        (
+            "vfl.toml",
+            "[header]\ntemplate = \"\"\"\n-- {path}\n{history}\n\"\"\"\nhistory = \"-- {author}: {subject}\"\n",
+        ),
+        ("rtl/a.vhd", "entity a is end;\n"),
+    ]);
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .current_dir(dir.path())
+            .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+            .args(args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !git(&["init", "-q"]) {
+        return; // No git.
+    }
+    assert!(git(&["add", "-A"]) && git(&["commit", "-qm", "first"]));
+    let (ok, out, _) = vfl(dir.path(), &["header", "--check"]);
+    assert!(!ok && out.contains("a.vhd: header would change"), "{out}");
+    let (ok, _, err) = vfl(dir.path(), &["header"]);
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(dir.path().join("rtl/a.vhd")).unwrap();
+    assert_eq!(text, "-- rtl/a.vhd\n-- Ada: first\n\nentity a is end;\n");
+    let (ok, _, err) = vfl(dir.path(), &["header", "--check"]);
+    assert!(ok, "{err}");
+}

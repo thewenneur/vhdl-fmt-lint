@@ -7527,6 +7527,48 @@
       },
       "additionalProperties": false
     },
+    "header": {
+      "type": "object",
+      "description": "The file header written by `vfl header` and the editors' \"Insert or update file header\" action, with the git history of the file.",
+      "additionalProperties": false,
+      "properties": {
+        "template": {
+          "description": "The header: `--` comment lines with fields (`{file}`, `{path}`, `{author}`, `{email}`, `{editor}`, `{editor_email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line, replaced by one line per commit. Empty: no header.",
+          "type": "string",
+          "default": ""
+        },
+        "date_format": {
+          "description": "The strftime format of the dates of the header and its history.",
+          "type": "string",
+          "default": "%Y-%m-%d"
+        },
+        "history": {
+          "description": "One line of `{history}` per commit of the file: a `--` comment with `{date}`, `{author}`, `{email}`, `{subject}` and `{hash}`.",
+          "type": "string",
+          "default": "--   {date}  {author}  {subject}"
+        },
+        "history_order": {
+          "description": "The order of the history lines: the latest commit first, or the first commit first.",
+          "type": "string",
+          "enum": [
+            "newest",
+            "oldest"
+          ],
+          "default": "newest"
+        },
+        "history_limit": {
+          "description": "The most commits the history lists, the latest ones; 0: all.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "update_on_save": {
+          "description": "Insert or update the header when an editor saves the file (VS Code and other LSP clients that send willSaveWaitUntil, Notepad++).",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "lsp": {
       "type": "object",
       "description": "Language server features that are a matter of taste.",
