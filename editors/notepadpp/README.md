@@ -70,11 +70,12 @@ are ready, and are dropped if the file changed in the meantime.
   renamed too; a name that would clash with another is refused.
 - **Go to symbol in file** lists the file's declarations, nested; **Go to symbol in project**
   searches the declarations of the whole project.
-- **Show design hierarchy** lists the instantiation tree of the project, from each entity
-  or Verilog module nothing else instantiates, indented by depth, across the two
-  languages, with generate statements and blocks as
-  groups and the instances that bind to nothing marked; choosing a line goes to the
-  instance.
+- **Show design hierarchy** opens the **Design hierarchy** panel, docked like the Function
+  List: the instantiation tree of the project, from each entity or Verilog module nothing
+  else instantiates (or from the top you set), across the two languages, with generate
+  statements and blocks as groups and the instances that bind to nothing marked.
+  Double-click a node to go to the instance; right-click it to go to the entity or
+  architecture, set it as the top, or generate its testbench.
 - **Code generation**: insert an entity or component instantiation or a component
   declaration at the caret, or generate a testbench next to the entity.
 - **Documentation and diagrams**: write the documentation of the project, or open the page
@@ -129,7 +130,7 @@ commands when the plugin is upgraded.
 | Go to symbol in file | Lists the declarations of the current file. |
 | Fold code | Notepad++ folds VHDL and Verilog itself, from the fold margin or the **View** menu; the language server's folding is for editors that have none. |
 | Go to symbol in project | Searches the declarations of the project by name, starting from the word at the caret. |
-| Show design hierarchy | Lists the instantiation tree of the project, with unsaved edits counted: each entity or Verilog module nothing else instantiates (testbenches included), then its instances as `label : entity (architecture)` or `label : module`, indented by depth, whichever language instantiates which. Generate statements and blocks group the instances inside them; instances of nothing in the project are marked `[not found]`. Choosing a line goes to the instance. It is a list rather than a docked tree panel: it is built from the same Scintilla list as the other commands, opens where you are, and filters as you type. |
+| Show design hierarchy | Shows or hides the **Design hierarchy** panel, docked on the right at first (drag it anywhere; Notepad++ reopens it at startup if it was open). It holds the instantiation tree of the project, with unsaved edits counted: each entity or Verilog module nothing else instantiates (testbenches included), then its instances as `label : entity (architecture)` or `label : module`, whichever language instantiates which. Generate statements and blocks group the instances inside them; instances of nothing in the project are marked `[not found]`. Double-click a node, or press Enter, to go to the instance. The right-click menu has **Go to instance**, **Go to entity** (**Go to module**), **Go to architecture**, **Set as top** (the tree then starts from that node; **Show all tops** goes back), **Generate testbench** and **Refresh**. The tree is asked for only while the panel is open: when it opens, after a save, and when another VHDL or Verilog file comes to the front; nodes you expanded stay expanded. |
 | Insert entity instantiation, Insert component instantiation, Insert component declaration | Lists the entities and the Verilog modules of the project, those of the current file first, and inserts the code for the one picked at the caret. The instantiation is written in the language of the file: a Verilog one (`m u_m (.clk(clk), ...);`) in a Verilog or SystemVerilog file. |
 | Generate testbench | Lists the entities and the Verilog modules of the project and writes a testbench for the one picked next to it (`<entity>_tb.vhd`, or `<module>_tb.v` or `<module>_tb.sv` for a module, see `[generate]` in `vfl.toml`), then opens it. |
 | Generate fixture values | Gives the constant, signal and variable declarations the selection touches (or the one at the caret) an initial value of their type and size, for tests: a bit string as wide as the vector, an integer in its range, an enumeration literal, an aggregate for records and arrays. Widths that depend on generics use their default values. The values look random but depend only on the name, so asking again gives the same ones. Replaces an initial value already there. |

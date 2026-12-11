@@ -29,9 +29,11 @@ pub enum Key {
     Command,
     /// Checking the files on disk for changes.
     Rescan,
+    /// The design hierarchy panel.
+    Hierarchy,
 }
 
-const KEYS: usize = 7;
+const KEYS: usize = 8;
 
 impl Key {
     fn index(self) -> usize {

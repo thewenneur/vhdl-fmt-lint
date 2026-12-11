@@ -15,6 +15,8 @@ pub mod update;
 pub mod worker;
 
 #[cfg(windows)]
+mod panel;
+#[cfg(windows)]
 mod plugin;
 #[cfg(windows)]
 mod tools;

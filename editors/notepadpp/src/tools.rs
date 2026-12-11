@@ -64,9 +64,6 @@ enum Action {
     Fix(QuickFix),
     /// Generate code from an entity, by qualified name.
     Generate(Kind, String),
-    /// A line that goes nowhere, such as an instance of a vendor
-    /// primitive.
-    Nothing,
 }
 
 fn tell(text: &str) {
@@ -155,7 +152,6 @@ pub(crate) fn list_selected(n: &ScNotification) {
             apply_fix(here, fix);
         }
         Action::Generate(kind, entity) => generate_from(kind, &entity),
-        Action::Nothing => {}
     }
 }
 
@@ -191,7 +187,7 @@ fn select(sci: Hwnd, buffer: &BufferText, range: Range<usize>) {
     send(sci, SCI_SCROLLCARET, 0, 0);
 }
 
-fn open_location(location: &Location, remember_here: bool) {
+pub(crate) fn open_location(location: &Location, remember_here: bool) {
     let here = here();
     if remember_here {
         remember(&here);
@@ -468,36 +464,6 @@ pub(crate) fn project_problems() {
                         ),
                         Action::Go(p.location),
                     )
-                })
-                .collect();
-            show_list(&here, items);
-        },
-    );
-}
-
-/// Lists the design hierarchy of the project, from every entity no other
-/// entity instantiates, indented by depth; picking a line goes to the
-/// instance (a top's entity).
-pub(crate) fn design_hierarchy() {
-    here().ask(
-        Key::Command,
-        |engine, path, buffer, _| {
-            let tree = engine.hierarchy(path, &buffer.text);
-            crate::engine::hierarchy_lines(&tree)
-        },
-        |here, lines| {
-            if lines.is_empty() {
-                tell("No entity found in the project.");
-                return;
-            }
-            let items = lines
-                .into_iter()
-                .map(|(label, place)| {
-                    let action = match place {
-                        Some(location) => Action::Go(location),
-                        None => Action::Nothing,
-                    };
-                    (label, action)
                 })
                 .collect();
             show_list(&here, items);
@@ -801,7 +767,7 @@ pub(crate) fn generate(kind: Kind) {
     );
 }
 
-fn generate_from(kind: Kind, entity: &str) {
+pub(crate) fn generate_from(kind: Kind, entity: &str) {
     let entity = entity.to_owned();
     here().ask(
         Key::Command,

@@ -4,6 +4,13 @@
 
 ### Added
 
+- Notepad++: **Show design hierarchy** opens a docked **Design hierarchy** panel, a tree like
+  VS Code's view instead of a list. Double-click goes to the instance; the right-click menu
+  goes to the entity (module) or architecture, sets the node as the top (**Show all tops**
+  goes back), generates its testbench, or refreshes. It is only asked for while open: on
+  opening, after a save and when another HDL file comes to the front, on the plugin's
+  background thread.
+
 - The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
   (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
   turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.

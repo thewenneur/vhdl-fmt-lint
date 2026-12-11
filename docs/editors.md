@@ -72,7 +72,7 @@ Every menu command, the settings included, can be given a key in **Settings > Sh
 Mapper > Plugin commands** (filter on `vfl`); see
 [Commands](../editors/notepadpp/README.md#commands).
 
-**Show design hierarchy** lists the instantiation tree of the project: see
+**Show design hierarchy** opens a docked panel with the instantiation tree of the project: see
 [Design hierarchy](#design-hierarchy).
 
 ## Zed
@@ -321,7 +321,7 @@ editor asks for it, never on an edit.
 | Editor | Where |
 |---|---|
 | VS Code | **Design Hierarchy** view in the Explorer |
-| Notepad++ | **Plugins > vfl > Show design hierarchy**, a list indented by depth |
+| Notepad++ | **Plugins > vfl > Show design hierarchy**, a docked tree panel; right-click a node to go to its entity or architecture, set it as top, or generate its testbench |
 | Zed | Not available: Zed extensions cannot add tree views |
 | Others | Any client that can send a custom request, see below |
 
