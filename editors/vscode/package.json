@@ -1363,6 +1363,12 @@
           "scope": "resource",
           "markdownDescription": "Format the line you just finished as you type: the line of a `;`, or the line above a new line. A project can turn it off for everyone with `on_type = false` under `[format]` in `vfl.toml`."
         },
+        "vfl.format.onSave": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Format VHDL, Verilog and SystemVerilog files when you save them (not on auto save after a delay). Only the changed lines are rewritten, so the view does not move. Same as `#editor.formatOnSave#` for these languages; either one is enough."
+        },
         "vfl.hierarchy.top": {
           "type": "string",
           "default": "",
@@ -1447,6 +1453,11 @@
       {
         "command": "vfl.toggleFormatOnType",
         "title": "Toggle Format on Type",
+        "category": "vfl"
+      },
+      {
+        "command": "vfl.toggleFormatOnSave",
+        "title": "Toggle Format on Save",
         "category": "vfl"
       },
       {
