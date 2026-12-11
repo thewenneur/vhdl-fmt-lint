@@ -611,7 +611,11 @@ fn file_summary(
             implicit: true,
         })
         .collect();
-    FileSummary { units, refs }
+    FileSummary {
+        units,
+        refs,
+        libraries: Vec::new(),
+    }
 }
 
 /// The key a module is known by in VHDL: its name in lower case, as VHDL

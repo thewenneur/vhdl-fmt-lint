@@ -214,7 +214,7 @@ pub struct ProjectConfig {
     #[serde(rename = "max-file-size")]
     pub max_file_size: FileSize,
     /// Whether the bundled declarations of vendor primitive libraries
-    /// (`unisim`, `xpm`, `altera_mf`, Lattice's) are loaded for a library
+    /// (`unisim`, `xpm`, `altera_mf`, `lpm`, Lattice's) are loaded for a library
     /// the design uses and the project does not hold.
     #[serde(rename = "vendor-stubs")]
     pub vendor_stubs: bool,

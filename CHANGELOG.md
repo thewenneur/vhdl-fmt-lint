@@ -8,6 +8,17 @@
   `-- vfl-ignore-end rule-a` (a bare `-- vfl-ignore-end` ends every region), or to the end
   of the file. It takes a justification after `:` like `vfl-ignore`, and works with `//`
   and `/* */` in Verilog and `#` in vendor files.
+- The bundled `altera_mf` declarations cover 17 more Intel megafunctions: `altdpram`,
+  `altshift_taps`, `dcfifo_mixed_widths`, `altddio_bidir`, `altiobuf_in/out/bidir`,
+  `altlvds_rx/tx`, `altmult_add`, `altmult_accum`, `altaccumulate`, `altsqrt`,
+  `altera_std_synchronizer`, `altera_std_synchronizer_bundle`, `altsource_probe` and
+  `sld_virtual_jtag`. Hover, go to definition and completion now work on them, and an
+  actual of the wrong type is reported.
+- Bundled declarations for three more Intel libraries: `lpm` (`lpm_components`: counters,
+  adders, comparators, multipliers, dividers, muxes, RAM/ROM...), `altera`
+  (`altera_primitives_components`: `ALT_INBUF`/`ALT_OUTBUF`/`ALT_IOBUF` and their forms,
+  `LCELL`, `GLOBAL`, `DFF`, `dffeas`...) and `altera_lnsim` (`altera_pll`,
+  `altera_syncram`, `altera_mult_add`).
 
 ### Changed
 
@@ -17,6 +28,12 @@
   different projects.
 - Hover no longer lists the values of `std` and `ieee` enumerations (`std_ulogic`,
   `boolean`, `bit`, `character`...). Enumerations of the design still show theirs.
+
+### Fixed
+
+- A vendor library that is only named (`library altera_mf; use altera_mf.all;`, as in
+  Quartus's generated IP files) loads its bundled declarations, instead of a
+  `sema/unknown-library` note.
 
 ## [0.21.2] - 2026-12-11
 

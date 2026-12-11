@@ -229,6 +229,85 @@ end architecture;
     );
 }
 
+#[test]
+fn altera_mf_stubs_resolve_megafunctions() {
+    let text = "\
+library ieee;
+use ieee.std_logic_1164.all;
+library altera_mf;
+use altera_mf.altera_mf_components.all;
+
+entity top is
+  port (clk, d : in std_logic; v : in std_logic_vector(7 downto 0); q : out std_logic);
+end entity;
+
+architecture rtl of top is
+begin
+  u0 : altshift_taps generic map (number_of_taps => 1, tap_distance => 4, width => 8)
+    port map (clock => clk, shiftin => v, shiftout => open, taps => open);
+  u1 : altera_std_synchronizer generic map (depth => 2)
+    port map (clk => clk, reset_n => '1', din => d, dout => q);
+  u2 : dcfifo_mixed_widths generic map (lpm_width => 8, lpm_width_r => 4)
+    port map (data => v, rdclk => clk, rdreq => '0', wrclk => clk, wrreq => '0', q => open);
+  -- What they declare is checked.
+  u3 : altsqrt generic map (width => 8) port map (radical => v, clk => v);
+end architecture;
+";
+    let analysis = Analysis::with_stubs(
+        vec![input("top.vhd", "work", text)],
+        Vec::new(),
+        &["altera_mf"],
+    );
+    let messages: Vec<String> = (analysis.diagnostics().iter())
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    assert_eq!(
+        messages,
+        ["sema/type-mismatch: expected `STD_LOGIC`, found `STD_LOGIC_VECTOR`"]
+    );
+}
+
+#[test]
+fn intel_lpm_primitive_and_lnsim_stubs_resolve() {
+    let text = "\
+library ieee;
+use ieee.std_logic_1164.all;
+library lpm, altera, altera_lnsim;
+use lpm.lpm_components.all;
+use altera.altera_primitives_components.all;
+use altera_lnsim.altera_lnsim_components.all;
+
+entity top is
+  port (clk, d : in std_logic; v : in std_logic_vector(7 downto 0); pad : inout std_logic);
+end entity;
+
+architecture rtl of top is
+  constant mux_in : std_logic_2d(1 downto 0, 7 downto 0) := (others => (others => '0'));
+begin
+  u0 : lpm_counter generic map (lpm_width => 8) port map (clock => clk, q => open);
+  u1 : lpm_mux generic map (lpm_size => 2, lpm_width => 8, lpm_widths => 1)
+    port map (data => mux_in, sel => v(0 downto 0), result => open);
+  u2 : ALT_IOBUF generic map (io_standard => \"3.3-V LVTTL\") port map (i => d, oe => '1', o => open, io => pad);
+  u3 : altera_pll generic map (number_of_clocks => 2, output_clock_frequency0 => \"100 MHz\")
+    port map (refclk => clk, rst => '0', outclk => open, locked => open);
+  -- What they declare is checked.
+  u4 : LCELL port map (a_in => v, a_out => open);
+end architecture;
+";
+    let analysis = Analysis::with_stubs(
+        vec![input("top.vhd", "work", text)],
+        Vec::new(),
+        &["lpm", "altera", "altera_lnsim"],
+    );
+    let messages: Vec<String> = (analysis.diagnostics().iter())
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    assert_eq!(
+        messages,
+        ["sema/type-mismatch: expected `STD_LOGIC`, found `STD_LOGIC_VECTOR`"]
+    );
+}
+
 /// With a placeholder, the default-value fix assigns it instead of a guess.
 #[test]
 fn branch_default_fix_uses_the_placeholder() {
