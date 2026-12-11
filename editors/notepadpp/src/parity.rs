@@ -71,6 +71,7 @@ pub const FEATURES: &[(&str, &[&str])] = &[
             "Generate testbench",
             "Generate project config (vfl.toml)",
             "Generate fixture values",
+            "Refactor at caret",
             "Insert or update file header",
         ],
     ),
@@ -85,6 +86,7 @@ pub const FEATURES: &[(&str, &[&str])] = &[
         vfl_lsp::generate::FIXTURE_KIND,
         &["Generate fixture values"],
     ),
+    (vfl_lsp::interface::KIND, &["Refactor at caret"]),
     (
         vfl_lsp::settings::GENERATE_CONFIG_KIND,
         &["Generate project config (vfl.toml)"],
@@ -149,6 +151,7 @@ pub const VHDL_ONLY: &[(&str, &str)] = &[
         "writes VHDL, for an architecture",
     ),
     ("Generate fixture values", "reads VHDL declarations"),
+    ("Refactor at caret", "reads VHDL interfaces and signals"),
 ];
 
 #[cfg(test)]

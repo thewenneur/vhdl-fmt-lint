@@ -70,6 +70,7 @@ pub const NAMES: &[&str] = &[
     "My settings file (over vfl.toml)",
     "My Verilog mode (over vfl.toml)...",
     "",
+    "Refactor at caret",
     "Insert or update file header",
 ];
 

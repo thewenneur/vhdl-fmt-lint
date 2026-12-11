@@ -111,6 +111,23 @@ pub(super) fn code_actions(
             }));
         }
     }
+    let interface = CodeActionKind::new(crate::interface::KIND);
+    if world.is_vhdl(file) && wants(&interface) {
+        // Worked out when chosen: they reach across the project.
+        for offer in crate::interface::offers(world, file, start) {
+            out.push(CodeActionOrCommand::CodeAction(CodeAction {
+                title: offer.title,
+                kind: Some(interface.clone()),
+                data: serde_json::to_value(InterfaceData {
+                    interface: offer.what,
+                    uri: uri.clone(),
+                    name: [offer.name.start().into(), offer.name.end().into()],
+                })
+                .ok(),
+                ..Default::default()
+            }));
+        }
+    }
     if wants(&CodeActionKind::new(crate::header::HEADER_KIND)) {
         out.extend(crate::header::code_actions(world, &uri));
     }
@@ -216,4 +233,26 @@ pub(crate) fn compatible_fixes<'a>(
         kept.push(fix);
     }
     kept
+}
+
+/// What an interface refactor needs: what it is about, and its name.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct InterfaceData {
+    interface: crate::interface::What,
+    uri: Url,
+    name: [u32; 2],
+}
+
+/// The edits of an interface refactor, across the project.
+pub(super) fn resolve_interface(
+    world: &mut World,
+    mut action: CodeAction,
+    data: InterfaceData,
+) -> Result<CodeAction, String> {
+    world.refresh();
+    let file = file_of(world, &data.uri).ok_or("the file is not analyzed")?;
+    let [start, end] = data.name.map(TextSize::from);
+    let edits = crate::interface::edits(world, file, TextRange::new(start, end), data.interface)?;
+    action.edit = Some(workspace_edit(world, edits));
+    Ok(action)
 }

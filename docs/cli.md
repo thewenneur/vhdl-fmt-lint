@@ -477,6 +477,19 @@ client. It offers:
   and variable declarations it touches a fixture value of their type and size (vector
   widths through generics at their default values, integer ranges, enumerations, records
   and arrays), worked out when it is chosen;
+- `refactor.rewrite.interface` code actions that carry a change across the project so
+  that it stays valid, worked out when chosen: in an entity's header, its components take
+  its generic and port clauses and every instance drops the associations of what is gone
+  and associates what it must (an object of the same name, else `open`, as the
+  `sema/unassociated-port` fix does), naming positional associations first when the
+  formals before them changed (as a component not yet updated tells), and signals wired to
+  a port whose type changed take its new type, the instance's generics put in; in a
+  component, its instances follow it; in a subprogram's specification, its other
+  declaration or body takes it and every call follows (a call gets a missing argument's own
+  name, to fill in); on a signal declaration, the signal goes with its assignments and its
+  name in sensitivity lists, `open` taking its place as a port's actual (refused when it
+  is read anywhere else). Rename a port or parameter with rename first, which keeps its
+  connections;
 - the design hierarchy, of entities and Verilog modules, with the custom `vfl/hierarchy` request
   ([editors.md](editors.md#design-hierarchy));
 - settings from the editor for projects without a config file: `vfl.toml` keys under

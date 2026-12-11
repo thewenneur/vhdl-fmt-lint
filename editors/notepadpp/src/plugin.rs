@@ -107,6 +107,7 @@ const MENU: &[(&str, Option<extern "C" fn()>)] = &[
     ("My settings file (over vfl.toml)", Some(cmd_settings_file)),
     ("My Verilog mode (over vfl.toml)...", Some(cmd_verilog_mode)),
     ("", None),
+    ("Refactor at caret", Some(cmd_refactor)),
     ("Insert or update file header", Some(cmd_update_header)),
 ];
 
@@ -886,6 +887,10 @@ extern "C" fn cmd_generate_spec() {
 
 extern "C" fn cmd_generate_fixtures() {
     guard(tools::generate_fixtures);
+}
+
+extern "C" fn cmd_refactor() {
+    guard(tools::refactor);
 }
 
 extern "C" fn cmd_update_header() {
