@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- The VS Code extension is published to the Visual Studio Marketplace by the Release workflow
+  (Trusted Publishing, no stored token), so VS Code updates it itself. The Marketplace build
+  turns off the extension's own GitHub update check; the `.vsix` on the release keeps it.
+
 ## [0.20.2] - 2026-12-10
 
 ### Fixed

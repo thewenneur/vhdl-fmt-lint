@@ -539,6 +539,8 @@ async function checkForUpdate(): Promise<void> {
   const last = extensionContext.globalState.get<number>(LAST_UPDATE_CHECK, 0);
   if (
     !automatic ||
+    // Marketplace build (release.yml sets it): VS Code updates it, ours would fight that.
+    extensionContext.extension.packageJSON.vflStore ||
     extensionContext.extensionMode !== vscode.ExtensionMode.Production ||
     Date.now() - last < UPDATE_INTERVAL_MS
   ) {
