@@ -138,8 +138,10 @@ impl Suppressions {
             if !(rest.is_empty() || rest.starts_with([' ', '\t', ':'])) {
                 continue;
             }
+            let rest = rest.trim_start_matches(':');
+            // `rule : justification`: rule ids never hold a `:`.
+            let rest = rest.split(':').next().unwrap_or_default();
             let rules: Vec<String> = rest
-                .trim_start_matches(':')
                 .split([',', ' ', '\t'])
                 .map(str::trim)
                 .filter(|r| !r.is_empty())
@@ -300,6 +302,15 @@ mod tests {
         assert!(s.suppressed("naming/signal", 3));
         assert!(!s.suppressed("naming/signal", 2));
         assert!(s.suppressed("sema/unused-signal", 0));
+    }
+
+    #[test]
+    fn justification_after_a_colon() {
+        let s = suppressions("signal x : bit; -- vfl-ignore style/tabs, naming : kept for style\n");
+        assert!(s.suppressed("style/tabs", 0));
+        assert!(s.suppressed("naming/signal", 0));
+        // The words of the justification are not rules.
+        assert_eq!(s.lines[0].1, ["style/tabs", "naming"]);
     }
 
     fn verilog(text: &str, pragmas: bool) -> Suppressions {
