@@ -1214,7 +1214,11 @@ fn file_units(file_id: FileId, file: &AnalyzedFile, libraries: &[String]) -> Vec
                 })
                 .flat_map(|n| n.children())
                 .any(|n| n.kind() == SyntaxKind::CONTEXT_REFERENCE);
-        let names = unit_names(&design_unit, inherits.then_some(libraries));
+        let mut names = unit_names(&design_unit, inherits.then_some(libraries));
+        // Only a configuration has block configurations: no walk for the others.
+        if kind == DeclKind::Configuration {
+            names.architectures = configured_architectures(&node);
+        }
         for library in &file.libraries {
             out.push((
                 UnitInfo {
@@ -1346,7 +1350,7 @@ fn unit_names(design_unit: &SyntaxNode, libraries: Option<&[String]>) -> UnitNam
     }
     own.retain(|l| l != "work" && l != "std");
     UnitNames {
-        architectures: configured_architectures(design_unit),
+        architectures: Vec::new(),
         units,
         libraries: own,
         others,
