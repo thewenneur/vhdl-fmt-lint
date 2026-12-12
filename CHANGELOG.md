@@ -17,6 +17,10 @@
   wires, labelled stubs), for a tool that draws them itself, such as a simulator's window.
   `block` and `dataflow` draw the same diagrams as SVG, unchanged.
 
+- `vfl_doc::verilog_units` reads the modules, interfaces and packages of Verilog files
+  for `model::build`, for a tool that builds the documentation model from files of its own
+  rather than from a loaded project.
+
 ### Fixed
 
 - `vfl order --top` keeps the entity that a component binds to by default when the

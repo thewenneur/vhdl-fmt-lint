@@ -630,6 +630,31 @@ fn verilog_modules_are_documented_and_in_the_hierarchy() {
     assert!(!page.contains("## Architecture"), "{page}");
 }
 
+/// A tool with files of its own, not a project, gets the same model.
+#[test]
+fn verilog_units_of_files_without_a_project() {
+    let text = "module core(input clk, output [7:0] q);\n\
+                  wire [7:0] d;\n\
+                  leaf u_a (.clk(clk), .q(d));\n\
+                  leaf u_b (.clk(clk), .d(d), .q(q));\n\
+                endmodule\n\
+                module leaf(input clk, input [7:0] d, output [7:0] q);\nendmodule\n";
+    let file = vfl_project::VerilogFile::new(
+        "core.v".into(),
+        text.into(),
+        vfl_project::Encoding::Utf8,
+        &vfl_config::Config::default(),
+        std::path::Path::new("."),
+        vfl_config::VerilogStandard::Verilog2005,
+    );
+    let config = DocConfig::default();
+    let units = vfl_doc::verilog_units(&[(&file, "core.v".into(), "work")], &config);
+    let d = vfl_doc::model::build(&[], units, &config, String::new());
+    let core = d.entities.iter().position(|e| e.name == "core").unwrap();
+    let placed = vfl_doc::block::block_diagram(&d, core, 0).unwrap();
+    assert!(placed.wires.iter().any(|w| w.net == "d"), "{placed:?}");
+}
+
 fn transitions(fsm: &vfl_doc::Fsm) -> Vec<String> {
     fsm.transitions
         .iter()

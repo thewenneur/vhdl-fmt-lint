@@ -58,6 +58,29 @@ pub fn load_spec(
     load_inner(project, config, true)
 }
 
+/// The modules, interfaces and packages of Verilog files, for
+/// [`model::build`]: each file with its path as the documentation shows it
+/// and its library. For a tool that builds the model from files of its own
+/// rather than from a loaded project, such as a simulator.
+pub fn verilog_units(
+    files: &[(&vfl_project::VerilogFile, String, &str)],
+    config: &DocConfig,
+) -> (Vec<model::Entity>, Vec<model::Package>) {
+    let files: Vec<verilog::File> = files
+        .iter()
+        .map(|(file, path, library)| verilog::File::new(file, path.clone(), library, config))
+        .collect();
+    let mut units = (Vec::new(), Vec::new());
+    if !files.is_empty() {
+        let known = verilog::Known::new(&files);
+        for file in &files {
+            verilog::read(file, &known, config, &mut units.0, &mut units.1);
+        }
+        verilog::bind(&mut units.0, &files);
+    }
+    units
+}
+
 fn load_inner(
     project: &Project,
     config: &DocConfig,
