@@ -431,7 +431,6 @@ impl<'a> Resolver<'a> {
     }
 
     fn configuration(&mut self, node: &SyntaxNode) {
-        // Only the entity is checked; block configurations are not analyzed.
         if let Some(name) = node.children().find(|n| n.kind() == SyntaxKind::NAME)
             && let Some(token) = simple_name_token(&name)
         {
@@ -449,13 +448,154 @@ impl<'a> Resolver<'a> {
                 ),
             }
         }
+        let entity = node
+            .children()
+            .find(|n| n.kind() == SyntaxKind::NAME)
+            .and_then(|n| simple_name_token(&n))
+            .map(|t| identifier_key(t.text()));
         for child in node.children() {
-            if child.kind() == SyntaxKind::USE_CLAUSE || child.kind() == SyntaxKind::ATTRIBUTE_SPEC
-            {
-                self.visit(&child);
+            match child.kind() {
+                SyntaxKind::USE_CLAUSE | SyntaxKind::ATTRIBUTE_SPEC => self.visit(&child),
+                SyntaxKind::BLOCK_CONFIGURATION => {
+                    let library = self.library.clone();
+                    self.block_configuration(&child, entity.as_deref().map(|e| (&*library, e)));
+                }
+                _ => {}
             }
         }
     }
+
+    /// `for arch ... end for;` in a configuration: the component
+    /// configurations inside see what the architecture `arch` of `entity`
+    /// (a library and a name) declares. Without an entity, the block is one
+    /// of that architecture (a generate or block statement) and sees the same.
+    ///
+    /// Nothing here is reported: a name that is not found, say a component
+    /// declared in a generate statement, is unknown rather than an error.
+    fn block_configuration(&mut self, node: &SyntaxNode, entity: Option<(&str, &str)>) {
+        let pushed = entity.is_some();
+        if let Some((library, entity)) = entity {
+            let mut frame = Frame::default();
+            let arch = node
+                .children()
+                .find(|n| n.kind() == SyntaxKind::NAME)
+                .and_then(|n| simple_name_token(&n));
+            if let Some(token) = arch
+                && let Some(unit) =
+                    self.ctx
+                        .architecture(library, entity, &identifier_key(token.text()))
+            {
+                self.refs.push(Reference {
+                    range: token.text_range(),
+                    targets: smallvec![Target::Decl(DeclId { unit, index: 0 })],
+                    access: Access::Other,
+                });
+                if let Some(result) = self.ctx.result(unit) {
+                    frame.inherited.push(result.region.clone());
+                    frame.imports = result.imports.clone();
+                    frame.libraries = result.libraries.clone();
+                }
+                let primary = self.ctx.unit_in_library(library, entity, self.file);
+                if let Some(result) = primary.and_then(|u| self.ctx.result(u)) {
+                    frame.inherited.push(result.region.clone());
+                }
+            }
+            self.frames.push(frame);
+            self.push_opaque();
+        }
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::USE_CLAUSE => self.visit(&child),
+                SyntaxKind::BLOCK_CONFIGURATION => self.block_configuration(&child, None),
+                SyntaxKind::COMPONENT_CONFIGURATION => self.component_configuration(&child),
+                _ => {}
+            }
+        }
+        if pushed {
+            self.pop_frame();
+        }
+    }
+
+    /// `for u1 : comp use entity work.e(a) generic map (..); end for;`: the
+    /// maps of the binding may name the generics and ports of the component.
+    fn component_configuration(&mut self, node: &SyntaxNode) {
+        let mut frame = Frame::default();
+        // What the instance is bound to, for a block configuration inside:
+        // the entity of the binding, or the one named as the component.
+        let mut bound: Option<(String, String)> = None;
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::NAME | SyntaxKind::SELECTED_NAME => {
+                    if let Lookup::Found(targets) = self.name_expr(&child, Access::Other)
+                        && let Some(members) = self.members_of(&targets)
+                    {
+                        frame.inherited.push(members);
+                    }
+                    if let Some(token) = last_name_token(&child) {
+                        bound = Some((self.library.clone(), identifier_key(token.text())));
+                    }
+                }
+                SyntaxKind::BINDING_INDICATION => {
+                    self.frames.push(std::mem::take(&mut frame));
+                    self.push_opaque();
+                    self.binding_indication(&child);
+                    self.pop_frame();
+                    if let Some(entity) = self.bound_entity(&child) {
+                        bound = Some(entity);
+                    }
+                }
+                SyntaxKind::BLOCK_CONFIGURATION => {
+                    let bound = bound.clone();
+                    self.block_configuration(
+                        &child,
+                        // Unknown: an empty name finds no architecture.
+                        Some(bound.as_ref().map_or(("", ""), |(l, e)| (l, e))),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The library and name of the entity that `use entity lib.e(arch)` names.
+    fn bound_entity(&self, binding: &SyntaxNode) -> Option<(String, String)> {
+        if !has_token(binding, SyntaxKind::ENTITY_KW) {
+            return None;
+        }
+        let name = binding.children().find(|n| {
+            matches!(
+                n.kind(),
+                SyntaxKind::NAME | SyntaxKind::SELECTED_NAME | SyntaxKind::CALL_EXPR
+            )
+        })?;
+        let name = match name.kind() {
+            SyntaxKind::CALL_EXPR => name.children().next()?,
+            _ => name,
+        };
+        let token = last_name_token(&name)?;
+        let targets = &self
+            .refs
+            .iter()
+            .rev()
+            .find(|r| r.range == token.text_range())?
+            .targets;
+        targets.iter().find_map(|t| match t {
+            Target::Decl(id) => {
+                let unit = self.ctx.units.get(id.unit as usize)?;
+                (unit.kind == DeclKind::Entity && id.index == 0)
+                    .then(|| (unit.library.clone(), unit.name.clone()))
+            }
+            Target::Library(_) => None,
+        })
+    }
+}
+
+/// The last identifier of a name: `e` of `work.e`.
+fn last_name_token(name: &SyntaxNode) -> Option<vfl_syntax::SyntaxToken> {
+    name.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))
+        .last()
 }
 
 /// `rising_edge(clk)`, `falling_edge(clk)` or `clk'event`.

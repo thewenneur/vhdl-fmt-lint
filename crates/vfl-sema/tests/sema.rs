@@ -337,3 +337,96 @@ end architecture;
     assert_eq!(fix_text(None).trim(), "q <= '0';");
     assert_eq!(fix_text(Some("TODO")).trim(), "q <= TODO;");
 }
+
+/// What the names in the block configurations of a configuration declaration
+/// refer to, as `text -> kind name`.
+#[test]
+fn block_configurations_resolve_component_names() {
+    let design = "\
+entity cell is generic (N : integer := 0); port (o : out integer); end entity;
+architecture one of cell is begin o <= N; end architecture;
+entity other is generic (M : integer := 0); port (q : out integer); end entity;
+architecture a of other is
+  component cell is generic (N : integer := 0); port (o : out integer); end component;
+begin
+  g : for i in 0 to 0 generate
+    inner : cell port map (o => q);
+  end generate;
+end architecture;
+entity top is end entity;
+architecture rtl of top is
+  component cell is generic (N : integer := 0); port (o : out integer); end component;
+  signal s : integer;
+begin
+  u1 : cell generic map (N => 4) port map (o => s);
+end architecture;
+";
+    // In a file of its own, before the design: the order of the files does
+    // not decide what the configuration sees.
+    let config = "\
+configuration cfg of top is
+  for rtl
+    for u1 : cell use entity work.other(a) generic map (M => N + 1) port map (q => o);
+      for a
+        for g
+          for inner : cell use entity work.cell(one) generic map (N => N); end for;
+        end for;
+      end for;
+    end for;
+    for all : missing use entity work.cell generic map (N => unknown); end for;
+  end for;
+end configuration;
+";
+    let analysis = Analysis::new(vec![
+        input("cfg.vhd", "work", config),
+        input("design.vhd", "work", design),
+    ]);
+    let file = analysis
+        .user_files()
+        .iter()
+        .position(|f| f.path == *"cfg.vhd")
+        .unwrap() as u32;
+    // A component that the architecture does not declare is not reported.
+    let reported: Vec<_> = (analysis.diagnostics().iter())
+        .filter(|d| d.file == file)
+        .collect();
+    assert!(reported.is_empty(), "{reported:?}");
+    let mut found: Vec<String> = analysis
+        .references()
+        .filter(|(f, _)| *f == file)
+        .filter_map(|(_, r)| {
+            let text = &config[std::ops::Range::<usize>::from(r.range)];
+            let vfl_sema::Target::Decl(id) = r.targets.first()? else {
+                return None;
+            };
+            let decl = analysis.decl(*id)?;
+            let unit = &analysis.units()[id.unit as usize];
+            Some(format!(
+                "{text} -> {} {} of {}",
+                decl.kind.describe(),
+                decl.name,
+                unit.name
+            ))
+        })
+        .collect();
+    found.dedup();
+    assert_eq!(
+        found,
+        [
+            "top -> entity top of top",
+            "rtl -> architecture rtl of rtl",
+            "cell -> component cell of rtl",
+            "other -> entity other of other",
+            "a -> architecture a of a",
+            // The actuals of a binding: what the component declares.
+            "N -> generic n of rtl",
+            "o -> port o of rtl",
+            "a -> architecture a of a",
+            "cell -> component cell of a",
+            "cell -> entity cell of cell",
+            "one -> architecture one of one",
+            "N -> generic n of a",
+            "cell -> entity cell of cell",
+        ]
+    );
+}
