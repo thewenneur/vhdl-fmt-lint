@@ -786,6 +786,20 @@ end;
     // Nothing to draw without instances.
     let stage = d.entities.iter().position(|e| e.name == "stage").unwrap();
     assert!(vfl_doc::block::block(&d, stage, 0, None).is_none());
+    assert!(vfl_doc::block::block_diagram(&d, stage, 0).is_none());
+    // The same, placed but not drawn: for a tool that draws it itself.
+    let placed = vfl_doc::block::block_diagram(&d, pipe, 0).unwrap();
+    let s2 = placed
+        .blocks
+        .iter()
+        .find(|b| b.title.as_ref().is_some_and(|t| t.0 == "s2"));
+    let s2 = s2.expect("the block of s2");
+    assert_eq!(s2.entity, Some(stage));
+    let d_pin = s2.pins.iter().find(|p| p.name == "d").unwrap();
+    // The wire of `a` ends at the pin `d` of `s2`.
+    let a = placed.wires.iter().find(|w| w.net == "a").unwrap();
+    assert_eq!(a.sinks, [(s2.pin_x(d_pin), d_pin.y)]);
+    assert!(placed.stubs.iter().any(|s| s.label == "clk" && s.net));
 }
 
 #[test]

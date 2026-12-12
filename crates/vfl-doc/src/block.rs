@@ -77,6 +77,84 @@ impl Node {
     }
 }
 
+/// A block or data flow diagram with everything placed: what [`block`] and
+/// [`dataflow`] draw as SVG, for a tool that draws it itself. Lengths are
+/// in the pixels of the SVG, at its font size.
+#[derive(Debug, Clone)]
+pub struct Diagram {
+    pub blocks: Vec<Block>,
+    pub wires: Vec<Wire>,
+    pub stubs: Vec<Stub>,
+}
+
+/// An instance, a process or an assignment, or a port of the entity (a
+/// terminal).
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// The label and the unit, written in a band [`Block::HEAD`] high at
+    /// the top; `None` for a terminal, which shows the name of its one pin.
+    pub title: Option<(String, String)>,
+    /// The entity an instance is bound to, in the design.
+    pub entity: Option<usize>,
+    pub pins: Vec<BlockPin>,
+}
+
+/// A port of a block, drawn as a short line out of its side.
+#[derive(Debug, Clone)]
+pub struct BlockPin {
+    pub name: String,
+    /// On the right side.
+    pub right: bool,
+    pub y: f64,
+    /// Connected to nothing.
+    pub open: bool,
+}
+
+impl Block {
+    /// The height of the band of the title.
+    pub const HEAD: f64 = HEAD;
+
+    /// The outer end of a pin: where its wire or stub starts.
+    pub fn pin_x(&self, pin: &BlockPin) -> f64 {
+        let out = if self.title.is_none() { 0.0 } else { PIN };
+        if pin.right {
+            self.x + self.w + out
+        } else {
+            self.x - out
+        }
+    }
+}
+
+/// A signal from its driver to the pins it feeds in the next column: from
+/// `from` to the vertical track at `track`, along it, then to each sink.
+#[derive(Debug, Clone)]
+pub struct Wire {
+    pub net: String,
+    pub from: (f64, f64),
+    pub track: f64,
+    pub sinks: Vec<(f64, f64)>,
+    /// The name is written over the start of the wire.
+    pub labelled: bool,
+}
+
+/// Any other connection of a pin: a short line out of it, to the right or
+/// to the left, ending in a label.
+#[derive(Debug, Clone)]
+pub struct Stub {
+    pub at: (f64, f64),
+    pub right: bool,
+    pub label: String,
+    /// The label is the name of a signal, not an expression.
+    pub net: bool,
+}
+
+/// The length of a [`Stub`].
+pub const STUB_LENGTH: f64 = STUB;
+
 /// The leading identifier of a name, as key and spelling: `data` for
 /// `data(3)` or `data.field`. `None` for literals and expressions.
 pub(crate) fn base(text: &str) -> Option<(String, String)> {
@@ -156,18 +234,26 @@ pub fn block(
     arch: usize,
     link: Option<&dyn Fn(usize) -> String>,
 ) -> Option<String> {
+    let diagram = block_diagram(design, entity, arch)?;
+    let e = &design.entities[entity];
+    let a = e.architectures.get(arch)?;
+    Some(svg(
+        &diagram,
+        link,
+        &format!("Block diagram of {}", e.titled(&a.name)),
+    ))
+}
+
+/// The block diagram of [`block`], placed but not drawn: for a tool that
+/// draws it itself.
+pub fn block_diagram(design: &Design, entity: usize, arch: usize) -> Option<Diagram> {
     let e = &design.entities[entity];
     let a = e.architectures.get(arch)?;
     if a.instances.is_empty() || a.instances.len() > MAX_BLOCKS {
         return None;
     }
     let (nodes, terminals) = base_nodes(design, entity, arch);
-    Some(draw(
-        nodes,
-        terminals,
-        link,
-        &format!("Block diagram of {}", e.titled(&a.name)),
-    ))
+    Some(place(nodes, terminals))
 }
 
 /// The data flow of one architecture: its processes, concurrent
@@ -180,6 +266,18 @@ pub fn dataflow(
     arch: usize,
     link: Option<&dyn Fn(usize) -> String>,
 ) -> Option<String> {
+    let diagram = dataflow_diagram(design, entity, arch)?;
+    let e = &design.entities[entity];
+    let a = e.architectures.get(arch)?;
+    Some(svg(
+        &diagram,
+        link,
+        &format!("Data flow of {}", e.titled(&a.name)),
+    ))
+}
+
+/// The data flow of [`dataflow`], placed but not drawn.
+pub fn dataflow_diagram(design: &Design, entity: usize, arch: usize) -> Option<Diagram> {
     let e = &design.entities[entity];
     let a = e.architectures.get(arch)?;
     let blocks = a.instances.len() + a.processes.len() + a.assignments.len();
@@ -259,12 +357,7 @@ pub fn dataflow(
         }
         kept.push(node);
     }
-    Some(draw(
-        kept,
-        kept_terminals,
-        link,
-        &format!("Data flow of {}", e.titled(&a.name)),
-    ))
+    Some(place(kept, kept_terminals))
 }
 
 /// A process or assignment block: the signals it reads on the left and
@@ -422,12 +515,7 @@ fn base_nodes(design: &Design, entity: usize, arch: usize) -> (Vec<Node>, usize)
 
 /// Lays out and draws blocks and terminals (the first `terminals` nodes),
 /// wired by their nets.
-fn draw(
-    mut nodes: Vec<Node>,
-    terminals: usize,
-    link: Option<&dyn Fn(usize) -> String>,
-    title: &str,
-) -> String {
+fn place(mut nodes: Vec<Node>, terminals: usize) -> Diagram {
     // Nets: key -> (node, pin) of every pin on it.
     let mut nets: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
     let mut spelling: HashMap<String, String> = HashMap::new();
@@ -676,9 +764,82 @@ fn draw(
             + 16.0;
     }
 
-    // Drawing.
+    // The wires, then stubs with net labels for every other connection.
+    let mut wires = Vec::new();
+    let mut wired: Vec<Vec<bool>> = nodes.iter().map(|n| vec![false; n.pins.len()]).collect();
+    for (col, list) in routed.iter().enumerate() {
+        for key in list {
+            let members = &nets[key];
+            let Some((d, dp)) = driver(members, &nodes) else {
+                continue;
+            };
+            let from = &nodes[d];
+            let mut sinks = Vec::new();
+            for &(n, p) in members {
+                let pin = &nodes[n].pins[p];
+                if nodes[n].layer == col + 1 && !pin.drives && !pin.right {
+                    sinks.push((nodes[n].pin_x(pin), pin.y));
+                    wired[n][p] = true;
+                }
+            }
+            wired[d][dp] = true;
+            wires.push(Wire {
+                net: spelling[key].clone(),
+                from: (from.pin_x(&from.pins[dp]), from.pins[dp].y),
+                track: track_x[key],
+                sinks,
+                labelled: !from.is_terminal(),
+            });
+        }
+    }
+    let mut stubs = Vec::new();
+    for (n, node) in nodes.iter().enumerate() {
+        for (p, pin) in node.pins.iter().enumerate() {
+            if wired[n][p] {
+                continue;
+            }
+            let label = match &pin.actual {
+                // A terminal's own name is its label.
+                Actual::Net(..) if node.is_terminal() => continue,
+                Actual::Net(_, s) => s.clone(),
+                Actual::Value(v) => v.clone(),
+                Actual::Open => continue,
+            };
+            stubs.push(Stub {
+                at: (node.pin_x(pin), pin.y),
+                right: pin.right,
+                label,
+                net: !matches!(pin.actual, Actual::Value(_)),
+            });
+        }
+    }
+    let blocks = nodes.into_iter().map(|node| Block {
+        x: node.x,
+        y: node.y,
+        w: node.w,
+        h: node.h,
+        title: node.title,
+        entity: node.entity,
+        pins: (node.pins.into_iter())
+            .map(|pin| BlockPin {
+                name: pin.name,
+                right: pin.right,
+                y: pin.y,
+                open: pin.actual == Actual::Open,
+            })
+            .collect(),
+    });
+    Diagram {
+        blocks: blocks.collect(),
+        wires,
+        stubs,
+    }
+}
+
+/// A placed diagram as SVG; `link` gives the page of a documented entity.
+fn svg(diagram: &Diagram, link: Option<&dyn Fn(usize) -> String>, title: &str) -> String {
     let mut c = Canvas::new();
-    for node in &nodes {
+    for node in &diagram.blocks {
         match &node.title {
             None => {
                 let pin = &node.pins[0];
@@ -726,11 +887,7 @@ fn draw(
                     } else {
                         (node.x - PIN, node.x, node.x + 5.0, "start")
                     };
-                    let class = if pin.actual == Actual::Open {
-                        "vfl-muted"
-                    } else {
-                        ""
-                    };
+                    let class = if pin.open { "vfl-muted" } else { "" };
                     c.line(x0, pin.y, x1, pin.y, "vfl-pin");
                     c.text(tx, pin.y + 4.0, &cut(&pin.name, NAME_MAX), anchor, class);
                 }
@@ -738,91 +895,54 @@ fn draw(
         }
     }
 
-    let mut wired: Vec<Vec<bool>> = nodes.iter().map(|n| vec![false; n.pins.len()]).collect();
-    for (col, list) in routed.iter().enumerate() {
-        for key in list {
-            let members = &nets[key];
-            let Some((d, dp)) = driver(members, &nodes) else {
-                continue;
-            };
-            let tx = track_x[key];
-            let from = &nodes[d];
-            let (fx, fy) = (from.pin_x(&from.pins[dp]), from.pins[dp].y);
-            let sinks: Vec<(f64, f64, usize, usize)> = members
-                .iter()
-                .filter(|&&(n, p)| {
-                    nodes[n].layer == col + 1 && !nodes[n].pins[p].drives && !nodes[n].pins[p].right
-                })
-                .map(|&(n, p)| (nodes[n].pin_x(&nodes[n].pins[p]), nodes[n].pins[p].y, n, p))
-                .collect();
-            let mut path = format!("M{fx:.1},{fy:.1}H{tx:.1}");
-            let low = sinks.iter().map(|s| s.1).fold(fy, f64::min);
-            let high = sinks.iter().map(|s| s.1).fold(fy, f64::max);
-            if high > low {
-                let _ = write!(path, "M{tx:.1},{low:.1}V{high:.1}");
+    for wire in &diagram.wires {
+        let ((fx, fy), tx) = (wire.from, wire.track);
+        let mut path = format!("M{fx:.1},{fy:.1}H{tx:.1}");
+        let low = wire.sinks.iter().map(|s| s.1).fold(fy, f64::min);
+        let high = wire.sinks.iter().map(|s| s.1).fold(fy, f64::max);
+        if high > low {
+            let _ = write!(path, "M{tx:.1},{low:.1}V{high:.1}");
+        }
+        for &(sx, sy) in &wire.sinks {
+            let _ = write!(path, "M{tx:.1},{sy:.1}H{sx:.1}");
+        }
+        c.extend(fx, low, tx, high);
+        c.raw(&format!(
+            r#"<g><title>{}</title><path class="vfl-wire" d="{path}"/>"#,
+            escape(&wire.net)
+        ));
+        // Junctions where the wire branches.
+        for y in wire.sinks.iter().map(|s| s.1).chain([fy]) {
+            if y > low && y < high {
+                c.raw(&format!(
+                    r#"<circle class="vfl-dot" cx="{tx:.1}" cy="{y:.1}" r="2.5"/>"#
+                ));
             }
-            for &(sx, sy, n, p) in &sinks {
-                let _ = write!(path, "M{tx:.1},{sy:.1}H{sx:.1}");
-                wired[n][p] = true;
-            }
-            wired[d][dp] = true;
-            c.extend(fx, low, tx, high);
-            c.raw(&format!(
-                r#"<g><title>{}</title><path class="vfl-wire" d="{path}"/>"#,
-                escape(&spelling[key])
-            ));
-            // Junctions where the wire branches.
-            let ends: Vec<f64> = sinks.iter().map(|s| s.1).chain([fy]).collect();
-            for &y in &ends {
-                if y > low && y < high {
-                    c.raw(&format!(
-                        r#"<circle class="vfl-dot" cx="{tx:.1}" cy="{y:.1}" r="2.5"/>"#
-                    ));
-                }
-            }
-            c.raw("</g>");
-            if !from.is_terminal() {
-                c.text(
-                    fx + 4.0,
-                    fy - 4.0,
-                    &cut(&spelling[key], NAME_MAX),
-                    "start",
-                    "vfl-muted vfl-small",
-                );
-            }
+        }
+        c.raw("</g>");
+        if wire.labelled {
+            c.text(
+                fx + 4.0,
+                fy - 4.0,
+                &cut(&wire.net, NAME_MAX),
+                "start",
+                "vfl-muted vfl-small",
+            );
         }
     }
 
-    // Stubs with net labels for every other connection.
-    for (n, node) in nodes.iter().enumerate() {
-        for (p, pin) in node.pins.iter().enumerate() {
-            if wired[n][p] {
-                continue;
-            }
-            let label = match &pin.actual {
-                // A terminal's own name is its label.
-                Actual::Net(..) if node.is_terminal() => continue,
-                Actual::Net(_, s) => s.clone(),
-                Actual::Value(v) => v.clone(),
-                Actual::Open => continue,
-            };
-            let class = if matches!(pin.actual, Actual::Value(_)) {
-                "vfl-muted"
-            } else {
-                ""
-            };
-            let x0 = node.pin_x(pin);
-            let (x1, tx, anchor) = if pin.right {
-                (x0 + STUB, x0 + STUB + 3.0, "start")
-            } else {
-                (x0 - STUB, x0 - STUB - 3.0, "end")
-            };
-            c.raw(&format!(
-                r#"<path class="vfl-wire" d="M{x0:.1},{:.1}H{x1:.1}"/>"#,
-                pin.y
-            ));
-            c.text(tx, pin.y + 4.0, &cut(&label, NAME_MAX), anchor, class);
-        }
+    for stub in &diagram.stubs {
+        let class = if stub.net { "" } else { "vfl-muted" };
+        let (x0, y) = stub.at;
+        let (x1, tx, anchor) = if stub.right {
+            (x0 + STUB, x0 + STUB + 3.0, "start")
+        } else {
+            (x0 - STUB, x0 - STUB - 3.0, "end")
+        };
+        c.raw(&format!(
+            r#"<path class="vfl-wire" d="M{x0:.1},{y:.1}H{x1:.1}"/>"#
+        ));
+        c.text(tx, y + 4.0, &cut(&stub.label, NAME_MAX), anchor, class);
     }
     c.finish(title, 10.0)
 }
