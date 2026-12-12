@@ -17,6 +17,13 @@
   wires, labelled stubs), for a tool that draws them itself, such as a simulator's window.
   `block` and `dataflow` draw the same diagrams as SVG, unchanged.
 
+- The block configurations of a configuration declaration are resolved: the architecture
+  each one names, the components of its component configurations, and in the generic map
+  and the port map of a binding the generics and ports of the component, which go-to
+  definition, references and rename now follow. A configuration is analyzed after the
+  architectures it configures. Nothing new is reported: a name that is not found there,
+  such as a component declared in a generate statement, stays unchecked.
+
 ### Fixed
 
 - `vfl order --top` keeps the entity that a component binds to by default when the
