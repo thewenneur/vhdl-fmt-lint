@@ -283,6 +283,10 @@ struct UnitNames {
     /// its own context does not name: units too when it sees the library
     /// through its primary unit or a context it references.
     others: Vec<(String, String)>,
+    /// `(library, entity, architecture)`: the architectures that the block
+    /// configurations of a configuration declaration configure, whose
+    /// declarations its component configurations name.
+    architectures: Vec<(String, String, String)>,
 }
 
 /// The bundled libraries, parsed once.
@@ -655,6 +659,21 @@ impl Analysis {
                 let mut out: Vec<UnitId> =
                     names.units.iter().filter_map(|n| resolve(id, n)).collect();
                 out.extend(primaries[id]);
+                // A configuration reads the architectures it configures.
+                out.extend(
+                    names
+                        .architectures
+                        .iter()
+                        .filter_map(|(lib, entity, arch)| {
+                            let lib = if lib == "work" {
+                                &units[id].library
+                            } else {
+                                lib
+                            };
+                            ctx.architecture(lib, entity, arch)
+                                .filter(|&d| d != id as UnitId)
+                        }),
+                );
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -1214,6 +1233,74 @@ fn file_units(file_id: FileId, file: &AnalyzedFile, libraries: &[String]) -> Vec
     out
 }
 
+/// The architectures that the block configurations of a configuration
+/// declaration name, each with its entity: that of the declaration, or the
+/// one a component configuration binds (`use entity lib.e`), or else names
+/// like the component.
+fn configured_architectures(design_unit: &SyntaxNode) -> Vec<(String, String, String)> {
+    let key = |n: Option<SyntaxNode>| {
+        let token = n?
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))
+            .last()?;
+        Some(vfl_syntax::identifier_key(token.text()))
+    };
+    let name = |n: &SyntaxNode| {
+        n.children()
+            .find(|c| matches!(c.kind(), SyntaxKind::NAME | SyntaxKind::SELECTED_NAME))
+    };
+    let mut out = Vec::new();
+    for block in descendants_where(design_unit, |k| k == SyntaxKind::BLOCK_CONFIGURATION) {
+        let Some(parent) = block.parent() else {
+            continue;
+        };
+        let entity = match parent.kind() {
+            SyntaxKind::CONFIGURATION_DECL => key(name(&parent)).map(|e| ("work".to_owned(), e)),
+            SyntaxKind::COMPONENT_CONFIGURATION => {
+                let bound = parent
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::BINDING_INDICATION)
+                    .filter(|b| crate::syntax::has_token(b, SyntaxKind::ENTITY_KW))
+                    .and_then(|b| {
+                        b.children().find(|c| {
+                            matches!(
+                                c.kind(),
+                                SyntaxKind::NAME
+                                    | SyntaxKind::SELECTED_NAME
+                                    | SyntaxKind::CALL_EXPR
+                            )
+                        })
+                    })
+                    .map(|n| match n.kind() {
+                        SyntaxKind::CALL_EXPR => n.children().next().unwrap_or(n),
+                        _ => n,
+                    });
+                match bound {
+                    Some(bound) => {
+                        let library = bound
+                            .children()
+                            .next()
+                            .filter(|_| bound.kind() == SyntaxKind::SELECTED_NAME)
+                            .and_then(|p| simple_name_token(&p))
+                            .map_or("work".to_owned(), |t| vfl_syntax::identifier_key(t.text()));
+                        key(Some(bound)).map(|e| (library, e))
+                    }
+                    None => key(name(&parent)).map(|e| ("work".to_owned(), e)),
+                }
+            }
+            // A block of the architecture: a generate or block statement.
+            _ => None,
+        };
+        if let (Some((library, entity)), Some(arch)) = (entity, key(name(&block))) {
+            out.push((library, entity, arch));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The selected names a design unit mentions that may be other units. The
 /// `others` of [`UnitNames`] are only those whose prefix is one of
 /// `libraries` (sorted), and none without.
@@ -1259,6 +1346,7 @@ fn unit_names(design_unit: &SyntaxNode, libraries: Option<&[String]>) -> UnitNam
     }
     own.retain(|l| l != "work" && l != "std");
     UnitNames {
+        architectures: configured_architectures(design_unit),
         units,
         libraries: own,
         others,
