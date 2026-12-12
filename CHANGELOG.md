@@ -12,6 +12,11 @@
   the message. For tools that need the whole code, such as a simulator; `parse_expanded`
   and the linter read included files for their macros only, as before.
 
+- `vfl_doc::block::block_diagram` and `dataflow_diagram` give the block diagram and the
+  data flow of an architecture placed but not drawn (`Diagram`: blocks with their pins,
+  wires, labelled stubs), for a tool that draws them itself, such as a simulator's window.
+  `block` and `dataflow` draw the same diagrams as SVG, unchanged.
+
 ### Fixed
 
 - `vfl order --top` keeps the entity that a component binds to by default when the
