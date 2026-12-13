@@ -203,14 +203,19 @@ impl<'a> Checker<'a> {
                 }
                 self.returns.pop();
             }
-            // The body of a protected type holds subprograms and objects like any
-            // declarative part; the other type definitions hold nothing to check.
+            // The body of a protected type holds subprograms like any declarative part:
+            // walked for what its names refer to (a method called on an object declared
+            // there). Nothing is reported yet: a call of a method of the type itself is
+            // still matched against the subprograms of the package that have its name,
+            // which gives false errors on real code (UVVM, OSVVM).
             TYPE_DECL => {
+                self.quiet += 1;
                 for body in node.children().filter(|n| n.kind() == PROTECTED_TYPE_BODY) {
                     for child in body.children() {
                         self.walk(&child);
                     }
                 }
+                self.quiet -= 1;
             }
             ERROR => {
                 self.quiet += 1;

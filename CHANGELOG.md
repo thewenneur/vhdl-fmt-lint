@@ -30,10 +30,10 @@
 
 ### Fixed
 
-- The code inside the body of a protected type is type checked like any other: a method
-  called on an object declared there (`l.add(x)` in a method of another protected type)
-  resolves to the methods of the object's type, so go to definition, references and the
-  type errors of those subprograms work. The type pass skipped these bodies.
+- A method called on an object declared inside the body of a protected type (`l.add(x)`
+  in a method of another protected type) resolves to the methods of the object's type, so
+  go to definition and references work there. The type pass skipped these bodies; it now
+  reads them for their references, and still reports no type error in them.
 
 - `vfl order --top` keeps the entity that a component binds to by default when the
   component is declared in a package of another library (`library ip; use ip.pkg.all;` then
