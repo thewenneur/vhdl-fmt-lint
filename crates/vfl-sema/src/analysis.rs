@@ -101,7 +101,8 @@ pub(crate) struct UnitResult {
     pub diagnostics: Vec<Diagnostic>,
     pub use_items: Vec<UseItem>,
     pub used_imports: Vec<ImportId>,
-    /// Operators whose visible declarations are unknown, in source order.
+    /// Operators whose visible declarations are unknown, and subprogram
+    /// names whose overloads may be incomplete, in source order.
     pub opaque_ops: Vec<TextRange>,
 }
 

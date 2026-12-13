@@ -156,8 +156,12 @@ pub(crate) struct Resolver<'a> {
     in_subtype: u32,
     access: Access,
     interface: Interface,
-    /// Operators whose visible declarations are unknown.
+    /// Operators whose visible declarations are unknown, and subprogram
+    /// names whose overloads may be incomplete.
     opaque_ops: Vec<TextRange>,
+    /// The last lookup found overloads and saw an unknown import that may
+    /// hold more.
+    partial_overloads: bool,
 }
 
 impl<'a> Resolver<'a> {
@@ -196,6 +200,7 @@ impl<'a> Resolver<'a> {
             access: Access::Read,
             interface: Interface::Parameter,
             opaque_ops: Vec::new(),
+            partial_overloads: false,
         }
     }
 

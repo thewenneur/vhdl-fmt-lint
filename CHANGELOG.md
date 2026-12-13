@@ -35,6 +35,11 @@
   resolves to the methods of the object's type, so go to definition, references and the
   type errors of those subprograms work. The type pass skipped these bodies.
 
+- Inside the body of a protected type, a method's call to another method of the type sees
+  all of its overloads, those whose body comes later included. A call to a subprogram that an
+  unresolved `use` clause may overload is no longer reported as a mismatch against the
+  overloads that are visible.
+
 - `vfl order --top` keeps the entity that a component binds to by default when the
   component is declared in a package of another library (`library ip; use ip.pkg.all;` then
   `u : core`): the entity `ip.core`, its architecture and what they use were left out.

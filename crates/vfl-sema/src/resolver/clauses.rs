@@ -153,10 +153,12 @@ impl<'a> Resolver<'a> {
         // An inner declaration hides outer ones, except that overloadable
         // declarations (subprograms, enumeration literals) add up: every
         // visible overload is a candidate for overload resolution.
+        self.partial_overloads = false;
         let mut overloads = Targets::new();
         for frame in self.frames.iter().rev() {
             let mut ids = frame.locals.get(name);
-            if ids.is_empty() {
+            let local = !ids.is_empty();
+            if !local {
                 ids = frame
                     .inherited
                     .iter()
@@ -175,6 +177,18 @@ impl<'a> Resolver<'a> {
                 return Lookup::Found(overloads);
             }
             overloads.extend(ids.iter().map(|&id| Target::Decl(id)));
+            // A body also sees the overloads of what it completes, those whose
+            // body comes later in it included.
+            if local {
+                for region in &frame.inherited {
+                    for &id in region.get(name) {
+                        let target = Target::Decl(id);
+                        if self.is_overloadable(id) && !overloads.contains(&target) {
+                            overloads.push(target);
+                        }
+                    }
+                }
+            }
         }
         let mut found = Targets::new();
         let mut opaque = false;
@@ -211,6 +225,7 @@ impl<'a> Resolver<'a> {
         }
         self.used_imports.extend(used);
         if !overloads.is_empty() {
+            self.partial_overloads = opaque;
             // Imported overloads join the local ones; other imported names
             // are hidden by them.
             for target in found {
@@ -224,6 +239,10 @@ impl<'a> Resolver<'a> {
             return Lookup::Found(overloads);
         }
         if !found.is_empty() {
+            self.partial_overloads = opaque
+                && found
+                    .iter()
+                    .all(|t| matches!(t, Target::Decl(id) if self.is_overloadable(*id)));
             return Lookup::Found(found);
         }
         for frame in self.frames.iter().rev() {

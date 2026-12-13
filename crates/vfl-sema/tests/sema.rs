@@ -486,3 +486,40 @@ end package body;
     assert_eq!(named("l.add"), vfl_sema::DeclKind::Procedure);
     assert_eq!(named("l.count"), vfl_sema::DeclKind::Function);
 }
+
+/// Inside a protected body, a method sees every method of the type, those
+/// whose body comes later included; a call to a name an unknown package may
+/// overload is not reported.
+#[test]
+fn protected_body_sees_later_overloads() {
+    let design = "\
+library missing;
+use std.textio.all;
+use missing.pkg.all;
+package p is
+  type t is protected
+    procedure clear (b : boolean);
+    procedure clear (x : integer);
+  end protected;
+end package;
+package body p is
+  type t is protected body
+    variable n : integer := 0;
+    procedure clear (b : boolean) is
+      variable buf : line;
+    begin
+      clear(0);
+      writeline(buf);
+    end procedure;
+    procedure clear (x : integer) is begin n := x; end procedure;
+  end protected body;
+end package body;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.ends_with("unknown-library"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

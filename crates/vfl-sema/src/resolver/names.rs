@@ -54,6 +54,9 @@ impl<'a> Resolver<'a> {
         let result = self.lookup(&key);
         match &result {
             Lookup::Found(targets) => {
+                if self.partial_overloads {
+                    self.opaque_ops.push(token.text_range());
+                }
                 self.record(token.text_range(), targets.clone(), access);
             }
             Lookup::NotFound if token.kind() != SyntaxKind::STRING_LITERAL && self.soft == 0 => {
