@@ -203,6 +203,15 @@ impl<'a> Checker<'a> {
                 }
                 self.returns.pop();
             }
+            // The body of a protected type holds subprograms and objects like any
+            // declarative part; the other type definitions hold nothing to check.
+            TYPE_DECL => {
+                for body in node.children().filter(|n| n.kind() == PROTECTED_TYPE_BODY) {
+                    for child in body.children() {
+                        self.walk(&child);
+                    }
+                }
+            }
             ERROR => {
                 self.quiet += 1;
                 for child in node.children() {
@@ -212,7 +221,6 @@ impl<'a> Checker<'a> {
             }
             // Not expressions, or not checked.
             SUBTYPE_INDICATION
-            | TYPE_DECL
             | SUBTYPE_DECL
             | ALIAS_DECL
             | ATTRIBUTE_DECL
