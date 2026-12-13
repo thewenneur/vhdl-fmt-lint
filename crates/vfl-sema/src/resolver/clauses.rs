@@ -175,6 +175,17 @@ impl<'a> Resolver<'a> {
                 return Lookup::Found(overloads);
             }
             overloads.extend(ids.iter().map(|&id| Target::Decl(id)));
+            // A body's own subprograms do not hide the overloads that only the
+            // declaration names so far (their bodies come further down).
+            if !frame.locals.get(name).is_empty() {
+                for region in &frame.inherited {
+                    for &id in region.get(name) {
+                        if self.is_overloadable(id) && !overloads.contains(&Target::Decl(id)) {
+                            overloads.push(Target::Decl(id));
+                        }
+                    }
+                }
+            }
         }
         let mut found = Targets::new();
         let mut opaque = false;

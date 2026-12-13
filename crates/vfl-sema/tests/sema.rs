@@ -434,6 +434,46 @@ end configuration;
 /// A method called on an object declared inside the body of another protected
 /// type resolves to the methods of the object's type.
 #[test]
+fn a_later_method_is_a_candidate_inside_a_protected_body() {
+    // `set (integer)` and the second `rand` have their bodies after the calls,
+    // while an overload of each name is already defined above.
+    let design = "\
+package q is
+  type t_rand is protected
+    impure function rand (lo, hi : integer) return integer;
+    impure function rand (len : positive; lo, hi : integer) return bit_vector;
+    procedure set (v : integer);
+    procedure set (v : bit);
+  end protected;
+end package;
+package body q is
+  type t_rand is protected body
+    variable seed : integer := 1;
+    procedure set (v : bit) is begin set(3); end procedure;
+    impure function rand (lo, hi : integer) return integer is
+      variable r : bit_vector(3 downto 0);
+    begin
+      r := rand(4, lo, hi);
+      return lo + seed;
+    end function;
+    procedure set (v : integer) is begin seed := v; end procedure;
+    impure function rand (len : positive; lo, hi : integer) return bit_vector is
+      variable r : bit_vector(len - 1 downto 0);
+    begin
+      return r;
+    end function;
+  end protected body;
+end package body;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+}
+
+#[test]
 fn methods_resolve_inside_protected_bodies() {
     let design = "\
 package lists is
