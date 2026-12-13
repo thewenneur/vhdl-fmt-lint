@@ -157,8 +157,7 @@ impl<'a> Resolver<'a> {
         let mut overloads = Targets::new();
         for frame in self.frames.iter().rev() {
             let mut ids = frame.locals.get(name);
-            let local = !ids.is_empty();
-            if !local {
+            if ids.is_empty() {
                 ids = frame
                     .inherited
                     .iter()
@@ -177,14 +176,13 @@ impl<'a> Resolver<'a> {
                 return Lookup::Found(overloads);
             }
             overloads.extend(ids.iter().map(|&id| Target::Decl(id)));
-            // A body also sees the overloads of what it completes, those whose
-            // body comes later in it included.
-            if local {
+            // A body's own subprograms do not hide the overloads that only the
+            // declaration names so far (their bodies come further down).
+            if !frame.locals.get(name).is_empty() {
                 for region in &frame.inherited {
                     for &id in region.get(name) {
-                        let target = Target::Decl(id);
-                        if self.is_overloadable(id) && !overloads.contains(&target) {
-                            overloads.push(target);
+                        if self.is_overloadable(id) && !overloads.contains(&Target::Decl(id)) {
+                            overloads.push(Target::Decl(id));
                         }
                     }
                 }

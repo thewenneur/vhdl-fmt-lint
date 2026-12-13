@@ -35,10 +35,13 @@
   resolves to the methods of the object's type, so go to definition, references and the
   type errors of those subprograms work. The type pass skipped these bodies.
 
-- Inside the body of a protected type, a method's call to another method of the type sees
-  all of its overloads, those whose body comes later included. A call to a subprogram that an
-  unresolved `use` clause may overload is no longer reported as a mismatch against the
-  overloads that are visible.
+- Inside the body of a protected type, a method whose body comes further down is a
+  candidate of a call even when another method of the same name is already defined above
+  it. The call was matched against the bodies seen so far only.
+
+- A call to a subprogram that an unresolved `use` clause may overload is no longer reported
+  as a mismatch against the overloads that are visible (`writeline(buf)` with a missing
+  `osvvm.TranscriptPkg`).
 
 - `vfl order --top` keeps the entity that a component binds to by default when the
   component is declared in a package of another library (`library ip; use ip.pkg.all;` then
