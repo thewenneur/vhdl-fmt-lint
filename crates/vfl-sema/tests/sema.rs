@@ -430,3 +430,136 @@ end configuration;
         ]
     );
 }
+
+/// A method called on an object declared inside the body of another protected
+/// type resolves to the methods of the object's type.
+#[test]
+fn a_later_method_is_a_candidate_inside_a_protected_body() {
+    // `set (integer)` and the second `rand` have their bodies after the calls,
+    // while an overload of each name is already defined above.
+    let design = "\
+package q is
+  type t_rand is protected
+    impure function rand (lo, hi : integer) return integer;
+    impure function rand (len : positive; lo, hi : integer) return bit_vector;
+    procedure set (v : integer);
+    procedure set (v : bit);
+  end protected;
+end package;
+package body q is
+  type t_rand is protected body
+    variable seed : integer := 1;
+    procedure set (v : bit) is begin set(3); end procedure;
+    impure function rand (lo, hi : integer) return integer is
+      variable r : bit_vector(3 downto 0);
+    begin
+      r := rand(4, lo, hi);
+      return lo + seed;
+    end function;
+    procedure set (v : integer) is begin seed := v; end procedure;
+    impure function rand (len : positive; lo, hi : integer) return bit_vector is
+      variable r : bit_vector(len - 1 downto 0);
+    begin
+      return r;
+    end function;
+  end protected body;
+end package body;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+}
+
+#[test]
+fn methods_resolve_inside_protected_bodies() {
+    let design = "\
+package lists is
+  type list is protected
+    procedure add (a : integer);
+    impure function count return integer;
+  end protected;
+end package;
+package body lists is
+  type list is protected body
+    variable n : integer := 0;
+    procedure add (a : integer) is begin n := n + a; end procedure;
+    impure function count return integer is begin return n; end function;
+  end protected body;
+end package body;
+use work.lists.all;
+package pick is
+  type picker is protected
+    impure function pick (x : integer) return integer;
+  end protected;
+end package;
+package body pick is
+  type picker is protected body
+    impure function pick (x : integer) return integer is
+      variable l : list;
+    begin
+      l.add(x);
+      return l.count;
+    end function;
+  end protected body;
+end package body;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    assert!(
+        analysis.diagnostics().is_empty(),
+        "{:?}",
+        analysis.diagnostics()
+    );
+    let named = |text: &str| {
+        let at = design.rfind(text).unwrap() + text.find('.').unwrap() + 1;
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(named("l.add"), vfl_sema::DeclKind::Procedure);
+    assert_eq!(named("l.count"), vfl_sema::DeclKind::Function);
+}
+
+/// Inside a protected body, a method sees every method of the type, those
+/// whose body comes later included; a call to a name an unknown package may
+/// overload is not reported.
+#[test]
+fn protected_body_sees_later_overloads() {
+    let design = "\
+library missing;
+use std.textio.all;
+use missing.pkg.all;
+package p is
+  type t is protected
+    procedure clear (b : boolean);
+    procedure clear (x : integer);
+  end protected;
+end package;
+package body p is
+  type t is protected body
+    variable n : integer := 0;
+    procedure clear (b : boolean) is
+      variable buf : line;
+    begin
+      clear(0);
+      writeline(buf);
+    end procedure;
+    procedure clear (x : integer) is begin n := x; end procedure;
+  end protected body;
+end package body;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.ends_with("unknown-library"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}

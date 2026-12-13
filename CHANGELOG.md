@@ -30,6 +30,19 @@
 
 ### Fixed
 
+- The code inside the body of a protected type is type checked like any other: a method
+  called on an object declared there (`l.add(x)` in a method of another protected type)
+  resolves to the methods of the object's type, so go to definition, references and the
+  type errors of those subprograms work. The type pass skipped these bodies.
+
+- Inside the body of a protected type, a method whose body comes further down is a
+  candidate of a call even when another method of the same name is already defined above
+  it. The call was matched against the bodies seen so far only.
+
+- A call to a subprogram that an unresolved `use` clause may overload is no longer reported
+  as a mismatch against the overloads that are visible (`writeline(buf)` with a missing
+  `osvvm.TranscriptPkg`).
+
 - `vfl order --top` keeps the entity that a component binds to by default when the
   component is declared in a package of another library (`library ip; use ip.pkg.all;` then
   `u : core`): the entity `ip.core`, its architecture and what they use were left out.

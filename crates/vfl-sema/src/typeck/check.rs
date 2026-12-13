@@ -630,6 +630,15 @@ impl<'a> Checker<'a> {
     ) {
         let range = mark_token(prefix).map_or(trimmed_range(node), |t| t.text_range());
         let name = mark_token(prefix).map_or_else(String::new, |t| t.text().to_owned());
+        // An unknown import may declare the overload that fits.
+        if self
+            .result
+            .opaque_ops
+            .binary_search_by_key(&range.start(), |r| r.start())
+            .is_ok()
+        {
+            return;
+        }
         if let [(c, reject)] = rejects {
             // One subprogram: say exactly what is wrong.
             let what = self.decl(*c).map_or("subprogram", |d| d.kind.describe());

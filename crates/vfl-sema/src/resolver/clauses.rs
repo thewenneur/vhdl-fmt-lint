@@ -153,6 +153,7 @@ impl<'a> Resolver<'a> {
         // An inner declaration hides outer ones, except that overloadable
         // declarations (subprograms, enumeration literals) add up: every
         // visible overload is a candidate for overload resolution.
+        self.partial_overloads = false;
         let mut overloads = Targets::new();
         for frame in self.frames.iter().rev() {
             let mut ids = frame.locals.get(name);
@@ -175,6 +176,17 @@ impl<'a> Resolver<'a> {
                 return Lookup::Found(overloads);
             }
             overloads.extend(ids.iter().map(|&id| Target::Decl(id)));
+            // A body's own subprograms do not hide the overloads that only the
+            // declaration names so far (their bodies come further down).
+            if !frame.locals.get(name).is_empty() {
+                for region in &frame.inherited {
+                    for &id in region.get(name) {
+                        if self.is_overloadable(id) && !overloads.contains(&Target::Decl(id)) {
+                            overloads.push(Target::Decl(id));
+                        }
+                    }
+                }
+            }
         }
         let mut found = Targets::new();
         let mut opaque = false;
@@ -211,6 +223,7 @@ impl<'a> Resolver<'a> {
         }
         self.used_imports.extend(used);
         if !overloads.is_empty() {
+            self.partial_overloads = opaque;
             // Imported overloads join the local ones; other imported names
             // are hidden by them.
             for target in found {
@@ -224,6 +237,10 @@ impl<'a> Resolver<'a> {
             return Lookup::Found(overloads);
         }
         if !found.is_empty() {
+            self.partial_overloads = opaque
+                && found
+                    .iter()
+                    .all(|t| matches!(t, Target::Decl(id) if self.is_overloadable(*id)));
             return Lookup::Found(found);
         }
         for frame in self.frames.iter().rev() {
