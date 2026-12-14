@@ -17,6 +17,10 @@
   (before VHDL-2019), a parameter of mode `linkage`, and `'stable`, `'quiet`, `'delayed` or
   `'transaction` read on a signal parameter, on a `linkage` port or (before VHDL-2008) on an
   output port are reported.
+- [`sema/conformance`](docs/lints.md#semaconformance) (error): a subprogram body that does
+  not repeat the specification of its declaration (`x, y : integer` against `x : integer;
+  y : integer`, a mode added or left out), and the full declaration of a deferred constant
+  with another subtype. A compiler refuses such code.
 
 ### Changed
 
@@ -30,6 +34,10 @@
   parameters the operator does not have.
 - [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration) also reports a
   literal written twice in an enumeration type and an element named twice in a record.
+- [`sema/read-only-target`](docs/lints.md#semaread-only-target) also reports an input port
+  connected, in an instantiation, to a port that is written, and
+  [`sema/standard-feature`](docs/lints.md#semastandard-feature) an output port connected
+  to an `inout` or `buffer` port before VHDL-2008.
 - [`sema/constraint`](docs/lints.md#semaconstraint) also checks type definitions: the
   bounds of `type t is range l to r` are two integers or two reals, the bounds of an array
   index range are of one discrete type, an index is not a single value, and an array type
@@ -42,13 +50,6 @@
 - [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
   association after a named one, an association after `others`, `others` beside another
   choice, and a choice written twice. A compiler refuses such code.
-- [`sema/conformance`](docs/lints.md#semaconformance) (error): a subprogram body that does
-  not repeat the specification of its declaration (`x, y : integer` against `x : integer;
-  y : integer`, a mode added or left out), and the full declaration of a deferred constant
-  with another subtype. A compiler refuses such code.
-
-### Changed
-
 - [`sema/missing-body`](docs/lints.md#semamissing-body) also reports a subprogram declared
   in an entity, an architecture, a package body, a process or another subprogram that has
   no body in the same declarative part.
