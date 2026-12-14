@@ -1464,3 +1464,45 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn bounds_of_type_definitions() {
+    let text = "\
+package p is
+  constant n : integer := 4;
+  constant pi : real := 3.14;
+  type days is (mon, tue, wed, thu);
+  type work is (mon, tue, wed);
+  type ok1 is range 0 to n - 1;
+  type ok2 is range -1.0 to 1.0;
+  type ok3 is array (0 to n - 1, 'a' to 'z') of bit;
+  type ok4 is array (natural range <>, days range <>) of bit;
+  type ok5 is array (tue to thu) of bit;
+  type r1 is range 1.0 to 9;
+  type r2 is range false to true;
+  type r3 is range \"000\" to (1 + 1);
+  type a1 is array (0 to 'B') of integer;
+  type a2 is array (integer range <>, 1 to 2) of bit;
+  type a3 is array (mon to wed) of integer;
+  type a4 is array (positive to 7) of integer;
+  type a5 is array (5, 2) of bit;
+  type a6 is array (0 to pi) of bit;
+end package;
+";
+    assert_eq!(
+        findings(text, &["sema/constraint"]),
+        [
+            "test.vhd:11: sema/constraint: the bounds of a range type are of one type: `real` and `integer` are mixed",
+            "test.vhd:12: sema/constraint: a bound of a range type is an integer or a real, not an enumeration",
+            "test.vhd:12: sema/constraint: a bound of a range type is an integer or a real, not an enumeration",
+            "test.vhd:13: sema/constraint: a bound of a range type is an integer or a real, not a string",
+            "test.vhd:14: sema/constraint: the bounds of an index range are of one type: `integer` and `character` are mixed",
+            "test.vhd:15: sema/constraint: an array type has all its indexes unconstrained (`range <>`) or none",
+            "test.vhd:16: sema/constraint: the bounds of this index range do not name one enumeration type",
+            "test.vhd:17: sema/constraint: a bound of an index range is a discrete value, not a type",
+            "test.vhd:18: sema/constraint: an index is a range or a discrete type, not a value",
+            "test.vhd:18: sema/constraint: an index is a range or a discrete type, not a value",
+            "test.vhd:19: sema/constraint: a bound of an index range is a discrete value, not a real",
+        ]
+    );
+}
