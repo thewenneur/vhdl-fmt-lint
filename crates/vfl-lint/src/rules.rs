@@ -1035,7 +1035,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         extra_codes::MISSING_BODY,
-        "A package declares a subprogram, a deferred constant or a protected type that no package body completes.",
+        "A package declares a subprogram, a deferred constant or a protected type that no package body completes, or a subprogram declared elsewhere has no body beside it.",
         Error,
         Error,
         false,
@@ -1071,6 +1071,13 @@ pub const RULES: &[Rule] = &[
     rule(
         extra_codes::CONSTRAINT,
         "A subtype indication has too many or too few index ranges, or a constraint of the wrong kind.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
+        extra_codes::CONFORMANCE,
+        "A subprogram body does not repeat the specification of its declaration, or the full declaration of a deferred constant its subtype.",
         Error,
         Error,
         false,

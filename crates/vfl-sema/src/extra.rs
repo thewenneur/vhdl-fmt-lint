@@ -66,6 +66,7 @@ pub mod extra_codes {
     pub const METAVALUE_ASSIGNMENT: &str = "sema/metavalue-assignment";
     pub const UNSAFE_FSM: &str = "sema/unsafe-fsm";
     pub const ASSOCIATION_ORDER: &str = "style/association-order";
+    pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
     pub const ALL: &[&str] = &[
@@ -109,6 +110,7 @@ pub mod extra_codes {
         METAVALUE_ASSIGNMENT,
         UNSAFE_FSM,
         ASSOCIATION_ORDER,
+        CONFORMANCE,
     ];
 }
 

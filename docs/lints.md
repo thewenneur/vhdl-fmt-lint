@@ -137,6 +137,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/clock-as-data`](#semaclock-as-data) | warn | warn |  |
 | [`sema/component-mismatch`](#semacomponent-mismatch) | error | error |  |
 | [`sema/configuration`](#semaconfiguration) | error | error |  |
+| [`sema/conformance`](#semaconformance) | error | error |  |
 | [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
 | [`sema/constraint`](#semaconstraint) | error | error |  |
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
@@ -1456,6 +1457,14 @@ The entity is the default binding of the component: the entity of the same name 
 
 A configuration names an entity, architecture, instance or component that does not match the design.
 
+### `sema/conformance`
+
+A subprogram body does not repeat the specification of its declaration, or the full
+declaration of a deferred constant does not repeat its subtype. The two are compared as
+written, without spaces, comments or case: `procedure p (x, y : integer)` and
+`procedure p (x : integer; y : integer)` differ, and so do `x : integer` and
+`x : in integer`. A compiler refuses such code. Overloaded subprograms are not compared.
+
 ### `sema/conflicting-use`
 
 Two use clauses make the same name visible from two packages, so neither is.
@@ -1524,7 +1533,7 @@ A `return` is outside a subprogram, or an `exit` or `next` outside a loop.
 
 ### `sema/missing-body`
 
-A package declares a subprogram, a deferred constant or a protected type that no package body completes.
+A package declares a subprogram, a deferred constant or a protected type that no package body completes, or a subprogram declared elsewhere has no body beside it.
 
 Only packages of the project are checked; a package of a library outside the project (`ieee`, vendor libraries) is assumed complete.
 

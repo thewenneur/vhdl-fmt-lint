@@ -1219,3 +1219,44 @@ end architecture;
         1
     );
 }
+
+#[test]
+fn conformance_and_local_bodies() {
+    let text = "package p is
+  procedure same (x, y : integer);
+  procedure split (x, y : integer);
+  procedure mode (x : integer);
+  function over (x : integer) return integer;
+  function over (x : bit) return integer;
+  constant c : integer;
+  constant d : natural;
+end package;
+package body p is
+  procedure same (x, y : INTEGER) is begin end procedure; -- as declared
+  procedure split (x : integer; y : integer) is begin end procedure;
+  procedure mode (x : in integer) is begin end procedure;
+  function over (x : integer) return integer is begin return 0; end function;
+  function over (x : bit) return integer is begin return 0; end function;
+  constant c : integer := 1;
+  constant d : integer := 2;
+  procedure local (x : integer);
+end package body;
+entity test is end entity;
+architecture rtl of test is
+  function f (a : bit) return bit;
+  function f (a : bit) return bit is begin return a; end function;
+  function g (a : bit) return bit;
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/conformance", "sema/missing-body"]),
+        [
+            "test.vhd:12: sema/conformance: the specification of `split` is not written as in its declaration",
+            "test.vhd:13: sema/conformance: the specification of `mode` is not written as in its declaration",
+            "test.vhd:17: sema/conformance: the subtype of `d` is not written as in its declaration",
+            "test.vhd:18: sema/missing-body: `local` is declared but has no body here",
+            "test.vhd:24: sema/missing-body: `g` is declared but has no body here",
+        ]
+    );
+}
