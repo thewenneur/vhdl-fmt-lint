@@ -116,6 +116,26 @@ impl<'a> Resolver<'a> {
             _ => None,
         });
         let Some(package) = package else {
+            // `proc.v`, `arch.s`, `loop_label.i`: an expanded name, whose prefix is a
+            // construct around this place.
+            let around = targets.iter().find_map(|t| match t {
+                Target::Decl(id) => self.decl(*id).map(|d| (*id, d.kind)),
+                _ => None,
+            });
+            if let Some((id, kind)) = around
+                && matches!(
+                    kind,
+                    DeclKind::Architecture
+                        | DeclKind::Entity
+                        | DeclKind::Label
+                        | DeclKind::Function
+                        | DeclKind::Procedure
+                )
+                && let Some(found) = self.declared_in(id, &key)
+            {
+                self.record(suffix.text_range(), found.clone(), access);
+                return Lookup::Found(found);
+            }
             return Lookup::Unknown;
         };
         let Some(members) = package.members.clone() else {
@@ -140,6 +160,54 @@ impl<'a> Resolver<'a> {
             ),
         );
         Lookup::NotFound
+    }
+
+    /// What the construct `around` declares under the name `key`, among the
+    /// declarations visible here. An architecture also gives the names of its
+    /// entity.
+    fn declared_in(&self, around: DeclId, key: &str) -> Option<Targets> {
+        for frame in self.frames.iter().rev() {
+            for region in std::iter::once(&frame.locals).chain(frame.inherited.iter().map(|r| &**r))
+            {
+                let found: Targets = (region.get(key).iter())
+                    .filter(|&&id| self.decl(id).is_some_and(|d| d.parent == Some(around)))
+                    .map(|&id| Target::Decl(id))
+                    .collect();
+                if !found.is_empty() {
+                    return Some(found);
+                }
+            }
+        }
+        let kind = self.decl(around).map(|d| d.kind);
+        // What an architecture has from its entity, and the parameter of a loop or of a
+        // generate statement that has the label.
+        let fits = |id: DeclId| {
+            self.decl(id).is_some_and(|d| match kind {
+                Some(DeclKind::Architecture) => {
+                    matches!(d.kind, DeclKind::Port { .. } | DeclKind::Generic { .. })
+                        || (d.parent.and_then(|p| self.decl(p)))
+                            .is_some_and(|p| p.kind == DeclKind::Entity)
+                }
+                Some(DeclKind::Label) => matches!(
+                    d.kind,
+                    DeclKind::LoopParameter | DeclKind::GenerateParameter
+                ),
+                _ => false,
+            })
+        };
+        for frame in self.frames.iter().rev() {
+            for region in std::iter::once(&frame.locals).chain(frame.inherited.iter().map(|r| &**r))
+            {
+                let found: Targets = (region.get(key).iter())
+                    .filter(|&&id| fits(id))
+                    .map(|&id| Target::Decl(id))
+                    .collect();
+                if !found.is_empty() {
+                    return Some(found);
+                }
+            }
+        }
+        None
     }
 
     pub(super) fn attribute_name(&mut self, node: &SyntaxNode) {
@@ -192,6 +260,34 @@ impl<'a> Resolver<'a> {
                 match child {
                     rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::ARROW => {
                         past_arrow = true;
+                    }
+                    // `to_real(p) => a`: the name of the conversion on a formal. What
+                    // it is applied to is a parameter, known once the call is.
+                    rowan::NodeOrToken::Node(n)
+                        if !past_arrow && n.kind() == SyntaxKind::CALL_EXPR =>
+                    {
+                        if let Some(prefix) = n.children().next() {
+                            let before = self.refs.len();
+                            self.soft += 1;
+                            self.name_expr(&prefix, Access::Other);
+                            self.soft -= 1;
+                            // `q(1) => y` names a part of the formal `q`, not a
+                            // conversion: drop what a local `q` would have matched.
+                            let conversion = self.refs[before..].last().is_some_and(|r| {
+                                r.targets.iter().all(|t| match t {
+                                    Target::Decl(id) => self.decl(*id).is_some_and(|d| {
+                                        matches!(
+                                            d.kind,
+                                            DeclKind::Function | DeclKind::Type | DeclKind::Subtype
+                                        )
+                                    }),
+                                    _ => false,
+                                })
+                            });
+                            if !conversion {
+                                self.refs.truncate(before);
+                            }
+                        }
                     }
                     rowan::NodeOrToken::Node(n) if past_arrow => {
                         if self.in_subtype > 0 && n.kind() == SyntaxKind::CALL_EXPR {

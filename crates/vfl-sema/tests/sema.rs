@@ -612,3 +612,186 @@ end architecture;
     assert_eq!(kind("to_bool(q)"), vfl_sema::DeclKind::Function);
     assert_eq!(kind("small(r)"), vfl_sema::DeclKind::Type);
 }
+
+/// `proc.c`, `arch.q`, `label.i`: an expanded name whose prefix is a construct
+/// around the name resolves to what that construct declares.
+#[test]
+fn expanded_names_resolve() {
+    let design = "\
+entity e is
+  port (p : in bit);
+end entity;
+architecture a of e is
+  signal q : bit;
+begin
+  proc : process
+    variable c : character;
+  begin
+    proc.c := 'a';
+    a.q <= a.p;
+    a.q <= e.p;
+    l1 : for i in 0 to 3 loop
+      if l1.i = 2 then
+        null;
+      end if;
+    end loop;
+    wait;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.contains("unread") && !d.code.contains("unused"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let kind = |text: &str| {
+        let at = design.rfind(text).unwrap() + text.find('.').unwrap() + 1;
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("proc.c"), vfl_sema::DeclKind::Variable);
+    assert_eq!(kind("a.q"), vfl_sema::DeclKind::Signal);
+    assert!(matches!(kind("a.p"), vfl_sema::DeclKind::Port { .. }));
+    assert!(matches!(kind("e.p"), vfl_sema::DeclKind::Port { .. }));
+    assert_eq!(kind("l1.i"), vfl_sema::DeclKind::LoopParameter);
+}
+
+#[test]
+fn a_conversion_on_a_formal_of_a_call_resolves() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  function to_real (v : integer) return real is
+  begin
+    return real(v);
+  end function;
+  procedure get (p : out integer) is
+  begin
+    p := 3;
+  end procedure;
+begin
+  process
+    variable x : real;
+    type pair is array (1 to 2) of integer;
+    variable y : pair;
+    procedure both (q : out pair) is
+    begin
+      q := (1, 2);
+    end procedure;
+  begin
+    get(to_real(p) => x);
+    both(q(1) => y(2), q(2) => y(1));
+    wait;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis.diagnostics().iter().collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let at = design.rfind("to_real(p)").unwrap();
+    let found = analysis
+        .references()
+        .find(|(_, r)| usize::from(r.range.start()) == at);
+    let (_, r) = found.expect("no reference for the conversion");
+    let vfl_sema::Target::Decl(id) = r.targets[0] else {
+        panic!("the conversion is not a declaration");
+    };
+    assert_eq!(
+        analysis.decl(id).unwrap().kind,
+        vfl_sema::DeclKind::Function
+    );
+}
+
+#[test]
+fn a_disconnection_specification_resolves_its_names() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  function wired (s : bit_vector) return bit is
+  begin
+    return '0';
+  end function;
+  subtype wire is wired bit;
+  constant hold : time := 2 ns;
+  signal b, c : wire bus;
+  disconnect b, c : wire after hold;
+  signal en : boolean;
+begin
+  blk : block (en)
+  begin
+    b <= guarded '1';
+    c <= guarded '0';
+  end block;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.ends_with("-signal"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let kind = |text: &str| {
+        let at = design.find("disconnect").unwrap();
+        let at = at + design[at..].find(text).unwrap();
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("b,"), vfl_sema::DeclKind::Signal);
+    assert_eq!(kind("c :"), vfl_sema::DeclKind::Signal);
+    assert_eq!(kind("wire"), vfl_sema::DeclKind::Subtype);
+    assert_eq!(kind("hold"), vfl_sema::DeclKind::Constant);
+}
+
+/// `q(1) => y`: `q` is a part of a formal, never a local `q` of the caller.
+#[test]
+fn a_sliced_formal_of_a_call_is_not_a_local_name() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  type pair is array (1 to 2) of integer;
+  procedure both (q : out pair) is
+  begin
+    q := (1, 2);
+  end procedure;
+begin
+  process
+    variable q : pair;
+    variable y : pair;
+  begin
+    both(q(1) => y(2), q(2) => y(1));
+    wait;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let at = design.find("both(q(1)").unwrap() + 5;
+    assert!(
+        analysis
+            .references()
+            .all(|(_, r)| usize::from(r.range.start()) != at),
+        "the formal `q` matched the local variable `q`"
+    );
+    let codes: Vec<_> = analysis.diagnostics().iter().map(|d| &d.code).collect();
+    assert!(
+        codes.iter().any(|c| c.ends_with("unused-variable")),
+        "{codes:?}"
+    );
+}
