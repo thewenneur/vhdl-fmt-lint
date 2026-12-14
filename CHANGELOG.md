@@ -4,6 +4,15 @@
 
 ### Added
 
+- [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
+  name of the unit, component, subprogram, type or labelled statement it closes, as in
+  `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
+- `sema/interface-object`: a port declared `constant` or `variable`, a generic declared
+  `signal` or with a mode other than `in`, a function parameter of a mode other than `in`
+  (before VHDL-2019), a parameter of mode `linkage`, and `'stable`, `'quiet`, `'delayed` or
+  `'transaction` read on a signal parameter, on a `linkage` port or (before VHDL-2008) on an
+  output port are reported.
+
 ### Fixed
 
 - `sema/standard-feature` no longer reports an output port as read where the direction of
