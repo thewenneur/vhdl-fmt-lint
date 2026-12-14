@@ -73,6 +73,9 @@ impl Parser<'_> {
             return;
         }
         self.eat(POSTPONED_KW);
+        if !labeled && matches!(self.current(), BLOCK_KW | FOR_KW | IF_KW | CASE_KW) {
+            self.error_here("a block or generate statement needs a label");
+        }
         let kind = match self.current() {
             PROCESS_KW => {
                 self.process();

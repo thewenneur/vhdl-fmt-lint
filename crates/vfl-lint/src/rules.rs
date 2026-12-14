@@ -944,7 +944,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         extra_codes::MISPLACED_STATEMENT,
-        "A `return` is outside a subprogram, or an `exit` or `next` outside a loop.",
+        "A `return` is outside a subprogram, an `exit` or `next` outside a loop, or a declaration or statement stands where the language allows none of its kind.",
         Error,
         Error,
         false,
@@ -1091,7 +1091,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         extra_codes::INTERFACE_OBJECT,
-        "A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.",
+        "A port, generic or parameter has a class or a mode it cannot have, an attribute of it is read that cannot be, or a subprogram named by an operator symbol cannot be that operator.",
         Error,
         Error,
         false,

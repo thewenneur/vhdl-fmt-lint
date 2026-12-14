@@ -161,6 +161,25 @@ impl Lexer<'_> {
         }
     }
 
+    /// Reports an underline of the token from `start` that is not between
+    /// two characters `between` accepts: `a__b`, `567_`, `b"_01"`.
+    #[inline]
+    fn underlines(&mut self, start: usize, what: &str, between: impl Fn(u8) -> bool) {
+        let token = &self.text.as_bytes()[start..self.pos];
+        let misplaced = (0..token.len()).any(|i| {
+            token[i] == b'_'
+                && !(i > 0
+                    && between(token[i - 1])
+                    && token.get(i + 1).is_some_and(|&next| between(next)))
+        });
+        if misplaced {
+            self.error(
+                start,
+                format!("an underline in {what} stands between two of its characters"),
+            );
+        }
+    }
+
     fn ident_or_keyword(&mut self, start: usize) -> SyntaxKind {
         self.bump_while(is_ident_continue);
         let word = &self.text[start..self.pos];
@@ -168,8 +187,12 @@ impl Lexer<'_> {
         if let Some(quote) = quote.filter(|_| is_base_specifier(word)) {
             self.bump();
             self.string_body(start, quote);
+            self.underlines(start, "a bit string literal", |c| {
+                !matches!(c, b'_' | b'"' | b'%')
+            });
             return BIT_STRING_LITERAL;
         }
+        self.underlines(start, "an identifier", |c| c != b'_');
         // The longest reserved word is "configuration" (13 bytes).
         if word.len() <= 13 && word.is_ascii() {
             let mut buf = [0u8; 13];
@@ -204,6 +227,20 @@ impl Lexer<'_> {
     }
 
     fn number(&mut self, start: usize) -> SyntaxKind {
+        let kind = self.number_token(start);
+        match kind {
+            DECIMAL_LITERAL => {
+                self.underlines(start, "a number", |c| c.is_ascii_digit());
+            }
+            BASED_LITERAL => {
+                self.underlines(start, "a number", |c| c.is_ascii_alphanumeric());
+            }
+            _ => self.underlines(start, "a bit string literal", |c| !matches!(c, b'_' | b'"')),
+        }
+        kind
+    }
+
+    fn number_token(&mut self, start: usize) -> SyntaxKind {
         self.digits();
         // `:` is the obsolete replacement for `#`, as in `16:FF:`.
         let delimiter = match self.peek() {
