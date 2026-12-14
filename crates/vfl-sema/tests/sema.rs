@@ -795,3 +795,43 @@ end architecture;
         "{codes:?}"
     );
 }
+
+/// `generic map (size => size)` of a block: the actual is the constant outside the
+/// block; a port map still sees the generics of the block.
+#[test]
+fn a_block_generic_map_actual_is_outside_the_block() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  constant size : integer := 3;
+  signal s : string(1 to size);
+begin
+  b : block
+    generic (size : integer);
+    generic map (size => size);
+    port (p : in string(1 to size));
+    port map (p => s(1 to size));
+  begin
+  end block;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let kind = |from: &str, text: &str| {
+        let at = design.find(from).unwrap();
+        let at = at + design[at..].find(text).unwrap();
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("generic map", "size)"), vfl_sema::DeclKind::Constant);
+    assert!(matches!(
+        kind("port map", "size)"),
+        vfl_sema::DeclKind::Generic { .. }
+    ));
+}
