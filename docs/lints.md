@@ -1432,7 +1432,11 @@ Fix (safe): replaces the operator with the right one.
 
 ### `sema/association`
 
-A positional association follows a named one, or a map has more positional associations than the unit has ports or generics.
+A positional association follows a named one, a map has more positional associations than the unit has ports or generics, or an aggregate misplaces `others` or writes a choice twice.
+
+In an aggregate: a positional association after a named one (`(1 => a, b)`), an association
+after `others`, `others` beside another choice (`others | 2 => x`), and a choice written
+twice (`(2 => a, 2 => b)`, compared as written).
 
 ### `sema/attribute-specification`
 

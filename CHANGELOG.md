@@ -18,6 +18,12 @@
   `'transaction` read on a signal parameter, on a `linkage` port or (before VHDL-2008) on an
   output port are reported.
 
+### Changed
+
+- [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
+  association after a named one, an association after `others`, `others` beside another
+  choice, and a choice written twice. A compiler refuses such code.
+
 ### Fixed
 
 - `sema/standard-feature` no longer reports an output port as read where the direction of

@@ -1049,7 +1049,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         extra_codes::ASSOCIATION,
-        "A positional association follows a named one, or a map has more positional associations than the unit has ports or generics.",
+        "A positional association follows a named one, a map has more positional associations than the unit has ports or generics, or an aggregate misplaces `others` or writes a choice twice.",
         Error,
         Error,
         false,
