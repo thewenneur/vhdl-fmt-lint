@@ -47,6 +47,8 @@ pub mod extra_codes {
     pub const CONFIGURATION: &str = "sema/configuration";
     pub const ATTRIBUTE_SPECIFICATION: &str = "sema/attribute-specification";
     pub const CONSTRAINT: &str = "sema/constraint";
+    pub const TYPE_USE: &str = "sema/type-use";
+    pub const INTERFACE_OBJECT: &str = "sema/interface-object";
     pub const CONFLICTING_USE: &str = "sema/conflicting-use";
     pub const DECLARED_BEFORE: &str = "sema/declared-before";
     pub const STANDARD_FEATURE: &str = "sema/standard-feature";
@@ -67,6 +69,7 @@ pub mod extra_codes {
     pub const UNSAFE_FSM: &str = "sema/unsafe-fsm";
     pub const ASSOCIATION_ORDER: &str = "style/association-order";
     pub const END_NAME: &str = "sema/end-name";
+    pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
     pub const ALL: &[&str] = &[
@@ -91,6 +94,8 @@ pub mod extra_codes {
         CONFIGURATION,
         ATTRIBUTE_SPECIFICATION,
         CONSTRAINT,
+        TYPE_USE,
+        INTERFACE_OBJECT,
         CONFLICTING_USE,
         DECLARED_BEFORE,
         STANDARD_FEATURE,
@@ -111,6 +116,7 @@ pub mod extra_codes {
         UNSAFE_FSM,
         ASSOCIATION_ORDER,
         END_NAME,
+        CONFORMANCE,
     ];
 }
 
@@ -210,6 +216,10 @@ const COLLECTED: &[SyntaxKind] = &[
     SyntaxKind::PROCEDURE_CALL_STMT,
     SyntaxKind::ATTRIBUTE_SPEC,
     SyntaxKind::MODE_VIEW_DECL,
+    // sema/conformance, sema/missing-body
+    SyntaxKind::GENERATE_BODY,
+    // sema/association: only aggregates with a named association
+    SyntaxKind::AGGREGATE,
     // sema/end-name
     SyntaxKind::ENTITY_DECL,
     SyntaxKind::ARCHITECTURE_BODY,
@@ -250,6 +260,22 @@ impl<'a> Unit<'a> {
                         SyntaxKind::CALL_EXPR | SyntaxKind::RANGE_CONSTRAINT
                     )
                 }),
+                // `(a, b)` and `(others => '0')` cannot be misformed.
+                SyntaxKind::AGGREGATE => {
+                    let elements = || {
+                        g.nodes()
+                            .filter(|e| e.kind() == SyntaxKind::ELEMENT_ASSOCIATION)
+                    };
+                    let mut choices = elements()
+                        .flat_map(|e| e.nodes())
+                        .filter(|c| c.kind() == SyntaxKind::CHOICES);
+                    if elements().nth(1).is_some() {
+                        choices.next().is_some()
+                    } else {
+                        // One association: only `others | x` is wrong.
+                        choices.any(|c| c.tokens().any(|(k, _)| k == SyntaxKind::BAR))
+                    }
+                }
                 k => COLLECTED.contains(&k),
             });
             let mut map: FxHashMap<SyntaxKind, Vec<SyntaxNode>> = FxHashMap::default();
@@ -419,7 +445,8 @@ pub(crate) fn single_decl(r: &Reference) -> Option<DeclId> {
         Target::Library(_) => None,
     });
     let id = ids.next()?;
-    ids.next().is_none().then_some(id)
+    // A name made visible twice (a repeated use clause) is one declaration.
+    ids.all(|other| other == id).then_some(id)
 }
 
 /// The first token of `node` of kind `kind`, among its own tokens.

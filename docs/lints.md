@@ -137,8 +137,11 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/clock-as-data`](#semaclock-as-data) | warn | warn |  |
 | [`sema/component-mismatch`](#semacomponent-mismatch) | error | error |  |
 | [`sema/configuration`](#semaconfiguration) | error | error |  |
+| [`sema/conformance`](#semaconformance) | error | error |  |
 | [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
 | [`sema/constraint`](#semaconstraint) | error | error |  |
+| [`sema/type-use`](#sematype-use) | error | error |  |
+| [`sema/interface-object`](#semainterface-object) | error | error |  |
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/end-name`](#semaend-name) | error | error |  |
@@ -1430,7 +1433,11 @@ Fix (safe): replaces the operator with the right one.
 
 ### `sema/association`
 
-A positional association follows a named one, or a map has more positional associations than the unit has ports or generics.
+A positional association follows a named one, a map has more positional associations than the unit has ports or generics, or an aggregate misplaces `others` or writes a choice twice.
+
+In an aggregate: a positional association after a named one (`(1 => a, b)`), an association
+after `others`, `others` beside another choice (`others | 2 => x`), and a choice written
+twice (`(2 => a, 2 => b)`, compared as written).
 
 ### `sema/attribute-specification`
 
@@ -1457,6 +1464,14 @@ The entity is the default binding of the component: the entity of the same name 
 ### `sema/configuration`
 
 A configuration names an entity, architecture, instance or component that does not match the design.
+
+### `sema/conformance`
+
+A subprogram body does not repeat the specification of its declaration, or the full
+declaration of a deferred constant does not repeat its subtype. The two are compared as
+written, without spaces, comments or case: `procedure p (x, y : integer)` and
+`procedure p (x : integer; y : integer)` differ, and so do `x : integer` and
+`x : in integer`. A compiler refuses such code. Overloaded subprograms are not compared.
 
 ### `sema/conflicting-use`
 
@@ -1516,6 +1531,12 @@ A loop without `while` or `for` is empty, or has no `exit`, `return` or `wait` a
 
 A loop that calls a procedure is not reported, since the procedure may wait or the loop may be left by an exception.
 
+### `sema/interface-object`
+
+A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.
+
+A port is a signal and a generic is a constant of mode `in`. A function parameter is of mode `in` (before VHDL-2019), a constant parameter too, and no parameter is of mode `linkage`. The attributes `'stable`, `'quiet`, `'delayed` and `'transaction` cannot be read on a signal parameter or on a port of mode `linkage`, nor, before VHDL-2008, on an output port.
+
 ### `sema/internal-tristate`
 
 An internal signal is assigned `'Z'`.
@@ -1534,7 +1555,7 @@ A `return` is outside a subprogram, or an `exit` or `next` outside a loop.
 
 ### `sema/missing-body`
 
-A package declares a subprogram, a deferred constant or a protected type that no package body completes.
+A package declares a subprogram, a deferred constant or a protected type that no package body completes, or a subprogram declared elsewhere has no body beside it.
 
 Only packages of the project are checked; a package of a library outside the project (`ieee`, vendor libraries) is assumed complete.
 
@@ -1625,6 +1646,12 @@ A signal is reset but never assigned on the clock edge.
 Signals assigned elsewhere too are left to [`sema/multiple-drivers`](#semamultiple-drivers).
 
 Fix (unsafe): removes the assignment in the reset branch. The signal then keeps its initial value.
+
+### `sema/type-use`
+
+An access, file or protected type is used where the language allows none: a constant, a signal, an attribute, the elements of a file.
+
+A constant, a generic, a signal, a port or an attribute cannot be of an access, a file or a protected type, nor of a record or an array that holds one. The elements of a file type cannot be either, an access type cannot designate a file type, and before VHDL-2019 a record or an array has no element of a file type.
 
 ### `sema/unconstrained-integer`
 

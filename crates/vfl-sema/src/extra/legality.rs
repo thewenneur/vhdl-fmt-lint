@@ -66,6 +66,11 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
                 }
             }
         }
+        if association {
+            for node in u.nodes(AGGREGATE) {
+                aggregate(u, node, out);
+            }
+        }
         if attributes {
             for node in u.nodes(ATTRIBUTE_SPEC) {
                 attribute_spec(u, node, out);
@@ -87,6 +92,16 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
     if u.on(codes::MISSING_BODY) {
         missing_bodies(u, out);
+        local_bodies(u, out);
+    }
+    if u.on(codes::CONFORMANCE) {
+        conformance(u, out);
+    }
+    if u.on(codes::TYPE_USE) {
+        type_use(u, out);
+    }
+    if u.on(codes::INTERFACE_OBJECT) {
+        interface_objects(u, out);
     }
     if u.on(codes::CONFLICTING_USE) {
         conflicting_uses(u, out);
@@ -585,6 +600,50 @@ fn is_protected_member(u: &Unit, decl: &Decl) -> bool {
 
 // ---- E8: associations ----------------------------------------------------------
 
+/// The form of an aggregate: positional associations first, `others` last and
+/// alone, and no choice written twice.
+fn aggregate(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let mut report = |at: &SyntaxNode, message: &str| {
+        u.push(out, codes::ASSOCIATION, trimmed(at), message.into());
+    };
+    let (mut named_seen, mut others_seen) = (false, false);
+    let mut written: FxHashSet<String> = FxHashSet::default();
+    for element in node
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::ELEMENT_ASSOCIATION)
+    {
+        if others_seen {
+            return report(&element, "no association can follow `others`");
+        }
+        let Some(choices) = element.children().find(|n| n.kind() == SyntaxKind::CHOICES) else {
+            if named_seen {
+                report(
+                    &element,
+                    "a positional association cannot follow a named one",
+                );
+                return;
+            }
+            continue;
+        };
+        named_seen = true;
+        let others = choices.has_child(|k| k == SyntaxKind::OTHERS_KW);
+        if others && choices.has_child(|k| k == SyntaxKind::BAR) {
+            return report(
+                &choices,
+                "`others` must be the only choice of its association",
+            );
+        }
+        others_seen = others;
+        for choice in choices.children() {
+            // What is written the same way names the same element.
+            let simple = matches!(choice.kind(), SyntaxKind::NAME | SyntaxKind::LITERAL);
+            if simple && !written.insert(choice.text().to_string().trim().to_ascii_lowercase()) {
+                return report(&choice, "this choice is written twice in the aggregate");
+            }
+        }
+    }
+}
+
 fn associations(u: &Unit, list: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     let Some(parent) = list.parent() else {
         return;
@@ -941,6 +1000,186 @@ fn missing_bodies(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// The specification of a subprogram declaration or body.
+fn subprogram_spec(node: &SyntaxNode) -> Option<SyntaxNode> {
+    node.children().find(|c| {
+        matches!(
+            c.kind(),
+            SyntaxKind::FUNCTION_SPEC | SyntaxKind::PROCEDURE_SPEC
+        )
+    })
+}
+
+/// The subprograms that `region` declares itself, by name: the specifications
+/// of the declarations, and those of the bodies.
+type Specs = FxHashMap<String, Vec<SyntaxNode>>;
+fn specs_of(region: &SyntaxNode) -> (Specs, Specs) {
+    let (mut declared, mut bodies) = (Specs::default(), Specs::default());
+    for child in region.children() {
+        let into = match child.kind() {
+            SyntaxKind::SUBPROGRAM_DECL => &mut declared,
+            SyntaxKind::SUBPROGRAM_BODY => &mut bodies,
+            _ => continue,
+        };
+        if let Some(spec) = subprogram_spec(&child)
+            && let Some(name) = crate::syntax::designator(&spec)
+        {
+            let key = crate::syntax::designator_key(&name);
+            into.entry(key).or_default().push(spec);
+        }
+    }
+    (declared, bodies)
+}
+
+/// The declarative parts that declare a subprogram, from the walk the checks
+/// share: a walk of their own cost each edit 10% on OSVVM.
+fn subprogram_regions<'a>(u: &'a Unit<'_>) -> impl Iterator<Item = &'a SyntaxNode> {
+    use SyntaxKind::*;
+    [
+        ENTITY_DECL,
+        ARCHITECTURE_BODY,
+        PACKAGE_BODY,
+        PROCESS_STMT,
+        BLOCK_STMT,
+        GENERATE_BODY,
+        SUBPROGRAM_BODY,
+        PROTECTED_TYPE_BODY,
+    ]
+    .into_iter()
+    .flat_map(|k| u.nodes(k))
+    .filter(|n| n.has_child(|k| k == SUBPROGRAM_DECL))
+}
+
+/// A subprogram declared outside a package declaration has its body in the
+/// same declarative part.
+fn local_bodies(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    for region in subprogram_regions(u) {
+        let (declared, bodies) = specs_of(region);
+        if declared.is_empty() {
+            continue;
+        }
+        // Subprograms given by a `foreign` attribute have no VHDL body.
+        let foreign = region.children().any(|n| {
+            n.kind() == ATTRIBUTE_SPEC
+                && n.text()
+                    .to_string()
+                    .to_ascii_lowercase()
+                    .contains("foreign")
+        });
+        for (name, specs) in &declared {
+            if foreign || bodies.contains_key(name) {
+                continue;
+            }
+            for spec in specs {
+                let Some(token) = crate::syntax::designator(spec) else {
+                    continue;
+                };
+                let message = format!("`{}` is declared but has no body here", token.text());
+                u.push(out, codes::MISSING_BODY, token.text_range(), message);
+            }
+        }
+    }
+}
+
+/// The text of a specification or subtype as its lexical elements, for a
+/// comparison: without comments, spaces or case.
+// shortcut: a string or an extended identifier loses its spaces and its case
+// too; compare tokens if two specifications ever differ only there.
+fn lexical(node: &SyntaxNode) -> String {
+    let text = node.text().to_string();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let code = line.find("--").map_or(line, |at| &line[..at]);
+        out.extend(code.chars().filter(|c| !c.is_whitespace()));
+    }
+    out.to_ascii_lowercase()
+}
+
+/// A subprogram body repeats the specification of its declaration, and the
+/// full declaration of a deferred constant its subtype, element for element.
+fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let report = |out: &mut Vec<Diagnostic>, body: &SyntaxNode, what: &str| {
+        let Some(token) = crate::syntax::designator(body) else {
+            return;
+        };
+        let message = format!(
+            "the {what} of `{}` is not written as in its declaration",
+            token.text()
+        );
+        u.push(out, codes::CONFORMANCE, token.text_range(), message);
+    };
+    let compare = |out: &mut Vec<Diagnostic>, declared: &Specs, bodies: &Specs| {
+        for (name, specs) in declared {
+            // Overloads are told apart by their parameters: not compared.
+            if let ([spec], Some([body])) = (specs.as_slice(), bodies.get(name).map(Vec::as_slice))
+                && lexical(spec) != lexical(body)
+            {
+                report(out, body, "specification");
+            }
+        }
+    };
+    for region in subprogram_regions(u) {
+        let (declared, bodies) = specs_of(region);
+        compare(out, &declared, &bodies);
+    }
+    // A package body against its package.
+    let info = &u.analysis.units()[u.unit as usize];
+    if info.kind != DeclKind::PackageBody {
+        return;
+    }
+    let named = |p: &&crate::analysis::UnitInfo| {
+        p.kind == DeclKind::Package
+            && Some(p.name.as_str()) == info.primary.as_deref()
+            && p.library == info.library
+    };
+    // A project may hold several packages of one name (alternatives chosen at
+    // compile time): the one of the file of the body, or the only one.
+    let mut packages = u.analysis.units().iter().filter(named);
+    let package = (u.analysis.units().iter())
+        .find(|p| named(p) && p.file == info.file)
+        .or_else(|| packages.next().filter(|_| packages.next().is_none()));
+    let package = package.and_then(|p| {
+        let root = u.analysis.files().get(p.file as usize)?.syntax();
+        let unit = root
+            .children()
+            .filter(|n| n.kind() == DESIGN_UNIT)
+            .nth(p.index)?;
+        unit.children().find(|n| n.kind() == PACKAGE_DECL)
+    });
+    let body = u.nodes(PACKAGE_BODY).first();
+    let (Some(package), Some(body)) = (package, body) else {
+        return;
+    };
+    compare(out, &specs_of(&package).0, &specs_of(body).1);
+    // Deferred constants: the subtype of the full declaration.
+    let constants = |region: &SyntaxNode| -> FxHashMap<String, SyntaxNode> {
+        let mut found = FxHashMap::default();
+        for decl in region.children().filter(|n| n.kind() == CONSTANT_DECL) {
+            let names = decl.children().find(|n| n.kind() == IDENT_LIST);
+            for name in names.iter().flat_map(crate::syntax::idents) {
+                found.insert(vfl_syntax::identifier_key(name.text()), decl.clone());
+            }
+        }
+        found
+    };
+    let subtype = |decl: &SyntaxNode| decl.children().find(|n| n.kind() == SUBTYPE_INDICATION);
+    let full = constants(body);
+    for (name, deferred) in constants(&package) {
+        if deferred.has_child(|k| k == COLON_EQ) {
+            continue;
+        }
+        if let Some(decl) = full.get(&name)
+            && let (Some(a), Some(b)) = (subtype(&deferred), subtype(decl))
+            && lexical(&a) != lexical(&b)
+            && let Some(names) = decl.children().find(|n| n.kind() == IDENT_LIST)
+        {
+            report(out, &names, "subtype");
+        }
+    }
+}
+
 // ---- E12: attribute specifications ---------------------------------------
 
 fn attribute_spec(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
@@ -1140,6 +1379,261 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
             );
         }
         _ => {}
+    }
+}
+
+// ---- access, file and protected types where none is allowed -----------------------
+
+/// The kind of type (`access`, `file`, `protected`) that `mark` is, or
+/// holds as a subelement, among those `wanted`.
+fn holds(u: &Unit, mark: DeclId, wanted: &[&'static str], depth: u8) -> Option<&'static str> {
+    use crate::decl::TypeDef;
+    let def = u.decl(u.analysis.base_type(mark)?)?.type_def.clone()?;
+    let found = match &*def {
+        TypeDef::Access(_) => "access",
+        TypeDef::File(_) => "file",
+        TypeDef::Protected => "protected",
+        TypeDef::Array { element, .. } if depth < 8 => {
+            return holds(u, (*element)?, wanted, depth + 1);
+        }
+        TypeDef::Record(elements) if depth < 8 => {
+            return elements
+                .iter()
+                .filter_map(|e| holds(u, e.subtype?, wanted, depth + 1))
+                .next();
+        }
+        _ => return None,
+    };
+    wanted.contains(&found).then_some(found)
+}
+
+fn type_use(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use crate::decl::TypeDef;
+    const ALL: &[&str] = &["access", "file", "protected"];
+    let mut report = |decl: &Decl, message: String| {
+        u.push(out, codes::TYPE_USE, decl.range, message);
+    };
+    for decl in u.decls {
+        let class = match decl.kind {
+            DeclKind::Constant => "constant",
+            DeclKind::Generic { .. } => "generic",
+            DeclKind::Signal => "signal",
+            DeclKind::Port { .. } => "port",
+            DeclKind::Attribute => "attribute",
+            DeclKind::Type => {
+                match decl.type_def.as_deref() {
+                    // `file of t`: `t` holds no access, file or protected type.
+                    Some(TypeDef::File(Some(e))) => {
+                        if let Some(found) = holds(u, *e, ALL, 0) {
+                            report(
+                                decl,
+                                format!(
+                                    "the elements of the file type `{}` are of, or hold, \
+                                     {} type",
+                                    decl.spelling,
+                                    a(found)
+                                ),
+                            );
+                        }
+                    }
+                    Some(TypeDef::Access(Some(e))) => {
+                        if holds(u, *e, &["file"], 8).is_some() {
+                            report(
+                                decl,
+                                format!(
+                                    "the access type `{}` designates a file type",
+                                    decl.spelling
+                                ),
+                            );
+                        }
+                    }
+                    // Allowed since VHDL-2019.
+                    Some(def @ (TypeDef::Array { .. } | TypeDef::Record(_)))
+                        if u.standard < vfl_syntax::Standard::Vhdl2019 =>
+                    {
+                        let mut elements = Vec::new();
+                        def.decl_ids(|id| elements.push(id));
+                        if elements
+                            .iter()
+                            .any(|e| holds(u, *e, &["file"], 8).is_some())
+                        {
+                            report(
+                                decl,
+                                format!("`{}` has an element of a file type", decl.spelling),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        // An attribute declaration keeps no subtype: read its type mark.
+        let subtype = decl.subtype.or_else(|| {
+            let node = u.node.covering_element(decl.full_range).into_node()?;
+            let mark = node
+                .children()
+                .find(|n| matches!(n.kind(), SyntaxKind::NAME | SyntaxKind::SELECTED_NAME))?;
+            Some(u.named(&mark)?.0)
+        });
+        if let Some(found) = subtype.and_then(|t| holds(u, t, ALL, 0)) {
+            let instead = match found {
+                "file" => "declare it with `file`",
+                "protected" => "only a shared variable can be",
+                _ => "only a variable can be",
+            };
+            report(
+                decl,
+                format!(
+                    "the {class} `{}` is of, or holds, {} type: {instead}",
+                    decl.spelling,
+                    a(found)
+                ),
+            );
+        }
+    }
+}
+
+/// `an access`, `a file`, `a protected`.
+fn a(kind: &str) -> String {
+    format!("{} {kind}", if kind == "access" { "an" } else { "a" })
+}
+
+// ---- classes and modes of interface objects, and their attributes ----------------
+
+/// The interface declaration (`signal a, b : in bit`) of a port, generic
+/// or parameter.
+fn interface_decl(u: &Unit, decl: &Decl) -> Option<SyntaxNode> {
+    let at = u.node.covering_element(decl.range);
+    let node = at.as_node().cloned().or_else(|| at.parent())?;
+    node.ancestors()
+        .find(|n| n.kind() == SyntaxKind::INTERFACE_OBJECT_DECL)
+}
+
+/// Whether a type is known to hold no access or protected type: a scalar,
+/// or an array of such.
+fn plain(u: &Unit, mark: DeclId, depth: u8) -> bool {
+    use crate::decl::TypeDef;
+    let def = u
+        .analysis
+        .base_type(mark)
+        .and_then(|t| u.decl(t)?.type_def.as_deref());
+    match def {
+        Some(
+            TypeDef::Enum(_)
+            | TypeDef::Integer
+            | TypeDef::Real
+            | TypeDef::Physical
+            | TypeDef::Scalar,
+        ) => true,
+        Some(TypeDef::Array {
+            element: Some(e), ..
+        }) if depth < 8 => plain(u, *e, depth + 1),
+        _ => false,
+    }
+}
+
+fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let has = |node: &SyntaxNode, kinds: &[SyntaxKind]| {
+        node.child_token(|k| kinds.contains(&k))
+            .map(|t| t.text().to_ascii_lowercase())
+    };
+    for decl in u.decls {
+        let problem = match decl.kind {
+            DeclKind::Port { .. } => interface_decl(u, decl)
+                .and_then(|n| has(&n, &[CONSTANT_KW, VARIABLE_KW, FILE_KW]))
+                .map(|class| format!("a port is a signal, not a {class}")),
+            DeclKind::Generic { .. } => interface_decl(u, decl).and_then(|n| {
+                has(&n, &[SIGNAL_KW, VARIABLE_KW, FILE_KW])
+                    .map(|class| format!("a generic is a constant, not a {class}"))
+                    .or_else(|| {
+                        has(&n, &[OUT_KW, INOUT_KW, BUFFER_KW, LINKAGE_KW])
+                            .map(|mode| format!("a generic is of mode `in`, not `{mode}`"))
+                    })
+            }),
+            DeclKind::Parameter { mode, .. } => {
+                let function = decl
+                    .parent
+                    .and_then(|p| u.decl(p))
+                    .is_some_and(|p| p.kind == DeclKind::Function);
+                if mode == Mode::Linkage {
+                    Some("a parameter cannot be of mode `linkage`".to_string())
+                } else if function
+                    && !matches!(mode, Mode::In | Mode::View)
+                    && u.standard < vfl_syntax::Standard::Vhdl2019
+                    // Not a VHDL-2019 file read under an earlier standard,
+                    // where a parameter of a protected or access type, or
+                    // holding one, can be `inout`.
+                    && decl.subtype.is_some_and(|t| plain(u, t, 0))
+                {
+                    Some("a function parameter is of mode `in`".to_string())
+                } else if mode != Mode::In
+                    && interface_decl(u, decl).is_some_and(|n| has(&n, &[CONSTANT_KW]).is_some())
+                {
+                    Some("a constant parameter is of mode `in`".to_string())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            u.push(
+                out,
+                codes::INTERFACE_OBJECT,
+                decl.range,
+                format!("`{}`: {problem}", decl.spelling),
+            );
+        }
+    }
+    // `p'stable`, `p'quiet`, `p'delayed`, `p'transaction`: not of a signal
+    // parameter; not of an `out` port before VHDL-2008, nor of a `linkage`
+    // port.
+    // shortcut: the prefix is a whole name (`p'stable`, not `p(1)'stable`); upgrade if a design needs it.
+    for r in u.refs {
+        let rest = u.text[usize::from(r.range.end())..].trim_start();
+        let Some(rest) = rest.strip_prefix('\'') else {
+            continue;
+        };
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let attribute = rest[..end].to_ascii_lowercase();
+        if !matches!(
+            attribute.as_str(),
+            "stable" | "quiet" | "delayed" | "transaction"
+        ) {
+            continue;
+        }
+        let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
+            continue;
+        };
+        let problem = match decl.kind {
+            DeclKind::Parameter { .. }
+                if interface_decl(u, decl)
+                    .is_some_and(|n| n.child_token(|k| k == SIGNAL_KW).is_some()) =>
+            {
+                "is a signal parameter: this attribute of it cannot be read"
+            }
+            DeclKind::Port {
+                mode: Mode::Linkage,
+                ..
+            } => "is a port of mode `linkage`: this attribute of it cannot be read",
+            DeclKind::Port {
+                mode: Mode::Out, ..
+            } if u.standard < vfl_syntax::Standard::Vhdl2008 => {
+                "is an output port: reading this attribute of it requires VHDL-2008"
+            }
+            _ => continue,
+        };
+        u.push(
+            out,
+            codes::INTERFACE_OBJECT,
+            r.range,
+            format!("`{}'{attribute}`: `{0}` {problem}", decl.spelling),
+        );
     }
 }
 

@@ -1278,3 +1278,189 @@ end architecture rtl;
         ]
     );
 }
+
+#[test]
+fn access_and_file_types_where_none_is_allowed() {
+    let text = "\
+package p is
+  type ptr is access integer;
+  type ft is file of integer;
+  type rec is record
+    p : ptr;
+  end record;
+end package;
+use work.p.all;
+entity e is
+  port (q : in rec);
+end entity;
+use work.p.all;
+architecture a of e is
+  type ok is access rec;
+  type f_ptr is file of ptr;
+  type f_rec is file of rec;
+  type f_ft is file of ft;
+  type to_file is access ft;
+  type arr is array (1 to 2) of ft;
+  type with_file is record
+    f : ft;
+  end record;
+  attribute at : ptr;
+  constant c : ptr := null;
+  signal s : rec;
+  signal fine : integer;
+  file f : ft;
+  shared variable v : ptr;
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/type-use"]),
+        [
+            "test.vhd:10: sema/type-use: the port `q` is of, or holds, an access type: only a variable can be",
+            "test.vhd:15: sema/type-use: the elements of the file type `f_ptr` are of, or hold, an access type",
+            "test.vhd:16: sema/type-use: the elements of the file type `f_rec` are of, or hold, an access type",
+            "test.vhd:17: sema/type-use: the elements of the file type `f_ft` are of, or hold, a file type",
+            "test.vhd:18: sema/type-use: the access type `to_file` designates a file type",
+            "test.vhd:19: sema/type-use: `arr` has an element of a file type",
+            "test.vhd:20: sema/type-use: `with_file` has an element of a file type",
+            "test.vhd:23: sema/type-use: the attribute `at` is of, or holds, an access type: only a variable can be",
+            "test.vhd:24: sema/type-use: the constant `c` is of, or holds, an access type: only a variable can be",
+            "test.vhd:25: sema/type-use: the signal `s` is of, or holds, an access type: only a variable can be",
+        ]
+    );
+}
+
+#[test]
+fn interface_classes_modes_and_attributes() {
+    let text = "\
+entity e is
+  generic (g : integer; signal bad_g : integer);
+  port (
+    variable bad_p : in bit;
+    signal i : in bit;
+    o : out bit;
+    l : linkage bit
+  );
+end entity;
+architecture a of e is
+  function f (x : inout integer; signal s : in bit) return boolean is
+  begin
+    return s'stable or s'event;
+  end function;
+  procedure p (signal s : in bit; constant c : out bit; k : linkage bit; v : out bit) is
+    variable b : boolean;
+  begin
+    b := s'quiet(1 ns);
+  end procedure;
+begin
+  process
+    variable b : boolean;
+    variable t : bit;
+  begin
+    b := i'stable and o'stable and l'quiet;
+    t := o'delayed(1 ns);
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/interface-object"]),
+        [
+            "test.vhd:2: sema/interface-object: `bad_g`: a generic is a constant, not a signal",
+            "test.vhd:4: sema/interface-object: `bad_p`: a port is a signal, not a variable",
+            "test.vhd:11: sema/interface-object: `x`: a function parameter is of mode `in`",
+            "test.vhd:13: sema/interface-object: `s'stable`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:15: sema/interface-object: `c`: a constant parameter is of mode `in`",
+            "test.vhd:15: sema/interface-object: `k`: a parameter cannot be of mode `linkage`",
+            "test.vhd:18: sema/interface-object: `s'quiet`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:25: sema/interface-object: `l'quiet`: `l` is a port of mode `linkage`: this attribute of it cannot be read",
+        ]
+    );
+    assert_eq!(
+        run(&[("test.vhd", text)], &only_93(&["sema/interface-object"])).0,
+        [
+            "test.vhd:2: sema/interface-object: `bad_g`: a generic is a constant, not a signal",
+            "test.vhd:4: sema/interface-object: `bad_p`: a port is a signal, not a variable",
+            "test.vhd:11: sema/interface-object: `x`: a function parameter is of mode `in`",
+            "test.vhd:13: sema/interface-object: `s'stable`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:15: sema/interface-object: `c`: a constant parameter is of mode `in`",
+            "test.vhd:15: sema/interface-object: `k`: a parameter cannot be of mode `linkage`",
+            "test.vhd:18: sema/interface-object: `s'quiet`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:25: sema/interface-object: `o'stable`: `o` is an output port: reading this attribute of it requires VHDL-2008",
+            "test.vhd:25: sema/interface-object: `l'quiet`: `l` is a port of mode `linkage`: this attribute of it cannot be read",
+            "test.vhd:26: sema/interface-object: `o'delayed`: `o` is an output port: reading this attribute of it requires VHDL-2008",
+        ]
+    );
+}
+
+#[test]
+fn aggregate_form() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type three is array (1 to 3) of integer;
+  type rec is record a, b : integer; end record;
+  constant ok1 : three := (1, 2 => 2, others => 0);
+  constant ok2 : rec := (b => 1, a => 2);
+  constant ok3 : three := (1 | 2 => 5, 3 => 6);
+  constant c1 : three := (1 => 10, others => 20, 2 => 25);
+  constant c2 : three := (1 => 1, 2, 3);
+  constant c3 : three := (1 => 1, others | 2 => 0);
+  constant c4 : three := (1 => 1, 2 => 2, 2 => 3, others => 0);
+  constant c5 : rec := (a => 1, A => 2);
+  signal s : bit_vector(0 to 1) := ('0' => '1', '0');
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/association"]),
+        [
+            "test.vhd:8: sema/association: no association can follow `others`",
+            "test.vhd:9: sema/association: a positional association cannot follow a named one",
+            "test.vhd:10: sema/association: `others` must be the only choice of its association",
+            "test.vhd:11: sema/association: this choice is written twice in the aggregate",
+            "test.vhd:12: sema/association: this choice is written twice in the aggregate",
+            "test.vhd:13: sema/association: a positional association cannot follow a named one",
+        ]
+    );
+}
+
+#[test]
+fn conformance_and_local_bodies() {
+    let text = "package p is
+  procedure same (x, y : integer);
+  procedure split (x, y : integer);
+  procedure mode (x : integer);
+  function over (x : integer) return integer;
+  function over (x : bit) return integer;
+  constant c : integer;
+  constant d : natural;
+end package;
+package body p is
+  procedure same (x, y : INTEGER) is begin end procedure; -- as declared
+  procedure split (x : integer; y : integer) is begin end procedure;
+  procedure mode (x : in integer) is begin end procedure;
+  function over (x : integer) return integer is begin return 0; end function;
+  function over (x : bit) return integer is begin return 0; end function;
+  constant c : integer := 1;
+  constant d : integer := 2;
+  procedure local (x : integer);
+end package body;
+entity test is end entity;
+architecture rtl of test is
+  function f (a : bit) return bit;
+  function f (a : bit) return bit is begin return a; end function;
+  function g (a : bit) return bit;
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/conformance", "sema/missing-body"]),
+        [
+            "test.vhd:12: sema/conformance: the specification of `split` is not written as in its declaration",
+            "test.vhd:13: sema/conformance: the specification of `mode` is not written as in its declaration",
+            "test.vhd:17: sema/conformance: the subtype of `d` is not written as in its declaration",
+            "test.vhd:18: sema/missing-body: `local` is declared but has no body here",
+            "test.vhd:24: sema/missing-body: `g` is declared but has no body here",
+        ]
+    );
+}
