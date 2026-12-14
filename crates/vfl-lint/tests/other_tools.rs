@@ -1466,6 +1466,66 @@ end architecture;
 }
 
 #[test]
+fn misplaced_declarations_operators_and_names_written_twice() {
+    let text = "package p is
+  procedure \"and\";
+  function \"abs \" return real;
+  function \"not\" (a : real; b : integer := 12) return integer;
+  function \"and\" (a : real) return integer;
+  function \"+\" (a : real) return integer;
+  function \"AND\" (a, b : real) return integer;
+  procedure q (signal s : buffer bit);
+  function f (variable v : integer) return integer;
+  constant deferred : integer;
+  shared variable ok : integer;
+end package;
+entity test is
+  component c is end component;
+begin
+  s <= '1';
+end entity;
+architecture rtl of test is
+  variable v : integer;
+  constant k : integer;
+  type t is (x, y, x);
+  type r is record f : bit; g, f : bit; end record;
+begin
+  process
+    signal s : bit;
+    shared variable w : integer;
+    variable fine : integer;
+  begin
+    wait;
+  end process;
+end architecture;
+";
+    let rules = [
+        "sema/misplaced-statement",
+        "sema/interface-object",
+        "sema/duplicate-declaration",
+    ];
+    assert_eq!(
+        run(&[("test.vhd", text)], &only_93(&rules)).0,
+        [
+            "test.vhd:2: sema/interface-object: `\"and\"`: a procedure is named by an identifier, not an operator symbol",
+            "test.vhd:3: sema/interface-object: `\"abs \"`: this string is not an operator symbol",
+            "test.vhd:4: sema/interface-object: `\"not\"`: this operator has one parameter, not 2",
+            "test.vhd:5: sema/interface-object: `\"and\"`: this operator has two parameters, not 1",
+            "test.vhd:8: sema/interface-object: `s`: a parameter cannot be of mode `buffer`",
+            "test.vhd:9: sema/interface-object: `v`: a function parameter is a constant, a signal or a file",
+            "test.vhd:14: sema/misplaced-statement: a component cannot be declared in an entity",
+            "test.vhd:16: sema/misplaced-statement: an entity holds only assertions, passive procedure calls and passive processes",
+            "test.vhd:19: sema/misplaced-statement: a variable declared in an architecture must be `shared`",
+            "test.vhd:20: sema/misplaced-statement: a constant without value is declared in a package",
+            "test.vhd:21: sema/duplicate-declaration: `x` is already a literal of this type",
+            "test.vhd:22: sema/duplicate-declaration: `f` is already an element of this record",
+            "test.vhd:25: sema/misplaced-statement: a signal cannot be declared in a process",
+            "test.vhd:26: sema/misplaced-statement: a shared variable cannot be declared in a process",
+        ]
+    );
+}
+
+#[test]
 fn bounds_of_type_definitions() {
     let text = "\
 package p is

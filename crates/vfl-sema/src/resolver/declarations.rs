@@ -102,6 +102,16 @@ impl<'a> Resolver<'a> {
         id
     }
 
+    /// A literal of an enumeration type or an element of a record named
+    /// twice.
+    fn twice(&mut self, name: &SyntaxToken, what: &str) {
+        self.error(
+            codes::DUPLICATE_DECLARATION,
+            name.text_range(),
+            format!("`{}` is already {what}", name.text()),
+        );
+    }
+
     pub(super) fn decl(&self, id: DeclId) -> Option<&Decl> {
         if id.unit == self.unit {
             self.decls.get(id.index as usize)
@@ -337,7 +347,11 @@ impl<'a> Resolver<'a> {
                         for token in idents(&def) {
                             let literal = self.declare(&token, DeclKind::EnumLiteral, &def);
                             self.decls[literal.index as usize].subtype = Some(id);
-                            literals.insert(&designator_key(&token), literal);
+                            let key = designator_key(&token);
+                            if literals.get(&key).iter().next().is_some() {
+                                self.twice(&token, "a literal of this type");
+                            }
+                            literals.insert(&key, literal);
                         }
                         self.decls[id.index as usize].members = Some(Arc::new(literals));
                         let keys = def
@@ -392,8 +406,12 @@ impl<'a> Resolver<'a> {
                                 .find(|n| n.kind() == SyntaxKind::IDENT_LIST)
                             {
                                 for token in idents(&list) {
+                                    let key = designator_key(&token);
+                                    if elements.iter().any(|e: &Element| e.name == key) {
+                                        self.twice(&token, "an element of this record");
+                                    }
                                     elements.push(Element {
-                                        name: designator_key(&token),
+                                        name: key,
                                         spelling: token.text().to_owned(),
                                         subtype,
                                     });
