@@ -4,6 +4,15 @@
 
 ### Added
 
+- [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
+  name of the unit, component, subprogram, type or labelled statement it closes, as in
+  `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
+- `sema/type-use`: an access, file or protected type used where the language allows none
+  is reported: a constant, generic, signal, port or attribute of such a type (or of a
+  record or array holding one), a file type whose elements are, an access type that
+  designates a file type, and before VHDL-2019 a record or array with an element of a
+  file type.
+
 ### Fixed
 
 - `sema/standard-feature` no longer reports an output port as read where the direction of
