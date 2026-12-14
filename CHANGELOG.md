@@ -7,6 +7,9 @@
 - `sema/standard-feature` no longer reports an output port as read where the direction of
   the actual is not known, as in the port map of a binding indication (`for u1 : c use
   entity work.e port map (q => dout)`).
+- The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
+  `vfl lint` does: `library altera_mf` and the other vendor libraries no longer get a
+  `sema/unknown-library` note there.
 - The actual of a block's generic map (`generic map (size => size)`) resolves to the
   object outside the block, and no longer to the generic that the block declares under
   the same name.
