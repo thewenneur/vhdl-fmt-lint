@@ -20,6 +20,16 @@
 
 ### Changed
 
+- [`sema/misplaced-statement`](docs/lints.md#semamisplaced-statement) also reports a
+  declaration where the language allows none of its kind (a variable that is not `shared`
+  in an architecture, a signal or a component in a process or a subprogram, a constant
+  without value outside a package) and a statement an entity cannot hold.
+- [`sema/interface-object`](docs/lints.md#semainterface-object) also reports a parameter of
+  mode `buffer`, a variable parameter of a function, a procedure named by an operator
+  symbol, and a function named by a string that is no operator or with a number of
+  parameters the operator does not have.
+- [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration) also reports a
+  literal written twice in an enumeration type and an element named twice in a record.
 - [`sema/constraint`](docs/lints.md#semaconstraint) also checks type definitions: the
   bounds of `type t is range l to r` are two integers or two reals, the bounds of an array
   index range are of one discrete type, an index is not a single value, and an array type

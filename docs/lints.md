@@ -1533,9 +1533,9 @@ A loop that calls a procedure is not reported, since the procedure may wait or t
 
 ### `sema/interface-object`
 
-A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.
+A port, generic or parameter has a class or a mode it cannot have, an attribute of it is read that cannot be, or a subprogram named by an operator symbol cannot be that operator.
 
-A port is a signal and a generic is a constant of mode `in`. A function parameter is of mode `in` (before VHDL-2019), a constant parameter too, and no parameter is of mode `linkage`. The attributes `'stable`, `'quiet`, `'delayed` and `'transaction` cannot be read on a signal parameter or on a port of mode `linkage`, nor, before VHDL-2008, on an output port.
+A port is a signal and a generic is a constant of mode `in`. A function parameter is of mode `in` (before VHDL-2019), a constant parameter too, a function parameter is not a variable, and no parameter is of mode `linkage` or `buffer`. A procedure is not named by an operator symbol; a function is only by one of the language, with the number of parameters of that operator. The attributes `'stable`, `'quiet`, `'delayed` and `'transaction` cannot be read on a signal parameter or on a port of mode `linkage`, nor, before VHDL-2008, on an output port.
 
 ### `sema/internal-tristate`
 
@@ -1551,7 +1551,9 @@ RTL code assigns a metavalue: `'X'`, `'U'`, `'W'` or `'-'`. `info` in `strict`.
 
 ### `sema/misplaced-statement`
 
-A `return` is outside a subprogram, or an `exit` or `next` outside a loop.
+A `return` is outside a subprogram, an `exit` or `next` outside a loop, or a declaration or statement stands where the language allows none of its kind.
+
+A variable outside a process or subprogram is `shared`, and a shared variable is declared outside them. A signal is not declared in a process, a subprogram or a package body, nor a component in a process, a subprogram, an entity or a package body. A constant without value is declared in a package. An entity holds only assertions, passive procedure calls and passive processes.
 
 ### `sema/missing-body`
 
