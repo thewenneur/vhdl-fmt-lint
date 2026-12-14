@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `sema/standard-feature` no longer reports an output port as read where the direction of
+  the actual is not known, as in the port map of a binding indication (`for u1 : c use
+  entity work.e port map (q => dout)`).
 - The actual of a block's generic map (`generic map (size => size)`) resolves to the
   object outside the block, and no longer to the generic that the block declares under
   the same name.

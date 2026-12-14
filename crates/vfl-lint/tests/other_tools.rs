@@ -574,6 +574,26 @@ end architecture;
     assert!(findings(text, &["sema/standard-feature"]).is_empty());
 }
 
+/// The port map of a binding indication connects an output port: not a read.
+#[test]
+fn an_output_port_in_a_binding_port_map_is_not_read() {
+    let text = "entity leaf is port (a : in bit; q : out bit); end entity;
+architecture rtl of leaf is
+begin
+  q <= a;
+end architecture;
+entity test is port (a : in bit; q : out bit); end entity;
+architecture rtl of test is
+  component cell port (din : in bit; dout : out bit); end component;
+  for u1 : cell use entity work.leaf(rtl) port map (a => din, q => dout);
+begin
+  u1 : cell port map (din => a, dout => q);
+end architecture;
+";
+    let found = run(&[("test.vhd", text)], &only_93(&["sema/standard-feature"])).0;
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn mode_views() {
     let text = "package p is
