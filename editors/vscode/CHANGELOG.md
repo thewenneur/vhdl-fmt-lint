@@ -10,7 +10,7 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ### Changed
 
-- Ships vfl 0.22.2: the quick fix that adds `when others` repeats the process's reset statements instead of `null`, `library altera_mf` and the other bundled vendor libraries are no longer unknown in the editor, and more names resolve (expanded names such as `proc.v`, conversions on call formals, disconnection specifications).
+- Ships vfl 0.22.2: the quick fix that adds `when others` repeats the process's reset statements instead of `null`, `library altera_mf` and the other bundled vendor libraries are no longer unknown in the editor, an undefined name is no longer also reported as unused, and more names resolve (expanded names such as `proc.v`, conversions on call formals, disconnection specifications).
 
 ## [0.22.1] - 2026-12-14
 
