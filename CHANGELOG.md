@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
 ### Added
 
 - `vfl_verilog_syntax::parse_compiled` parses a Verilog file as a compiler reads it: like
