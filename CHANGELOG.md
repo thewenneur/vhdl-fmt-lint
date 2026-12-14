@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The actual of a block's generic map (`generic map (size => size)`) resolves to the
+  object outside the block, and no longer to the generic that the block declares under
+  the same name.
 - An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
   the process `proc`), `arch.s` and `ent.p` (a signal of the architecture, a port of its
   entity), `label.i` (the parameter of the loop or generate statement `label`). The suffix
