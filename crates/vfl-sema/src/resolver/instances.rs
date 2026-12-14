@@ -7,7 +7,7 @@ use smallvec::smallvec;
 use vfl_syntax::{SyntaxKind, SyntaxNode, identifier_key};
 
 use super::{Interface, Lookup, Resolver};
-use crate::decl::{Access, Decl, DeclId, DeclKind, Mode, Region, Target, Targets};
+use crate::decl::{Access, Decl, DeclId, DeclKind, Mode, Region, Target};
 use crate::diagnostic::codes;
 use crate::syntax::*;
 
