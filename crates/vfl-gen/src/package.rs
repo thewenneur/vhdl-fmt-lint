@@ -263,7 +263,7 @@ pub fn body_stubs(
     }
     // Formatted inside a package body, whose first and last lines go.
     let text = format(
-        &format!("package body vfl_generated_ is\n{}end;\n", stubs.join("\n")),
+        &format!("package body vfl_generated is\n{}end;\n", stubs.join("\n")),
         config,
     )?;
     let lines: Vec<&str> = text.lines().collect();
