@@ -169,10 +169,20 @@ impl<'a> Resolver<'a> {
                 }
             }
             ATTRIBUTE_SPEC => {
-                if let Some(name) = designator(node)
-                    && let Lookup::Found(targets) = self.lookup(&designator_key(&name))
-                {
-                    self.record(name.text_range(), targets, Access::Other);
+                if let Some(name) = designator(node) {
+                    match self.lookup(&designator_key(&name)) {
+                        Lookup::Found(targets) => {
+                            self.record(name.text_range(), targets, Access::Other);
+                        }
+                        // Here, not in the extra checks: only the lookup tells a name
+                        // missing from one a `use` of an unknown library may give.
+                        Lookup::NotFound => self.error(
+                            crate::extra::extra_codes::ATTRIBUTE_SPECIFICATION,
+                            name.text_range(),
+                            format!("`{}` is not a declared attribute", name.text()),
+                        ),
+                        Lookup::Unknown => {}
+                    }
                 }
                 for child in node.children() {
                     if child.kind() == ENTITY_SPEC {
