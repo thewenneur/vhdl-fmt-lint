@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The quick fixes that add `when others` (`style/case-others`, `sema/incomplete-case`) copy
+  the reset statements of the clocked process (`if rst = '1'`, `if nreset = '0'`, async or
+  sync) instead of `null`, so an unexpected value goes back to the reset state. Without a
+  reset the body stays `null`.
+
 ### Fixed
 
 - An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
