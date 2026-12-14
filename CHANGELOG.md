@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `sema/type-use`: an access, file or protected type used where the language allows none
+  is reported: a constant, generic, signal, port or attribute of such a type (or of a
+  record or array holding one), a file type whose elements are, an access type that
+  designates a file type, and before VHDL-2019 a record or array with an element of a
+  file type.
+
 ### Fixed
 
 - The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as

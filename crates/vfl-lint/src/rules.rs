@@ -1076,6 +1076,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::TYPE_USE,
+        "An access, file or protected type is used where the language allows none: a constant, a signal, an attribute, the elements of a file.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::CONFLICTING_USE,
         "Two use clauses make the same name visible from two packages, so neither is.",
         Error,

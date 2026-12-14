@@ -88,6 +88,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::MISSING_BODY) {
         missing_bodies(u, out);
     }
+    if u.on(codes::TYPE_USE) {
+        type_use(u, out);
+    }
     if u.on(codes::CONFLICTING_USE) {
         conflicting_uses(u, out);
     }
@@ -1045,6 +1048,124 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         }
         _ => {}
     }
+}
+
+// ---- access, file and protected types where none is allowed -----------------------
+
+/// The kind of type (`access`, `file`, `protected`) that `mark` is, or
+/// holds as a subelement, among those `wanted`.
+fn holds(u: &Unit, mark: DeclId, wanted: &[&'static str], depth: u8) -> Option<&'static str> {
+    use crate::decl::TypeDef;
+    let def = u.decl(u.analysis.base_type(mark)?)?.type_def.clone()?;
+    let found = match &*def {
+        TypeDef::Access(_) => "access",
+        TypeDef::File(_) => "file",
+        TypeDef::Protected => "protected",
+        TypeDef::Array { element, .. } if depth < 8 => {
+            return holds(u, (*element)?, wanted, depth + 1);
+        }
+        TypeDef::Record(elements) if depth < 8 => {
+            return elements
+                .iter()
+                .filter_map(|e| holds(u, e.subtype?, wanted, depth + 1))
+                .next();
+        }
+        _ => return None,
+    };
+    wanted.contains(&found).then_some(found)
+}
+
+fn type_use(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use crate::decl::TypeDef;
+    const ALL: &[&str] = &["access", "file", "protected"];
+    let mut report = |decl: &Decl, message: String| {
+        u.push(out, codes::TYPE_USE, decl.range, message);
+    };
+    for decl in u.decls {
+        let class = match decl.kind {
+            DeclKind::Constant => "constant",
+            DeclKind::Generic { .. } => "generic",
+            DeclKind::Signal => "signal",
+            DeclKind::Port { .. } => "port",
+            DeclKind::Attribute => "attribute",
+            DeclKind::Type => {
+                match decl.type_def.as_deref() {
+                    // `file of t`: `t` holds no access, file or protected type.
+                    Some(TypeDef::File(Some(e))) => {
+                        if let Some(found) = holds(u, *e, ALL, 0) {
+                            report(
+                                decl,
+                                format!(
+                                    "the elements of the file type `{}` are of, or hold, \
+                                     {} type",
+                                    decl.spelling,
+                                    a(found)
+                                ),
+                            );
+                        }
+                    }
+                    Some(TypeDef::Access(Some(e))) => {
+                        if holds(u, *e, &["file"], 8).is_some() {
+                            report(
+                                decl,
+                                format!(
+                                    "the access type `{}` designates a file type",
+                                    decl.spelling
+                                ),
+                            );
+                        }
+                    }
+                    // Allowed since VHDL-2019.
+                    Some(def @ (TypeDef::Array { .. } | TypeDef::Record(_)))
+                        if u.standard < vfl_syntax::Standard::Vhdl2019 =>
+                    {
+                        let mut elements = Vec::new();
+                        def.decl_ids(|id| elements.push(id));
+                        if elements
+                            .iter()
+                            .any(|e| holds(u, *e, &["file"], 8).is_some())
+                        {
+                            report(
+                                decl,
+                                format!("`{}` has an element of a file type", decl.spelling),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        // An attribute declaration keeps no subtype: read its type mark.
+        let subtype = decl.subtype.or_else(|| {
+            let node = u.node.covering_element(decl.full_range).into_node()?;
+            let mark = node
+                .children()
+                .find(|n| matches!(n.kind(), SyntaxKind::NAME | SyntaxKind::SELECTED_NAME))?;
+            Some(u.named(&mark)?.0)
+        });
+        if let Some(found) = subtype.and_then(|t| holds(u, t, ALL, 0)) {
+            let instead = match found {
+                "file" => "declare it with `file`",
+                "protected" => "only a shared variable can be",
+                _ => "only a variable can be",
+            };
+            report(
+                decl,
+                format!(
+                    "the {class} `{}` is of, or holds, {} type: {instead}",
+                    decl.spelling,
+                    a(found)
+                ),
+            );
+        }
+    }
+}
+
+/// `an access`, `a file`, `a protected`.
+fn a(kind: &str) -> String {
+    format!("{} {kind}", if kind == "access" { "an" } else { "a" })
 }
 
 /// A type mark as written.

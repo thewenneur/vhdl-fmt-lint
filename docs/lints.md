@@ -139,6 +139,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/configuration`](#semaconfiguration) | error | error |  |
 | [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
 | [`sema/constraint`](#semaconstraint) | error | error |  |
+| [`sema/type-use`](#sematype-use) | error | error |  |
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
@@ -1615,6 +1616,12 @@ A signal is reset but never assigned on the clock edge.
 Signals assigned elsewhere too are left to [`sema/multiple-drivers`](#semamultiple-drivers).
 
 Fix (unsafe): removes the assignment in the reset branch. The signal then keeps its initial value.
+
+### `sema/type-use`
+
+An access, file or protected type is used where the language allows none: a constant, a signal, an attribute, the elements of a file.
+
+A constant, a generic, a signal, a port or an attribute cannot be of an access, a file or a protected type, nor of a record or an array that holds one. The elements of a file type cannot be either, an access type cannot designate a file type, and before VHDL-2019 a record or an array has no element of a file type.
 
 ### `sema/unconstrained-integer`
 

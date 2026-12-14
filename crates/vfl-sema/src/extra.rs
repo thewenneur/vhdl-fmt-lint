@@ -47,6 +47,7 @@ pub mod extra_codes {
     pub const CONFIGURATION: &str = "sema/configuration";
     pub const ATTRIBUTE_SPECIFICATION: &str = "sema/attribute-specification";
     pub const CONSTRAINT: &str = "sema/constraint";
+    pub const TYPE_USE: &str = "sema/type-use";
     pub const CONFLICTING_USE: &str = "sema/conflicting-use";
     pub const DECLARED_BEFORE: &str = "sema/declared-before";
     pub const STANDARD_FEATURE: &str = "sema/standard-feature";
@@ -90,6 +91,7 @@ pub mod extra_codes {
         CONFIGURATION,
         ATTRIBUTE_SPECIFICATION,
         CONSTRAINT,
+        TYPE_USE,
         CONFLICTING_USE,
         DECLARED_BEFORE,
         STANDARD_FEATURE,
@@ -400,7 +402,8 @@ pub(crate) fn single_decl(r: &Reference) -> Option<DeclId> {
         Target::Library(_) => None,
     });
     let id = ids.next()?;
-    ids.next().is_none().then_some(id)
+    // A name made visible twice (a repeated use clause) is one declaration.
+    ids.all(|other| other == id).then_some(id)
 }
 
 /// The first token of `node` of kind `kind`, among its own tokens.

@@ -1219,3 +1219,54 @@ end architecture;
         1
     );
 }
+
+#[test]
+fn access_and_file_types_where_none_is_allowed() {
+    let text = "\
+package p is
+  type ptr is access integer;
+  type ft is file of integer;
+  type rec is record
+    p : ptr;
+  end record;
+end package;
+use work.p.all;
+entity e is
+  port (q : in rec);
+end entity;
+use work.p.all;
+architecture a of e is
+  type ok is access rec;
+  type f_ptr is file of ptr;
+  type f_rec is file of rec;
+  type f_ft is file of ft;
+  type to_file is access ft;
+  type arr is array (1 to 2) of ft;
+  type with_file is record
+    f : ft;
+  end record;
+  attribute at : ptr;
+  constant c : ptr := null;
+  signal s : rec;
+  signal fine : integer;
+  file f : ft;
+  shared variable v : ptr;
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/type-use"]),
+        [
+            "test.vhd:10: sema/type-use: the port `q` is of, or holds, an access type: only a variable can be",
+            "test.vhd:15: sema/type-use: the elements of the file type `f_ptr` are of, or hold, an access type",
+            "test.vhd:16: sema/type-use: the elements of the file type `f_rec` are of, or hold, an access type",
+            "test.vhd:17: sema/type-use: the elements of the file type `f_ft` are of, or hold, a file type",
+            "test.vhd:18: sema/type-use: the access type `to_file` designates a file type",
+            "test.vhd:19: sema/type-use: `arr` has an element of a file type",
+            "test.vhd:20: sema/type-use: `with_file` has an element of a file type",
+            "test.vhd:23: sema/type-use: the attribute `at` is of, or holds, an access type: only a variable can be",
+            "test.vhd:24: sema/type-use: the constant `c` is of, or holds, an access type: only a variable can be",
+            "test.vhd:25: sema/type-use: the signal `s` is of, or holds, an access type: only a variable can be",
+        ]
+    );
+}
