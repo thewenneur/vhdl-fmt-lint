@@ -4794,3 +4794,48 @@ fn move_to_package_finds_the_entity_package_or_names_it_by_the_config() {
         "{moved}"
     );
 }
+
+/// The editor loads the bundled vendor declarations like `vfl lint`: a
+/// Quartus IP file only names `altera_mf`, and the library is known.
+#[test]
+fn vendor_libraries_are_known_in_the_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let ip = "library ieee;\nuse ieee.std_logic_1164.all;\n\
+library altera_mf;\nuse altera_mf.all;\n\
+entity rom is\n  port (clock : in std_logic; q : out std_logic);\nend entity;\n\
+architecture syn of rom is\nbegin\n  q <= clock;\nend architecture;\n";
+    let top_text = "library ieee;\nuse ieee.std_logic_1164.all;\n\
+library altera_mf;\nuse altera_mf.altera_mf_components.all;\n\
+entity top is\n  port (clk : in std_logic; v : in std_logic_vector(3 downto 0));\nend entity;\n\
+architecture rtl of top is\nbegin\n\
+  u : altsyncram generic map (widthad_a => 4) port map (clock0 => v, address_a => v);\n\
+end architecture;\n";
+    std::fs::write(dir.path().join("rom.vhd"), ip).unwrap();
+    std::fs::write(dir.path().join("top.vhd"), top_text).unwrap();
+    let mut client = Client::start(dir.path());
+    let codes = |client: &mut Client, uri: &str| -> Vec<String> {
+        (client.diagnostics(uri).iter())
+            .map(|d| d["code"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let rom = url(&dir.path().join("rom.vhd"));
+    let top = url(&dir.path().join("top.vhd"));
+    for uri in [&rom, &top] {
+        client.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "vhdl", "version": 1,
+                "text": if *uri == rom { ip } else { top_text } } }),
+        );
+    }
+    assert!(!codes(&mut client, &rom).contains(&"sema/unknown-library".to_owned()));
+    let top_codes = codes(&mut client, &top);
+    assert!(
+        !top_codes.contains(&"sema/unknown-library".to_owned()),
+        "{top_codes:?}"
+    );
+    // The stubs are analyzed: `clock0` is a `std_logic`.
+    assert!(
+        top_codes.contains(&"sema/type-mismatch".to_owned()),
+        "{top_codes:?}"
+    );
+}
