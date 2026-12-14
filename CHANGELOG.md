@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
+  `vfl lint` does: `library altera_mf` and the other vendor libraries no longer get a
+  `sema/unknown-library` note there.
 - The actual of a block's generic map (`generic map (size => size)`) resolves to the
   object outside the block, and no longer to the generic that the block declares under
   the same name.

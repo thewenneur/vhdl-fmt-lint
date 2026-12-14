@@ -654,6 +654,7 @@ impl World {
             previous: std::mem::replace(&mut self.analysis, Analysis::empty()),
             inputs,
             foreign,
+            stubs: self.project.vendor_stubs(),
             files,
             too_large,
             root: self.root.dir.clone(),
@@ -817,6 +818,8 @@ pub struct Refresh {
     previous: Analysis,
     inputs: Vec<vfl_sema::FileInput>,
     foreign: Vec<vfl_sema::ForeignInput>,
+    /// The vendor libraries whose bundled declarations the analysis loads.
+    stubs: Vec<&'static str>,
     files: Vec<LintFile>,
     /// The findings on files over `max-file-size`, which are not linted.
     too_large: Vec<vfl_lint::Diagnostic>,
@@ -905,13 +908,14 @@ impl Refresh {
             previous,
             inputs,
             foreign,
+            stubs,
             files,
             too_large,
             root,
             mut cache,
             target,
         } = self;
-        let analysis = previous.into_update_with_foreign(inputs, foreign);
+        let analysis = previous.into_update_with_stubs(inputs, foreign, &stubs);
         let settings: Vec<FileSettings> = files
             .iter()
             .map(|f| FileSettings {
