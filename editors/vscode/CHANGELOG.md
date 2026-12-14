@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-14
+
+### Changed
+
+- Ships vfl 0.22.2: the quick fix that adds `when others` repeats the process's reset statements instead of `null`, and more names resolve (expanded names such as `proc.v`, conversions on call formals, disconnection specifications).
+
 ## [0.22.1] - 2026-12-14
 
 ### Changed

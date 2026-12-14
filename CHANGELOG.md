@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-14
+
 ### Changed
 
 - The quick fixes that add `when others` (`style/case-others`, `sema/incomplete-case`) copy
