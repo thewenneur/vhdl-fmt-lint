@@ -167,12 +167,15 @@ impl<'a> Resolver<'a> {
     /// entity.
     fn declared_in(&self, around: DeclId, key: &str) -> Option<Targets> {
         for frame in self.frames.iter().rev() {
-            let found: Targets = (frame.locals.get(key).iter())
-                .filter(|&&id| self.decl(id).is_some_and(|d| d.parent == Some(around)))
-                .map(|&id| Target::Decl(id))
-                .collect();
-            if !found.is_empty() {
-                return Some(found);
+            for region in std::iter::once(&frame.locals).chain(frame.inherited.iter().map(|r| &**r))
+            {
+                let found: Targets = (region.get(key).iter())
+                    .filter(|&&id| self.decl(id).is_some_and(|d| d.parent == Some(around)))
+                    .map(|&id| Target::Decl(id))
+                    .collect();
+                if !found.is_empty() {
+                    return Some(found);
+                }
             }
         }
         let kind = self.decl(around).map(|d| d.kind);

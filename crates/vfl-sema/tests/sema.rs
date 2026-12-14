@@ -580,6 +580,7 @@ begin
   begin
     proc.c := 'a';
     a.q <= a.p;
+    a.q <= e.p;
     l1 : for i in 0 to 3 loop
       if l1.i = 2 then
         null;
@@ -610,5 +611,6 @@ end architecture;
     assert_eq!(kind("proc.c"), vfl_sema::DeclKind::Variable);
     assert_eq!(kind("a.q"), vfl_sema::DeclKind::Signal);
     assert!(matches!(kind("a.p"), vfl_sema::DeclKind::Port { .. }));
+    assert!(matches!(kind("e.p"), vfl_sema::DeclKind::Port { .. }));
     assert_eq!(kind("l1.i"), vfl_sema::DeclKind::LoopParameter);
 }

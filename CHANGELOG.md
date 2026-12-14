@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
+  the process `proc`), `arch.s` and `ent.p` (a signal of the architecture, a port of its
+  entity), `label.i` (the parameter of the loop or generate statement `label`). The suffix
+  had no reference.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added
