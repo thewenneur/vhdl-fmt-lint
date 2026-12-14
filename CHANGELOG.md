@@ -4,11 +4,11 @@
 
 ### Added
 
-- `sema/type-use`: an access, file or protected type used where the language allows none
-  is reported: a constant, generic, signal, port or attribute of such a type (or of a
-  record or array holding one), a file type whose elements are, an access type that
-  designates a file type, and before VHDL-2019 a record or array with an element of a
-  file type.
+### Fixed
+
+- `sema/standard-feature` no longer reports an output port as read where the direction of
+  the actual is not known, as in the port map of a binding indication (`for u1 : c use
+  entity work.e port map (q => dout)`).
 
 ## [0.22.2] - 2026-12-14
 
