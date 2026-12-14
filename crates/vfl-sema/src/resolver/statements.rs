@@ -66,7 +66,19 @@ impl<'a> Resolver<'a> {
             self.top_mut().locals.insert("guard", id);
             self.implicit.push(id);
         }
-        self.visit_children_except(node, |n| n.kind() == SyntaxKind::LABEL);
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::LABEL => {}
+                // `generic map (size => size)`: the actual is the object outside the
+                // block, not the generic that the block declares under the same name.
+                SyntaxKind::GENERIC_MAP_ASPECT if node.kind() == SyntaxKind::BLOCK_STMT => {
+                    let frame = self.pop_frame();
+                    self.visit(&child);
+                    self.frames.push(frame);
+                }
+                _ => self.visit(&child),
+            }
+        }
         self.pop_frame();
         if let Some((token, id)) = label {
             self.parents.pop();
