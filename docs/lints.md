@@ -780,8 +780,9 @@ that do not parse.
 
 Fix (unsafe, `case` statements only): adds the missing alternatives before `end case`, with
 a `null` body to fill in: one `when` per missing literal or integer range when there are at
-most 8, otherwise `when others => null;`, which also covers arrays and character
-enumerations such as `std_logic`. `error` in every preset.
+most 8, otherwise `when others`, which also covers arrays and character enumerations such
+as `std_logic`. In a clocked process with a reset, that `when others` repeats the reset's
+statements, otherwise it is `null`. `error` in every preset.
 
 ### `sema/duplicate-choice`
 
@@ -1948,8 +1949,10 @@ Fix (safe): replaces the indentation with spaces, a tab reaching the next multip
 
 A `case` statement has no `when others` alternative. The choices must still cover every
 value, but a `when others` keeps the statement complete when the selector's type grows, and
-makes the default explicit. Reported at `case`. The fix adds `when others => null;` before
-`end case`, which is legal even when the other choices cover every value (safe). `warn` in
+makes the default explicit. Reported at `case`. The fix adds `when others` before `end case`,
+which is legal even when the other choices cover every value (safe). In a clocked process
+with a reset (`rst`, `nreset`, ...) it repeats the reset's statements, so an unexpected value
+goes back to the reset state; otherwise its body is `null`. `warn` in
 both presets. A `case` that [`sema/incomplete-case`](#semaincomplete-case) reports is not
 reported again, so a safe fix cannot hide that error.
 

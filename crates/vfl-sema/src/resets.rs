@@ -133,9 +133,132 @@ pub fn consistency<K: Eq>(
     out
 }
 
+/// The `when others` alternative to add to `case_stmt`, a `case` of the
+/// text `text`, indented with `indent`: the statements its clocked
+/// process runs on reset, so an unexpected value resets the logic, or
+/// `null` without a reset. Says whether the reset was copied.
+pub fn others_alternative(
+    case_stmt: &vfl_syntax::SyntaxNode,
+    text: &str,
+    indent: &str,
+    newline: &str,
+) -> (String, bool) {
+    let null = || (format!("{indent}when others => null;{newline}"), false);
+    let Some(process) = case_stmt
+        .ancestors()
+        .find(|n| n.kind() == vfl_syntax::SyntaxKind::PROCESS_STMT)
+    else {
+        return null();
+    };
+    let Some(reset) = crate::code::hazards::reset_statements(&process) else {
+        return null();
+    };
+    let line_start = |offset: usize| text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let first = usize::from(reset[0].text_range().start());
+    let last = usize::from(reset[reset.len() - 1].text_range().end());
+    let block = line_start(first);
+    let common = &text[block..first];
+    let Some(if_stmt) = reset[0].parent() else {
+        return null();
+    };
+    let if_at = usize::from(if_stmt.text_range().start());
+    let if_indent = &text[line_start(if_at)..if_at];
+    // A case inside the reset, or statements not on their own lines.
+    if case_stmt.text_range().start() < reset[reset.len() - 1].text_range().end()
+        && case_stmt.text_range().end() > reset[0].text_range().start()
+        || !common.trim().is_empty()
+        || !if_indent.trim().is_empty()
+    {
+        return null();
+    }
+    // One level deeper than the alternative, as the reset is below its `if`.
+    let step = common.strip_prefix(if_indent).unwrap_or("    ");
+    let mut out = format!("{indent}when others =>{newline}");
+    for line in text[first..last].split('\n') {
+        let line = line.trim_end_matches('\r');
+        let line = line.strip_prefix(common).unwrap_or(line.trim_start());
+        if line.is_empty() {
+            out.push_str(newline);
+            continue;
+        }
+        out.push_str(indent);
+        out.push_str(step);
+        out.push_str(line);
+        out.push_str(newline);
+    }
+    (out, true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn others(src: &str) -> (String, bool) {
+        let parse = vfl_syntax::parse(src, vfl_syntax::Standard::Vhdl2008);
+        let case = parse
+            .syntax()
+            .descendants()
+            .find(|n| n.kind() == vfl_syntax::SyntaxKind::CASE_STMT)
+            .unwrap();
+        others_alternative(&case, src, "        ", "\n")
+    }
+
+    #[test]
+    fn others_copies_the_reset() {
+        let asynchronous = "architecture a of e is begin
+  process (clk, rst_n) begin
+    if rst_n = '0' then
+      state <= idle;
+
+      count <= (others => '0');
+    elsif rising_edge(clk) then
+      case state is
+        when idle => state <= run;
+        when run => state <= idle;
+      end case;
+    end if;
+  end process;
+end;
+";
+        assert_eq!(
+            others(asynchronous),
+            (
+                "        when others =>\n          state <= idle;\n\n          count <= (others => '0');\n"
+                    .to_owned(),
+                true
+            )
+        );
+        let synchronous = "architecture a of e is begin
+  process (clk) begin
+    if rising_edge(clk) then
+      if rst = '1' then
+        state <= idle;
+      else
+        case state is
+          when idle => state <= run;
+        end case;
+      end if;
+    end if;
+  end process;
+end;
+";
+        assert_eq!(
+            others(synchronous).0,
+            "        when others =>\n          state <= idle;\n"
+        );
+        let combinational = "architecture a of e is begin
+  process (all) begin
+    case state is
+      when idle => n <= run;
+    end case;
+  end process;
+end;
+";
+        assert_eq!(
+            others(combinational),
+            ("        when others => null;\n".to_owned(), false)
+        );
+    }
 
     #[test]
     fn reset_names() {
