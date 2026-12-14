@@ -24,6 +24,10 @@
 
 ### Changed
 
+- [`sema/attribute-specification`](docs/lints.md#semaattribute-specification) also reports
+  an attribute that is not declared, a numeric literal that is not of the attribute's type,
+  the attribute of a design unit specified outside that unit, and a specification after
+  one for `others` or `all` of the same attribute and class.
 - [`sema/misplaced-statement`](docs/lints.md#semamisplaced-statement) also reports a
   declaration where the language allows none of its kind (a variable that is not `shared`
   in an architecture, a signal or a component in a process or a subprogram, a constant

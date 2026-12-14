@@ -1603,3 +1603,40 @@ end package;
         ]
     );
 }
+
+#[test]
+fn attribute_specifications_declared_typed_placed_and_ordered() {
+    let text = "entity test is
+  attribute a : integer;
+  attribute a of test : entity is 1;
+end entity;
+architecture rtl of test is
+  attribute r : real;
+  signal s1, s2, s3 : bit;
+  attribute r of s1 : signal is 1.0;
+  attribute r of s2 : signal is 10;
+  attribute r of others : signal is 2.0;
+  attribute r of s3 : signal is 3.0;
+  attribute a of s3 : signal is 1.5;
+  attribute missing of s3 : signal is 1;
+  attribute a of test : entity is 2;
+  attribute a of rtl : architecture is 3;
+begin
+  b : block
+    attribute a of rtl : architecture is 4;
+  begin
+  end block;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/attribute-specification"]),
+        [
+            "test.vhd:9: sema/attribute-specification: `r` is of type real: this value is an integer",
+            "test.vhd:11: sema/attribute-specification: `r` is already specified for `others` or `all` of this class: that specification is the last",
+            "test.vhd:12: sema/attribute-specification: `a` is of type integer: this value is a real",
+            "test.vhd:13: sema/attribute-specification: `missing` is not a declared attribute",
+            "test.vhd:14: sema/attribute-specification: the attribute of `test` is specified in the declarative part of that unit",
+            "test.vhd:18: sema/attribute-specification: the attribute of `rtl` is specified in the declarative part of that unit",
+        ]
+    );
+}

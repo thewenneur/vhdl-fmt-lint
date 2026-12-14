@@ -81,6 +81,7 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             for node in u.nodes(ATTRIBUTE_SPEC) {
                 attribute_spec(u, node, out);
             }
+            attribute_order(u, out);
         }
         if constraint {
             for node in u.nodes(SUBTYPE_INDICATION) {
@@ -1308,7 +1309,114 @@ fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
 
 // ---- E12: attribute specifications ---------------------------------------
 
+/// The attribute a specification names: its token and its text in lower
+/// case.
+fn designator(node: &SyntaxNode) -> Option<(vfl_syntax::SyntaxToken, String)> {
+    let token = node
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| matches!(t.kind(), SyntaxKind::IDENT | SyntaxKind::EXT_IDENT))?;
+    let key = token.text().to_ascii_lowercase();
+    Some((token, key))
+}
+
+/// A specification after one of the same attribute and class for `others`
+/// or `all` in the same declarative part.
+fn attribute_order(u: &Unit, out: &mut Vec<Diagnostic>) {
+    // (declarative part, attribute, class) of each `others` or `all` seen.
+    let mut closed: Vec<(TextRange, String, String)> = Vec::new();
+    for node in u.nodes(SyntaxKind::ATTRIBUTE_SPEC) {
+        let (Some(part), Some((token, attribute)), Some(spec)) = (
+            node.parent().map(|p| p.text_range()),
+            designator(node),
+            node.children()
+                .find(|n| n.kind() == SyntaxKind::ENTITY_SPEC),
+        ) else {
+            continue;
+        };
+        let class = spec
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .skip_while(|t| t.kind() != SyntaxKind::COLON)
+            .find(|t| !t.kind().is_trivia() && t.kind() != SyntaxKind::COLON)
+            .map_or_else(String::new, |t| t.text().to_ascii_lowercase());
+        let key = (part, attribute, class);
+        if closed.contains(&key) {
+            u.push(
+                out,
+                codes::ATTRIBUTE_SPECIFICATION,
+                token.text_range(),
+                format!(
+                    "`{}` is already specified for `others` or `all` of this class: that specification is the last",
+                    token.text()
+                ),
+            );
+        } else if spec
+            .child_token(|k| matches!(k, SyntaxKind::OTHERS_KW | SyntaxKind::ALL_KW))
+            .is_some()
+        {
+            closed.push(key);
+        }
+    }
+}
+
 fn attribute_spec(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    // The designator is a declared attribute, and a literal value is of
+    // its type.
+    if let Some((token, _)) = designator(node) {
+        let attribute = u
+            .target(token.text_range())
+            .and_then(|id| u.decl(id))
+            .filter(|d| d.kind == DeclKind::Attribute);
+        match attribute {
+            None => u.push(
+                out,
+                codes::ATTRIBUTE_SPECIFICATION,
+                token.text_range(),
+                format!("`{}` is not a declared attribute", token.text()),
+            ),
+            Some(attribute) => {
+                // shortcut: the type is read from the text of the declaration, for the standard numeric types only; ask the resolver for the subtype of an attribute if more is needed.
+                let expected = (attribute.file == u.file)
+                    .then(|| {
+                        u.text[usize::from(attribute.range.end())..]
+                            .trim_start()
+                            .strip_prefix(':')
+                    })
+                    .flatten()
+                    .and_then(|rest| {
+                        let mark = rest.trim_start();
+                        let end = mark
+                            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                            .unwrap_or(mark.len());
+                        match mark[..end].to_ascii_lowercase().as_str() {
+                            "integer" | "natural" | "positive" => Some("integer"),
+                            "real" => Some("real"),
+                            _ => None,
+                        }
+                    });
+                let value = node
+                    .children()
+                    .last()
+                    .filter(|n| n.kind() == SyntaxKind::LITERAL);
+                if let (Some(expected), Some(value)) = (expected, value)
+                    && let Some(found @ ("integer" | "real")) = bound_kind(u, &value)
+                    && found != expected
+                {
+                    u.push(
+                        out,
+                        codes::ATTRIBUTE_SPECIFICATION,
+                        trimmed(&value),
+                        format!(
+                            "`{}` is of type {expected}: this value is {} {found}",
+                            token.text(),
+                            if found == "integer" { "an" } else { "a" }
+                        ),
+                    );
+                }
+            }
+        }
+    }
     let Some(spec) = node
         .children()
         .find(|n| n.kind() == SyntaxKind::ENTITY_SPEC)
@@ -1367,6 +1475,32 @@ fn attribute_spec(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
                 codes::ATTRIBUTE_SPECIFICATION,
                 name.text_range(),
                 format!("`{}` is a {actual}, not a {class}", decl.spelling),
+            );
+            continue;
+        }
+        // The attribute of a design unit is specified in that unit itself.
+        if super::is_unit_kind(decl.kind)
+            && node.parent().is_some_and(|p| {
+                decl.file != u.file
+                    || !decl.full_range.contains_range(trimmed(&p))
+                    || !matches!(
+                        p.kind(),
+                        SyntaxKind::ENTITY_DECL
+                            | SyntaxKind::ARCHITECTURE_BODY
+                            | SyntaxKind::PACKAGE_DECL
+                            | SyntaxKind::PACKAGE_BODY
+                            | SyntaxKind::CONFIGURATION_DECL
+                    )
+            })
+        {
+            u.push(
+                out,
+                codes::ATTRIBUTE_SPECIFICATION,
+                name.text_range(),
+                format!(
+                    "the attribute of `{}` is specified in the declarative part of that unit",
+                    decl.spelling
+                ),
             );
             continue;
         }
