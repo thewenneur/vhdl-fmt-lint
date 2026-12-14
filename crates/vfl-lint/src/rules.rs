@@ -1013,6 +1013,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::NO_VALUE,
+        "A unit or a label is used where a value is expected.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::GATED_CLOCK,
         "A clock is made by logic (a gated or derived clock).",
         Warn,

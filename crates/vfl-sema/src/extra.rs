@@ -69,6 +69,7 @@ pub mod extra_codes {
     pub const UNSAFE_FSM: &str = "sema/unsafe-fsm";
     pub const ASSOCIATION_ORDER: &str = "style/association-order";
     pub const END_NAME: &str = "sema/end-name";
+    pub const NO_VALUE: &str = "sema/no-value";
     pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
@@ -116,6 +117,7 @@ pub mod extra_codes {
         UNSAFE_FSM,
         ASSOCIATION_ORDER,
         END_NAME,
+        NO_VALUE,
         CONFORMANCE,
     ];
 }
