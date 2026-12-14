@@ -83,6 +83,12 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             for node in u.nodes(SUBTYPE_INDICATION) {
                 constraints(u, node, out);
             }
+            for node in u.nodes(RANGE_TYPE_DEF) {
+                range_type(u, node, out);
+            }
+            for node in u.nodes(ARRAY_TYPE_DEF) {
+                array_indexes(u, node, out);
+            }
         }
         if view {
             for node in u.nodes(MODE_VIEW_DECL) {
@@ -1694,6 +1700,181 @@ fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
             format!("`{}'{attribute}`: `{0}` {problem}", decl.spelling),
         );
     }
+}
+
+// ---- the bounds of range and array type definitions -------------------------------
+
+/// What a bound is, where its form tells: `integer`, `real`, `string`,
+/// `character`, `enumeration`, or `type` for the name of a type.
+fn bound_kind(u: &Unit, bound: &SyntaxNode) -> Option<&'static str> {
+    use crate::decl::TypeDef;
+    use SyntaxKind::*;
+    match bound.kind() {
+        LITERAL => match bound.first_token()?.kind() {
+            DECIMAL_LITERAL | BASED_LITERAL => Some(if bound.text().contains_char('.') {
+                "real"
+            } else {
+                "integer"
+            }),
+            STRING_LITERAL | BIT_STRING_LITERAL => Some("string"),
+            CHAR_LITERAL => Some("character"),
+            _ => None,
+        },
+        PAREN_EXPR | UNARY_EXPR => bound_kind(u, &bound.children().next()?),
+        BINARY_EXPR => {
+            let mut operands = bound.children();
+            let (left, right) = (operands.next()?, operands.next()?);
+            let arithmetic = bound
+                .child_token(|k| matches!(k, PLUS | MINUS | STAR | SLASH))
+                .is_some();
+            let kind = bound_kind(u, &left)?;
+            (arithmetic && bound_kind(u, &right)? == kind).then_some(kind)
+        }
+        NAME => {
+            let (_, decl) = u.named(bound)?;
+            match decl.kind {
+                DeclKind::Type | DeclKind::Subtype => Some("type"),
+                DeclKind::EnumLiteral => Some("enumeration"),
+                DeclKind::Constant => {
+                    let base = u.analysis.base_type(decl.subtype?)?;
+                    match u.decl(base)?.type_def.as_deref()? {
+                        TypeDef::Integer => Some("integer"),
+                        TypeDef::Real => Some("real"),
+                        TypeDef::Enum(_) => Some("enumeration"),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The two bounds of `l to r`.
+fn bounds(range: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
+    let mut bounds = range.children();
+    Some((bounds.next()?, bounds.next()?))
+}
+
+/// `type t is range l to r`: two integers or two reals.
+fn range_type(u: &Unit, def: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let Some((left, right)) = def
+        .children()
+        .find(|n| n.kind() == SyntaxKind::RANGE_EXPR)
+        .and_then(|r| bounds(&r))
+    else {
+        return;
+    };
+    let kinds = (bound_kind(u, &left), bound_kind(u, &right));
+    let numeric = |k: &str| matches!(k, "integer" | "real");
+    for (bound, kind) in [(&left, kinds.0), (&right, kinds.1)] {
+        if let Some(kind) = kind.filter(|k| !numeric(k)) {
+            u.push(
+                out,
+                codes::CONSTRAINT,
+                trimmed(bound),
+                format!(
+                    "a bound of a range type is an integer or a real, not {} {kind}",
+                    if kind == "enumeration" { "an" } else { "a" }
+                ),
+            );
+        }
+    }
+    if let (Some(l), Some(r)) = kinds
+        && l != r
+        && numeric(l)
+        && numeric(r)
+    {
+        u.push(
+            out,
+            codes::CONSTRAINT,
+            trimmed(def),
+            format!("the bounds of a range type are of one type: `{l}` and `{r}` are mixed"),
+        );
+    }
+}
+
+/// `array (l to r, t range <>) of e`: discrete index ranges, all constrained
+/// or all unconstrained.
+fn array_indexes(u: &Unit, def: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let indexes: Vec<SyntaxNode> = def
+        .children_with_tokens()
+        .take_while(|e| e.kind() != OF_KW)
+        .filter_map(|e| e.into_node())
+        .collect();
+    let open = indexes
+        .iter()
+        .filter(|n| n.kind() == INDEX_SUBTYPE_DEF)
+        .count();
+    if open != 0 && open != indexes.len() {
+        u.push(
+            out,
+            codes::CONSTRAINT,
+            trimmed(def),
+            "an array type has all its indexes unconstrained (`range <>`) or none".to_string(),
+        );
+    }
+    // A character literal may be one of an enumeration type.
+    let class = |k: &'static str| if k == "character" { "enumeration" } else { k };
+    for index in &indexes {
+        match index.kind() {
+            RANGE_EXPR => {
+                let Some((left, right)) = bounds(index) else {
+                    continue;
+                };
+                let kinds = (bound_kind(u, &left), bound_kind(u, &right));
+                let wrong = [kinds.0, kinds.1]
+                    .into_iter()
+                    .flatten()
+                    .find(|k| matches!(*k, "real" | "string" | "type"));
+                let message = if let Some(kind) = wrong {
+                    format!("a bound of an index range is a discrete value, not a {kind}")
+                } else if let (Some(l), Some(r)) = kinds
+                    && class(l) != class(r)
+                {
+                    format!(
+                        "the bounds of an index range are of one type: `{l}` and `{r}` are mixed"
+                    )
+                } else if let (Some(l), Some(r)) =
+                    (literal_types(u, &left), literal_types(u, &right))
+                    && l.iter().filter(|t| r.contains(t)).count() != 1
+                {
+                    "the bounds of this index range do not name one enumeration type".to_string()
+                } else {
+                    continue;
+                };
+                u.push(out, codes::CONSTRAINT, trimmed(index), message);
+            }
+            LITERAL | PAREN_EXPR | BINARY_EXPR => u.push(
+                out,
+                codes::CONSTRAINT,
+                trimmed(index),
+                "an index is a range or a discrete type, not a value".to_string(),
+            ),
+            _ => {}
+        }
+    }
+}
+
+/// The enumeration types that a name which is only an enumeration literal
+/// (of one type or of several) may belong to.
+fn literal_types(u: &Unit, name: &SyntaxNode) -> Option<Vec<DeclId>> {
+    if name.kind() != SyntaxKind::NAME {
+        return None;
+    }
+    let r = u.reference(crate::resolver::mark_token(name)?.text_range())?;
+    r.targets
+        .iter()
+        .map(|t| match t {
+            Target::Decl(id) => {
+                let decl = u.decl(*id)?;
+                (decl.kind == DeclKind::EnumLiteral).then_some(decl.subtype?)
+            }
+            Target::Library(_) => None,
+        })
+        .collect()
 }
 
 /// A type mark as written.

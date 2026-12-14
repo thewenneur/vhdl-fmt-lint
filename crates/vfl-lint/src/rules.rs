@@ -1077,7 +1077,7 @@ pub const RULES: &[Rule] = &[
     ),
     rule(
         extra_codes::CONSTRAINT,
-        "A subtype indication has too many or too few index ranges, or a constraint of the wrong kind.",
+        "A subtype indication has too many or too few index ranges, or a constraint of the wrong kind. The bounds of a range type or of an array index are not of one numeric or discrete type.",
         Error,
         Error,
         false,

@@ -24,6 +24,10 @@
   connected, in an instantiation, to a port that is written, and
   [`sema/standard-feature`](docs/lints.md#semastandard-feature) an output port connected
   to an `inout` or `buffer` port before VHDL-2008.
+- [`sema/constraint`](docs/lints.md#semaconstraint) also checks type definitions: the
+  bounds of `type t is range l to r` are two integers or two reals, the bounds of an array
+  index range are of one discrete type, an index is not a single value, and an array type
+  does not mix `range <>` with constrained indexes. A compiler refuses such code.
 - [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
   association after a named one, an association after `others`, `others` beside another
   choice, and a choice written twice. A compiler refuses such code.
