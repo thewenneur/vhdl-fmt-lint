@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A disconnection specification (`disconnect s : t after 5 ns;`) resolves the signals, the
+  type and the time it names; it was skipped, so they had no reference.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added

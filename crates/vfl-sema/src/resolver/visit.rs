@@ -294,10 +294,9 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
-            BINDING_INDICATION
-            | BLOCK_CONFIGURATION
-            | COMPONENT_CONFIGURATION
-            | DISCONNECTION_SPEC => {}
+            // `disconnect s : t after 5 ns;` names signals, a type and reads a time.
+            DISCONNECTION_SPEC => self.with_access(Access::Other, |s| s.visit_children(node)),
+            BINDING_INDICATION | BLOCK_CONFIGURATION | COMPONENT_CONFIGURATION => {}
 
             PROCESS_STMT => self.process(node),
             BLOCK_STMT => self.scoped_statement(node),

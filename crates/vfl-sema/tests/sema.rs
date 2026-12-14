@@ -563,3 +563,51 @@ end package body;
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn a_disconnection_specification_resolves_its_names() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  function wired (s : bit_vector) return bit is
+  begin
+    return '0';
+  end function;
+  subtype wire is wired bit;
+  constant hold : time := 2 ns;
+  signal b, c : wire bus;
+  disconnect b, c : wire after hold;
+  signal en : boolean;
+begin
+  blk : block (en)
+  begin
+    b <= guarded '1';
+    c <= guarded '0';
+  end block;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.ends_with("-signal"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let kind = |text: &str| {
+        let at = design.find("disconnect").unwrap();
+        let at = at + design[at..].find(text).unwrap();
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("b,"), vfl_sema::DeclKind::Signal);
+    assert_eq!(kind("c :"), vfl_sema::DeclKind::Signal);
+    assert_eq!(kind("wire"), vfl_sema::DeclKind::Subtype);
+    assert_eq!(kind("hold"), vfl_sema::DeclKind::Constant);
+}
