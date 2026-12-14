@@ -78,6 +78,8 @@ Documentation:
   and check a `vfl.toml` (also indexed in [llms.txt](llms.txt)).
 - [Configuration guide by example](examples/config/README.md): one folder per topic with a
   `vfl.toml` and a file before and after `vfl fmt` or `vfl lint --fix`.
+- [File headers](docs/header.md): the `[header]` template, its fields, the git history,
+  `vfl header` and updating on save, with examples.
 - [Design specifications](docs/spec.md): `vfl spec`, spec comments (`@spec`, `@req`,
   `@verifies`) and what the generated specification contains.
 - [Lint rules](docs/lints.md): what each rule reports, its level in each preset, its fix and
@@ -128,9 +130,9 @@ from later releases. Install it from the
 (search for `vfl`), or from its `.vsix` (offline machines, other editors), which updates
 itself (`vfl.update.automatic`):
 
-1. Download `vfl-0.22.0.vsix` from the
+1. Download `vfl-0.22.1.vsix` from the
    [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest).
-2. Install it with `code --install-extension vfl-0.22.0.vsix`, or in VS Code with
+2. Install it with `code --install-extension vfl-0.22.1.vsix`, or in VS Code with
    **Extensions > ... > Install from VSIX...**.
 3. Open a folder with VHDL files. If `vfl` is not on the `PATH` or in `~/.cargo/bin`, set
    `vfl.server.path` to it, or accept the download.
@@ -142,7 +144,7 @@ To build the `.vsix` yourself: `cd editors/vscode && npm ci && npm run package`.
 The plugin ([editors/notepadpp](editors/notepadpp/README.md)) has the formatter, the linter
 and the editor features of the language server (types on hover, parameter hints, completion,
 quick fixes, go to definition, references, rename, symbols) built in, so it does not need
-`vfl` installed. Download `vfl_npp-v0.22.0-x64.zip` (`-x86.zip` for 32-bit Notepad++,
+`vfl` installed. Download `vfl_npp-v0.22.1-x64.zip` (`-x86.zip` for 32-bit Notepad++,
 `-arm64.zip` for ARM64) from the
 [latest release](https://github.com/thewenneur/vhdl-fmt-lint/releases/latest), close Notepad++,
 unzip it into the `plugins` folder of its install directory (usually

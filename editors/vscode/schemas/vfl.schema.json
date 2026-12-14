@@ -7543,7 +7543,12 @@
       "additionalProperties": false,
       "properties": {
         "template": {
-          "description": "The header: `--` comment lines with fields (`{file}`, `{path}`, `{author}`, `{email}`, `{editor}`, `{editor_email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line, replaced by one line per commit. Empty: no header.",
+          "description": "The header: `--` comment lines with fields (`{project}`, `{file}`, `{path}`, `{author}` and `{email}` of the original author, `{editor}`, `{editor_email}`, `{created}`, `{modified}`, `{date}`, `{year}`) and a `{history}` line, replaced by one line per commit. Empty: no header.",
+          "type": "string",
+          "default": ""
+        },
+        "project": {
+          "description": "The project name written by `{project}` in the header. Empty: the name of the project root folder.",
           "type": "string",
           "default": ""
         },

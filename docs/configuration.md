@@ -1087,21 +1087,24 @@ not apply. The clocks of a module are the ports of its `posedge` and
 
 The file header that [`vfl header`](cli.md#vfl-header) and the editors' **Insert or update
 file header** action write at the top of a file, with the git history of the file, one
-commit per line. Git runs only then: never while typing, formatting or linting.
+commit per line. Git runs only then: never while typing, formatting or linting. The
+[file header guide](header.md) has examples of every key and field.
 
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
 | `template` | string | `""` | The header, one `--` comment line per line, with fields (below) and a `{history}` line of its own. Empty: no header, and the command and the action do nothing. |
+| `project` | string | `""` | The project name written by `{project}`. Empty: the name of the project root folder. |
 | `date_format` | string | `"%Y-%m-%d"` | The `strftime` format of every date: the fields and the history. |
 | `history` | string | `"--   {date}  {author}  {subject}"` | One line of `{history}` per commit of the file (renames followed), a `--` comment with `{date}`, `{author}`, `{email}`, `{subject}` (the first line of the commit message) and `{hash}` (abbreviated). |
 | `history_order` | `"newest"` \| `"oldest"` | `"newest"` | The latest commit first, or the first commit first. |
 | `history_limit` | integer | `0` | The most commits listed, the latest ones; `0`: all. |
 | `update_on_save` | boolean | `false` | Insert or update the header each time an editor saves the file (see below). |
 
-The fields of `template`: `{file}` (the file name), `{path}` (relative to the project root),
-`{author}` and `{email}` (of the first commit of the file, or the git user when it has
-none), `{editor}` and `{editor_email}` (the last editor: the author of the last commit, or
-the git user when the file has changes since), `{created}` (the date of the first commit, or today), `{modified}` (the date of the
+The fields of `template`: `{project}` (`project` above, or the name of the project root
+folder), `{file}` (the file name), `{path}` (relative to the project root),
+`{author}` and `{email}` (the original author: of the first commit of the file, or the git
+user when it has none), `{editor}` and `{editor_email}` (the last editor: the author of the last commit, or
+the git user when the file has changes since), `{created}` (the date of the first commit, or before it the file's creation date on disk), `{modified}` (the date of the
 last commit, or today when the file has changes since), `{date}` (today) and `{year}` (this
 year). An unknown `{name}` is written as is. In a Verilog or SystemVerilog file every
 leading `--` becomes `//`, so one template serves both languages.
@@ -1110,22 +1113,25 @@ leading `--` becomes `//`, so one template serves both languages.
 [header]
 template = """
 -- ---------------------------------------------------------------------------
--- File        : {file}
--- Author      : {author} <{email}>
--- Created     : {created}
--- Modified    : {modified} by {editor}
+-- Project         : {project}
+-- File            : {file}
+-- Original author : {author} <{email}>
+-- Created         : {created}
+-- Last edited by  : {editor} <{editor_email}>
+-- Modified        : {modified}
 -- Copyright (c) {year} Example Corp
--- Description :
--- Lint waivers:
--- History     :
+-- Description     :
+-- Lint waivers    :
+-- History         :
 {history}
 -- ---------------------------------------------------------------------------
 """
+project = "Example SoC"
 date_format = "%d/%m/%Y"
 history = "--   {date}  {hash}  {author} <{email}>  {subject}"
 
 [lint]
-ignore_file_zone = '(?i)lint waivers:'
+ignore_file_zone = '(?i)lint waivers\s*:'
 ```
 
 A file without a header gets one, with a blank line after it; comments already at the top
@@ -1140,8 +1146,8 @@ date in place, on the lines from the top that are `--` comments:
 - `vfl-ignore-file` comments are kept wherever they are.
 
 Lines are recognized by the text before their first field, spaces aside, so the alignment
-of the template can change. In a file git does not know yet, `{author}`, `{email}` and
-`{created}` keep the value the header has, so that they do not change each day.
+of the template can change. In a file git does not know yet, `{author}` and `{email}` keep
+the value the header has.
 
 **Waivers zone**: with [`[lint]` `ignore_file_zone`](#lint) matching a line of the template
 (`-- Lint waivers:` above), the editor's **Ignore in this file** quick fix writes its
@@ -1483,6 +1489,7 @@ components_package_name = "{library}_components"
 
 [header]
 template = ""
+project = ""
 date_format = "%Y-%m-%d"
 history = "--   {date}  {author}  {subject}"
 history_order = "newest"

@@ -5,13 +5,15 @@
 //! editor action), never while typing.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use vfl_config::{HeaderConfig, HistoryOrder};
 
 /// What fills the fields of a header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeaderData {
+    /// `[header] project`, or the name of the project root folder.
+    pub project: String,
     /// The file name.
     pub file: String,
     /// The path relative to the project root, with `/`.
@@ -25,7 +27,7 @@ pub struct HeaderData {
     pub editor: String,
     /// Their email.
     pub editor_email: String,
-    /// The date of the first commit, or today.
+    /// The date of the first commit, or the file's creation date on disk.
     pub created: String,
     /// The date of the last commit, or today when the file has changes.
     pub modified: String,
@@ -35,8 +37,8 @@ pub struct HeaderData {
     pub year: String,
     /// The history lines, rendered and in order.
     pub history: Vec<String>,
-    /// Whether git knows commits of the file: when it does not, `{author}`,
-    /// `{email}` and `{created}` keep the value the header has.
+    /// Whether git knows commits of the file: when it does not, `{author}`
+    /// and `{email}` keep the value the header has.
     pub tracked: bool,
 }
 
@@ -64,10 +66,22 @@ pub fn check(config: &HeaderConfig) -> Result<(), String> {
 /// Collects the fields of the header of `file` from git. `root` is the
 /// project root; `dirty` tells that the text being edited differs from
 /// the file on disk. Without git, or out of a repository, the fields
-/// that need it are today and empty.
-pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> HeaderData {
+/// that need it are today and empty. Fails when the file is in a git
+/// repository and git cannot read its history (git missing, a repository
+/// git refuses), with git's message.
+pub fn collect(
+    config: &HeaderConfig,
+    root: &Path,
+    file: &Path,
+    dirty: bool,
+) -> Result<HeaderData, String> {
     let dir = file.parent().unwrap_or(Path::new("."));
+    let project = match config.project.trim() {
+        "" => root.file_name().map(|n| n.to_string_lossy().into_owned()),
+        name => Some(name.to_owned()),
+    };
     let mut data = HeaderData {
+        project: project.unwrap_or_default(),
         file: file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -79,8 +93,32 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
             .replace('\\', "/"),
         ..HeaderData::default()
     };
+    let name = data.file.clone();
+    let date = format!("--date=format:{}", config.date_format);
+    // Started together: a process costs most of the time, on Windows above all.
+    let ident = git(dir, &["var", "GIT_COMMITTER_IDENT"]);
+    let log = git(
+        dir,
+        &[
+            "log",
+            "--follow",
+            &date,
+            "--format=%ad%x1f%aN%x1f%aE%x1f%s%x1f%h",
+            "--",
+            &name,
+        ],
+    );
+    let diff = (!dirty).then(|| git(dir, &["diff", "--quiet", "HEAD", "--", &name]));
     // `Name <email> 1733912345 +0100`: the git user and now, in local time.
-    let ident = git(dir, &["var", "GIT_COMMITTER_IDENT"]).unwrap_or_default();
+    let ident = finish(ident).unwrap_or_default();
+    let log = match finish(log) {
+        Ok(log) => log,
+        Err(message) if dir.ancestors().any(|d| d.join(".git").exists()) => {
+            return Err(format!("git cannot read the history of {name}: {message}"));
+        }
+        Err(_) => String::new(),
+    };
+    let changed = diff.is_none_or(|diff| finish(diff).is_err());
     let (now, offset) = parse_ident_time(&ident).unwrap_or_else(|| {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -93,23 +131,18 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
         data.author = name.to_owned();
         data.email = rest.split_once('>').map_or("", |(e, _)| e).to_owned();
     }
-    data.created = data.date.clone();
+    // Before its first commit, the file's creation date on disk.
+    data.created = std::fs::metadata(file)
+        .and_then(|m| m.created())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(
+            || data.date.clone(),
+            |d| format_date(&config.date_format, d.as_secs() as i64 + offset),
+        );
     data.modified = data.date.clone();
     data.editor = data.author.clone();
     data.editor_email = data.email.clone();
-    let name = data.file.clone();
-    let log = git(
-        dir,
-        &[
-            "log",
-            "--follow",
-            &format!("--date=format:{}", config.date_format),
-            "--format=%ad%x1f%aN%x1f%aE%x1f%s%x1f%h",
-            "--",
-            &name,
-        ],
-    )
-    .unwrap_or_default();
     // Newest first.
     let commits: Vec<[&str; 5]> = log
         .lines()
@@ -123,7 +156,6 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
         data.created = first[0].to_owned();
         data.author = first[1].to_owned();
         data.email = first[2].to_owned();
-        let changed = dirty || git(dir, &["diff", "--quiet", "HEAD", "--", &name]).is_none();
         if !changed {
             data.modified = last[0].to_owned();
             data.editor = last[1].to_owned();
@@ -152,7 +184,7 @@ pub fn collect(config: &HeaderConfig, root: &Path, file: &Path, dirty: bool) -> 
         history.reverse();
     }
     data.history = history;
-    data
+    Ok(data)
 }
 
 /// `text` with its header inserted or brought up to date, or `None` when
@@ -242,7 +274,8 @@ pub fn header_edit(
                 match (pos..to).find(|&j| t.matches(lines[j])) {
                     Some(j) => {
                         out.extend(lines[pos..j].iter().map(|l| l.to_string()));
-                        let keep = t.kind == Kind::Fixed || (t.stable && !data.tracked);
+                        let keep = t.kind == Kind::Fixed
+                            || (t.stable && !data.tracked && shape(lines[j]) == shape(&t.lines[0]));
                         out.push(if keep {
                             lines[j].to_owned()
                         } else {
@@ -275,7 +308,7 @@ struct TemplateLine {
     lines: Vec<String>,
     /// The line, or the text before its first field, whitespace collapsed.
     key: String,
-    /// Its fields only change with the history (`{author}`, `{created}`...).
+    /// Its fields only change with the history (`{author}`, `{email}`).
     stable: bool,
 }
 
@@ -313,6 +346,7 @@ fn render(config: &HeaderConfig, data: &HeaderData, prefix: &str) -> Vec<Templat
             let mut fields = Vec::new();
             let rendered = fill(&line, |field| {
                 let value = match field {
+                    "project" => &data.project,
                     "file" => &data.file,
                     "path" => &data.path,
                     "author" => &data.author,
@@ -338,7 +372,7 @@ fn render(config: &HeaderConfig, data: &HeaderData, prefix: &str) -> Vec<Templat
                 key,
                 stable: fields
                     .iter()
-                    .all(|f| matches!(f.as_str(), "author" | "email" | "created")),
+                    .all(|f| matches!(f.as_str(), "author" | "email")),
             }
         })
         .collect()
@@ -351,6 +385,27 @@ fn comment(line: &str, prefix: &str) -> String {
         Some(rest) => format!("{}{prefix}{rest}", &line[..indent]),
         None => line.to_owned(),
     }
+}
+
+/// `s` with each digit a `0` and each run of letters an `a`: a value
+/// kept from the header must look like the one the template writes now,
+/// or `date_format` could never change a kept date.
+// shortcut: a format that only swaps fields of the same width (`%d/%m` to
+// `%m/%d`) is not seen, upgrade by remembering the format if it matters.
+fn shape(s: &str) -> String {
+    let mut out = String::new();
+    for c in collapse(s).chars() {
+        match c {
+            c if c.is_ascii_digit() => out.push('0'),
+            c if c.is_alphabetic() => {
+                if !out.ends_with('a') {
+                    out.push('a');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn collapse(s: &str) -> String {
@@ -382,17 +437,39 @@ fn fill<'a>(text: &str, mut value: impl FnMut(&str) -> Option<&'a str>) -> Strin
     out
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
+/// Starts git in `dir`, without a console window on Windows.
+fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(dir)
         .args(["-c", "core.quotePath=false"])
         .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.spawn()
+}
+
+/// The output of a git started by [`git`], or why it failed.
+fn finish(child: std::io::Result<std::process::Child>) -> Result<String, String> {
+    let out = child
+        .and_then(|c| c.wait_with_output())
+        .map_err(|e| format!("cannot run git ({e})"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Err(match stderr.trim() {
+        "" => format!("git ended with {}", out.status),
+        message => message.to_owned(),
+    })
 }
 
 /// Seconds since the epoch and the zone offset in seconds of an ident.
@@ -493,6 +570,7 @@ mod tests {
 
     fn data(history: &[&str]) -> HeaderData {
         HeaderData {
+            project: "soc".into(),
             file: "uart.vhd".into(),
             path: "rtl/uart.vhd".into(),
             author: "Ada".into(),
@@ -564,8 +642,22 @@ mod tests {
         );
         d.tracked = false;
         d.author = "Someone".into();
-        d.created = "2027-01-01".into();
         assert_eq!(apply(&text, &c, &d, false), None);
+        // The creation date on disk replaces a date the header has.
+        d.created = "2025-07-01".into();
+        let text = apply(&text, &c, &d, false).unwrap();
+        assert!(text.contains("-- Created     : 2025-07-01\n"), "{text}");
+    }
+
+    #[test]
+    fn a_new_date_format_rewrites_kept_dates() {
+        let c = config();
+        let mut d = data(&[]);
+        d.tracked = false;
+        let text = apply("entity e is end;\n", &c, &d, false).unwrap();
+        d.created = "14/12/2026".into();
+        let text = apply(&text, &c, &d, false).unwrap();
+        assert!(text.contains("-- Created     : 14/12/2026\n"), "{text}");
     }
 
     #[test]
@@ -578,16 +670,34 @@ mod tests {
     }
 
     #[test]
-    fn last_editor() {
+    fn project_original_author_and_last_editor() {
         let c = HeaderConfig {
-            template: "-- Last edited by: {editor} <{editor_email}> on {modified}".into(),
+            template: "\
+-- Project         : {project}
+-- Original author : {author} <{email}>, {created}
+-- Last edited by  : {editor} <{editor_email}>, {modified}"
+                .into(),
             ..HeaderConfig::default()
         };
         let text = apply("entity e is end;\n", &c, &data(&[]), false).unwrap();
         assert!(
-            text.starts_with("-- Last edited by: Bob <bob@example.com> on 2026-12-11\n"),
+            text.starts_with(
+                "-- Project         : soc\n\
+                 -- Original author : Ada <ada@example.com>, 2026-01-02\n\
+                 -- Last edited by  : Bob <bob@example.com>, 2026-12-11\n"
+            ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn project_name() {
+        let root = Path::new("/work/my_soc");
+        let file = root.join("rtl/uart.vhd");
+        let mut c = HeaderConfig::default();
+        assert_eq!(collect(&c, root, &file, true).unwrap().project, "my_soc");
+        c.project = "My SoC".into();
+        assert_eq!(collect(&c, root, &file, true).unwrap().project, "My SoC");
     }
 
     #[test]
