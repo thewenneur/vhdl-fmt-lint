@@ -545,8 +545,9 @@ fn case_others_check(text: &str, node: &SyntaxNode, out: &mut Vec<Finding>) {
         case_kw.text_range(),
         "`case` without `when others`",
     );
-    // `when others => null;` before `end case`, indented as the other
-    // alternatives. Legal even when the choices already cover every value.
+    // `when others` before `end case`, indented as the other alternatives,
+    // doing what the process's reset does (or `null`). Legal even when the
+    // choices already cover every value.
     let line_start = |offset: usize| text[..offset].rfind('\n').map_or(0, |i| i + 1);
     if let Some(end) = first_token(node, SyntaxKind::END_KW) {
         let end = usize::from(end.text_range().start());
@@ -560,11 +561,17 @@ fn case_others_check(text: &str, node: &SyntaxNode, out: &mut Vec<Finding>) {
                 "\n"
             };
             let at = TextSize::from(start as u32);
+            let (inserted, reset) =
+                vfl_sema::resets::others_alternative(node, text, &text[when_start..when], newline);
             finding = finding.with_fix(Fix {
-                title: "Add `when others => null;`".into(),
+                title: if reset {
+                    "Add `when others` with the reset values".into()
+                } else {
+                    "Add `when others => null;`".into()
+                },
                 edits: vec![Edit {
                     range: TextRange::empty(at),
-                    text: format!("{}when others => null;{newline}", &text[when_start..when]),
+                    text: inserted,
                 }],
                 safe: true,
             });

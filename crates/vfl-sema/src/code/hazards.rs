@@ -1101,6 +1101,11 @@ fn clocked(process: &SyntaxNode) -> Option<Clocked> {
     }
 }
 
+/// The statements a clocked process runs on its reset, if it has some.
+pub(crate) fn reset_statements(process: &SyntaxNode) -> Option<Vec<SyntaxNode>> {
+    clocked(process).map(|c| c.reset).filter(|r| !r.is_empty())
+}
+
 /// The signal a clock edge is of: `clk` in `rising_edge(clk)`.
 fn edge_signal(edge: &SyntaxNode) -> Option<SyntaxNode> {
     let edge = super::unparen(edge);
