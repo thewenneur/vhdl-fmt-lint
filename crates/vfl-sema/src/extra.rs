@@ -66,6 +66,7 @@ pub mod extra_codes {
     pub const METAVALUE_ASSIGNMENT: &str = "sema/metavalue-assignment";
     pub const UNSAFE_FSM: &str = "sema/unsafe-fsm";
     pub const ASSOCIATION_ORDER: &str = "style/association-order";
+    pub const END_NAME: &str = "sema/end-name";
 
     /// Every code above.
     pub const ALL: &[&str] = &[
@@ -109,6 +110,7 @@ pub mod extra_codes {
         METAVALUE_ASSIGNMENT,
         UNSAFE_FSM,
         ASSOCIATION_ORDER,
+        END_NAME,
     ];
 }
 
@@ -208,6 +210,23 @@ const COLLECTED: &[SyntaxKind] = &[
     SyntaxKind::PROCEDURE_CALL_STMT,
     SyntaxKind::ATTRIBUTE_SPEC,
     SyntaxKind::MODE_VIEW_DECL,
+    // sema/end-name
+    SyntaxKind::ENTITY_DECL,
+    SyntaxKind::ARCHITECTURE_BODY,
+    SyntaxKind::PACKAGE_DECL,
+    SyntaxKind::PACKAGE_BODY,
+    SyntaxKind::CONFIGURATION_DECL,
+    SyntaxKind::CONTEXT_DECL,
+    SyntaxKind::COMPONENT_DECL,
+    SyntaxKind::RECORD_TYPE_DEF,
+    SyntaxKind::PROTECTED_TYPE_DEF,
+    SyntaxKind::PROTECTED_TYPE_BODY,
+    SyntaxKind::PHYSICAL_TYPE_DEF,
+    SyntaxKind::BLOCK_STMT,
+    SyntaxKind::FOR_GENERATE_STMT,
+    SyntaxKind::IF_GENERATE_STMT,
+    SyntaxKind::CASE_GENERATE_STMT,
+    SyntaxKind::SEQUENTIAL_BLOCK_STMT,
     SyntaxKind::SUBTYPE_INDICATION,
 ];
 
