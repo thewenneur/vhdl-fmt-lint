@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- File headers: a `{project}` field, the project name of the new `[header] project` key, or
+  the name of the project root folder when it is empty. The documented template now writes
+  the original author (`{author}`) and the last editor (`{editor}`) on lines of their own.
+- docs/header.md: a guide to file headers, with examples of every key and field.
+
+### Fixed
+
+- File headers: `{created}` of a file without commits is its creation date on disk, not the
+  day the header is inserted.
+- File headers: changing `date_format` rewrites the dates a file without commits kept.
+- File headers: git runs without a console window on Windows, its processes start together,
+  and `vfl header` reads several files at once, so Notepad++ no longer stalls on a header.
+- File headers: in a git repository, a git error (git not on the `PATH`, a repository of
+  dubious ownership) is reported with git's message instead of writing a header with an
+  empty history.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added

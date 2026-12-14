@@ -78,6 +78,8 @@ Documentation:
   and check a `vfl.toml` (also indexed in [llms.txt](llms.txt)).
 - [Configuration guide by example](examples/config/README.md): one folder per topic with a
   `vfl.toml` and a file before and after `vfl fmt` or `vfl lint --fix`.
+- [File headers](docs/header.md): the `[header]` template, its fields, the git history,
+  `vfl header` and updating on save, with examples.
 - [Design specifications](docs/spec.md): `vfl spec`, spec comments (`@spec`, `@req`,
   `@verifies`) and what the generated specification contains.
 - [Lint rules](docs/lints.md): what each rule reports, its level in each preset, its fix and

@@ -10,6 +10,7 @@ To create or change a project's `vfl.toml`, read docs/ai.md first: it says how t
 - [Configuration reference](docs/configuration.md): every vfl.toml key, its type and default
 - [Lint rules](docs/lints.md): every rule, its level in each preset, its options and fix
 - [Command-line reference](docs/cli.md): every command and option
+- [File headers](docs/header.md): the [header] template, fields, git history and examples
 - [JSON schema of vfl.toml](editors/vscode/schemas/vfl.schema.json)
 
 ## Optional

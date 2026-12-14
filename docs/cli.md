@@ -146,7 +146,11 @@ Inserts or updates the file header of [`[header]`](configuration.md#header) in e
 with its git history, one commit per line. Text written under the header's lines without
 fields and `vfl-ignore-file` comments are kept. Fails when `[header]` has no `template`.
 `--check` rewrites nothing, lists the files whose header would change, and fails if there
-are any. Without git, or out of a repository, the history is empty and the dates are today.
+are any. Without paths, every file of the project from the current folder down; several
+files are read from git at once. Without git, or out of a repository, the history is empty
+and the dates are today; in a repository, a git error (such as a repository git refuses as
+of dubious ownership) fails the command with git's message. See the
+[file header guide](header.md).
 
 ## `vfl check`
 
