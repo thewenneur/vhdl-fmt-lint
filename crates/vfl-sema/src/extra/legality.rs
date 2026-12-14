@@ -231,7 +231,9 @@ fn read_only_targets(u: &Unit, out: &mut Vec<Diagnostic>) {
 /// do not.
 fn output_reads(u: &Unit, out: &mut Vec<Diagnostic>) {
     for r in u.refs {
-        if !r.access.reads() {
+        // An actual whose direction is not known (the port map of a binding
+        // indication) may only be written.
+        if r.access != crate::decl::Access::Read {
             continue;
         }
         let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
