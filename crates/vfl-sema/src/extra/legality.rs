@@ -67,8 +67,8 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             }
         }
         if association {
-            for node in u.node.descendants().filter(|n| n.kind() == AGGREGATE) {
-                aggregate(u, &node, out);
+            for node in u.nodes(AGGREGATE) {
+                aggregate(u, node, out);
             }
         }
         if attributes {
@@ -1031,24 +1031,31 @@ fn specs_of(region: &SyntaxNode) -> (Specs, Specs) {
     (declared, bodies)
 }
 
+/// The declarative parts that declare a subprogram, from the walk the checks
+/// share: a walk of their own cost each edit 10% on OSVVM.
+fn subprogram_regions<'a>(u: &'a Unit<'_>) -> impl Iterator<Item = &'a SyntaxNode> {
+    use SyntaxKind::*;
+    [
+        ENTITY_DECL,
+        ARCHITECTURE_BODY,
+        PACKAGE_BODY,
+        PROCESS_STMT,
+        BLOCK_STMT,
+        GENERATE_BODY,
+        SUBPROGRAM_BODY,
+        PROTECTED_TYPE_BODY,
+    ]
+    .into_iter()
+    .flat_map(|k| u.nodes(k))
+    .filter(|n| n.has_child(|k| k == SUBPROGRAM_DECL))
+}
+
 /// A subprogram declared outside a package declaration has its body in the
 /// same declarative part.
 fn local_bodies(u: &Unit, out: &mut Vec<Diagnostic>) {
     use SyntaxKind::*;
-    for region in u.node.descendants().filter(|n| {
-        matches!(
-            n.kind(),
-            ENTITY_DECL
-                | ARCHITECTURE_BODY
-                | PACKAGE_BODY
-                | PROCESS_STMT
-                | BLOCK_STMT
-                | GENERATE_BODY
-                | SUBPROGRAM_BODY
-                | PROTECTED_TYPE_BODY
-        )
-    }) {
-        let (declared, bodies) = specs_of(&region);
+    for region in subprogram_regions(u) {
+        let (declared, bodies) = specs_of(region);
         if declared.is_empty() {
             continue;
         }
@@ -1113,20 +1120,8 @@ fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
             }
         }
     };
-    for region in u.node.descendants().filter(|n| {
-        matches!(
-            n.kind(),
-            ENTITY_DECL
-                | ARCHITECTURE_BODY
-                | PACKAGE_BODY
-                | PROCESS_STMT
-                | BLOCK_STMT
-                | GENERATE_BODY
-                | SUBPROGRAM_BODY
-                | PROTECTED_TYPE_BODY
-        )
-    }) {
-        let (declared, bodies) = specs_of(&region);
+    for region in subprogram_regions(u) {
+        let (declared, bodies) = specs_of(region);
         compare(out, &declared, &bodies);
     }
     // A package body against its package.
@@ -1153,11 +1148,11 @@ fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
             .nth(p.index)?;
         unit.children().find(|n| n.kind() == PACKAGE_DECL)
     });
-    let body = u.node.descendants().find(|n| n.kind() == PACKAGE_BODY);
+    let body = u.nodes(PACKAGE_BODY).first();
     let (Some(package), Some(body)) = (package, body) else {
         return;
     };
-    compare(out, &specs_of(&package).0, &specs_of(&body).1);
+    compare(out, &specs_of(&package).0, &specs_of(body).1);
     // Deferred constants: the subtype of the full declaration.
     let constants = |region: &SyntaxNode| -> FxHashMap<String, SyntaxNode> {
         let mut found = FxHashMap::default();
@@ -1170,7 +1165,7 @@ fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
         found
     };
     let subtype = |decl: &SyntaxNode| decl.children().find(|n| n.kind() == SUBTYPE_INDICATION);
-    let full = constants(&body);
+    let full = constants(body);
     for (name, deferred) in constants(&package) {
         if deferred.has_child(|k| k == COLON_EQ) {
             continue;

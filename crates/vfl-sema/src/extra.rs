@@ -216,6 +216,10 @@ const COLLECTED: &[SyntaxKind] = &[
     SyntaxKind::PROCEDURE_CALL_STMT,
     SyntaxKind::ATTRIBUTE_SPEC,
     SyntaxKind::MODE_VIEW_DECL,
+    // sema/conformance, sema/missing-body
+    SyntaxKind::GENERATE_BODY,
+    // sema/association: only aggregates with a named association
+    SyntaxKind::AGGREGATE,
     // sema/end-name
     SyntaxKind::ENTITY_DECL,
     SyntaxKind::ARCHITECTURE_BODY,
@@ -256,6 +260,22 @@ impl<'a> Unit<'a> {
                         SyntaxKind::CALL_EXPR | SyntaxKind::RANGE_CONSTRAINT
                     )
                 }),
+                // `(a, b)` and `(others => '0')` cannot be misformed.
+                SyntaxKind::AGGREGATE => {
+                    let elements = || {
+                        g.nodes()
+                            .filter(|e| e.kind() == SyntaxKind::ELEMENT_ASSOCIATION)
+                    };
+                    let mut choices = elements()
+                        .flat_map(|e| e.nodes())
+                        .filter(|c| c.kind() == SyntaxKind::CHOICES);
+                    if elements().nth(1).is_some() {
+                        choices.next().is_some()
+                    } else {
+                        // One association: only `others | x` is wrong.
+                        choices.any(|c| c.tokens().any(|(k, _)| k == SyntaxKind::BAR))
+                    }
+                }
                 k => COLLECTED.contains(&k),
             });
             let mut map: FxHashMap<SyntaxKind, Vec<SyntaxNode>> = FxHashMap::default();
