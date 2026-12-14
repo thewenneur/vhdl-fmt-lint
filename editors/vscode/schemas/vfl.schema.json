@@ -2908,6 +2908,34 @@
                 }
               ]
             },
+            "sema/interface-object": {
+              "description": "A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/declared-before": {
               "description": "An architecture or package body comes before its entity or package in the same file.",
               "anyOf": [

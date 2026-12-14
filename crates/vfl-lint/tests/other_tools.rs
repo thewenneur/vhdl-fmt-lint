@@ -1219,3 +1219,66 @@ end architecture;
         1
     );
 }
+
+#[test]
+fn interface_classes_modes_and_attributes() {
+    let text = "\
+entity e is
+  generic (g : integer; signal bad_g : integer);
+  port (
+    variable bad_p : in bit;
+    signal i : in bit;
+    o : out bit;
+    l : linkage bit
+  );
+end entity;
+architecture a of e is
+  function f (x : inout integer; signal s : in bit) return boolean is
+  begin
+    return s'stable or s'event;
+  end function;
+  procedure p (signal s : in bit; constant c : out bit; k : linkage bit; v : out bit) is
+    variable b : boolean;
+  begin
+    b := s'quiet(1 ns);
+  end procedure;
+begin
+  process
+    variable b : boolean;
+    variable t : bit;
+  begin
+    b := i'stable and o'stable and l'quiet;
+    t := o'delayed(1 ns);
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/interface-object"]),
+        [
+            "test.vhd:2: sema/interface-object: `bad_g`: a generic is a constant, not a signal",
+            "test.vhd:4: sema/interface-object: `bad_p`: a port is a signal, not a variable",
+            "test.vhd:11: sema/interface-object: `x`: a function parameter is of mode `in`",
+            "test.vhd:13: sema/interface-object: `s'stable`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:15: sema/interface-object: `c`: a constant parameter is of mode `in`",
+            "test.vhd:15: sema/interface-object: `k`: a parameter cannot be of mode `linkage`",
+            "test.vhd:18: sema/interface-object: `s'quiet`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:25: sema/interface-object: `l'quiet`: `l` is a port of mode `linkage`: this attribute of it cannot be read",
+        ]
+    );
+    assert_eq!(
+        run(&[("test.vhd", text)], &only_93(&["sema/interface-object"])).0,
+        [
+            "test.vhd:2: sema/interface-object: `bad_g`: a generic is a constant, not a signal",
+            "test.vhd:4: sema/interface-object: `bad_p`: a port is a signal, not a variable",
+            "test.vhd:11: sema/interface-object: `x`: a function parameter is of mode `in`",
+            "test.vhd:13: sema/interface-object: `s'stable`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:15: sema/interface-object: `c`: a constant parameter is of mode `in`",
+            "test.vhd:15: sema/interface-object: `k`: a parameter cannot be of mode `linkage`",
+            "test.vhd:18: sema/interface-object: `s'quiet`: `s` is a signal parameter: this attribute of it cannot be read",
+            "test.vhd:25: sema/interface-object: `o'stable`: `o` is an output port: reading this attribute of it requires VHDL-2008",
+            "test.vhd:25: sema/interface-object: `l'quiet`: `l` is a port of mode `linkage`: this attribute of it cannot be read",
+            "test.vhd:26: sema/interface-object: `o'delayed`: `o` is an output port: reading this attribute of it requires VHDL-2008",
+        ]
+    );
+}

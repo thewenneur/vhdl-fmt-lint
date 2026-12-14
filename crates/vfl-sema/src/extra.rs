@@ -47,6 +47,7 @@ pub mod extra_codes {
     pub const CONFIGURATION: &str = "sema/configuration";
     pub const ATTRIBUTE_SPECIFICATION: &str = "sema/attribute-specification";
     pub const CONSTRAINT: &str = "sema/constraint";
+    pub const INTERFACE_OBJECT: &str = "sema/interface-object";
     pub const CONFLICTING_USE: &str = "sema/conflicting-use";
     pub const DECLARED_BEFORE: &str = "sema/declared-before";
     pub const STANDARD_FEATURE: &str = "sema/standard-feature";
@@ -90,6 +91,7 @@ pub mod extra_codes {
         CONFIGURATION,
         ATTRIBUTE_SPECIFICATION,
         CONSTRAINT,
+        INTERFACE_OBJECT,
         CONFLICTING_USE,
         DECLARED_BEFORE,
         STANDARD_FEATURE,
