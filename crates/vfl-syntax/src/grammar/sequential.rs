@@ -150,7 +150,11 @@ impl Parser<'_> {
         self.expression();
         self.expect(THEN_KW);
         self.sequential_statements();
+        let mut after_else = false;
         loop {
+            if after_else && matches!(self.current(), ELSIF_KW | ELSE_KW) {
+                self.error_here("an if statement has one `else`, after every `elsif`");
+            }
             match self.current() {
                 ELSIF_KW => {
                     self.bump();
@@ -159,6 +163,7 @@ impl Parser<'_> {
                     self.sequential_statements();
                 }
                 ELSE_KW => {
+                    after_else = true;
                     self.bump();
                     self.sequential_statements();
                 }
@@ -176,6 +181,9 @@ impl Parser<'_> {
         }
         self.expression();
         self.expect(IS_KW);
+        if !self.at(WHEN_KW) {
+            self.error_expected("`when`");
+        }
         while self.at(WHEN_KW) {
             self.start(CASE_ALTERNATIVE);
             self.bump();

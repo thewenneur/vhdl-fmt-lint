@@ -20,6 +20,11 @@
 
 ### Changed
 
+- The VHDL parser refuses six forms a compiler refuses and that it accepted: an underline
+  that is not between two characters of an identifier, a number or a bit string literal
+  (`a__b`, `567_`, `x"_F"`), an `elsif` or a second `else` after the `else` of an if
+  statement, a case statement without alternative, a record without element, and a block
+  or generate statement without label.
 - [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
   association after a named one, an association after `others`, `others` beside another
   choice, and a choice written twice. A compiler refuses such code.

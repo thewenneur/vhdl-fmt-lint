@@ -701,7 +701,7 @@ fn format_fragment(
     declarative: bool,
     config: &Config,
 ) -> Result<String, GenerateError> {
-    const MARK: &str = "vfl_generated_";
+    const MARK: &str = "vfl_generated";
     let wrapped = if declarative {
         format!("architecture {MARK} of {MARK} is\n{inner}\nbegin\nend;\n")
     } else {

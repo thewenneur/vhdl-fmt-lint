@@ -1,0 +1,225 @@
+---
+source: crates/vfl-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-syntax/tests/data/err/strict.vhd
+---
+SOURCE_FILE@0..632
+  LINE_COMMENT@0..29 "-- One error per marked line."
+  WHITESPACE@29..30 "\n"
+  DESIGN_UNIT@30..631
+    ARCHITECTURE_BODY@30..631
+      ARCHITECTURE_KW@30..42 "architecture"
+      WHITESPACE@42..43 " "
+      IDENT@43..44 "a"
+      WHITESPACE@44..45 " "
+      OF_KW@45..47 "of"
+      WHITESPACE@47..48 " "
+      NAME@48..49
+        IDENT@48..49 "e"
+      WHITESPACE@49..50 " "
+      IS_KW@50..52 "is"
+      WHITESPACE@52..55 "\n  "
+      TYPE_DECL@55..105
+        TYPE_KW@55..59 "type"
+        WHITESPACE@59..60 " "
+        IDENT@60..61 "r"
+        WHITESPACE@61..62 " "
+        IS_KW@62..64 "is"
+        WHITESPACE@64..65 " "
+        RECORD_TYPE_DEF@65..104
+          RECORD_KW@65..71 "record"
+          WHITESPACE@71..78 "       "
+          LINE_COMMENT@78..91 "-- no element"
+          WHITESPACE@91..94 "\n  "
+          END_KW@94..97 "end"
+          WHITESPACE@97..98 " "
+          RECORD_KW@98..104 "record"
+        SEMI@104..105 ";"
+      WHITESPACE@105..108 "\n  "
+      CONSTANT_DECL@108..138
+        CONSTANT_KW@108..116 "constant"
+        WHITESPACE@116..117 " "
+        IDENT_LIST@117..121
+          IDENT@117..121 "c__d"
+        WHITESPACE@121..122 " "
+        COLON@122..123 ":"
+        WHITESPACE@123..124 " "
+        SUBTYPE_INDICATION@124..131
+          NAME@124..131
+            IDENT@124..131 "integer"
+        WHITESPACE@131..132 " "
+        COLON_EQ@132..134 ":="
+        WHITESPACE@134..135 " "
+        LITERAL@135..137
+          DECIMAL_LITERAL@135..137 "1_"
+        SEMI@137..138 ";"
+      WHITESPACE@138..146 "        "
+      LINE_COMMENT@146..179 "-- two underlines, a trailing one"
+      WHITESPACE@179..182 "\n  "
+      CONSTANT_DECL@182..218
+        CONSTANT_KW@182..190 "constant"
+        WHITESPACE@190..191 " "
+        IDENT_LIST@191..192
+          IDENT@191..192 "m"
+        WHITESPACE@192..196 "    "
+        COLON@196..197 ":"
+        WHITESPACE@197..198 " "
+        SUBTYPE_INDICATION@198..205
+          NAME@198..205
+            IDENT@198..205 "integer"
+        WHITESPACE@205..206 " "
+        COLON_EQ@206..208 ":="
+        WHITESPACE@208..209 " "
+        LITERAL@209..217
+          BASED_LITERAL@209..217 "2#11__1#"
+        SEMI@217..218 ";"
+      WHITESPACE@218..220 "  "
+      LINE_COMMENT@220..237 "-- two underlines"
+      WHITESPACE@237..240 "\n  "
+      CONSTANT_DECL@240..276
+        CONSTANT_KW@240..248 "constant"
+        WHITESPACE@248..249 " "
+        IDENT_LIST@249..250
+          IDENT@249..250 "b"
+        WHITESPACE@250..254 "    "
+        COLON@254..255 ":"
+        WHITESPACE@255..256 " "
+        SUBTYPE_INDICATION@256..266
+          NAME@256..266
+            IDENT@256..266 "bit_vector"
+        WHITESPACE@266..267 " "
+        COLON_EQ@267..269 ":="
+        WHITESPACE@269..270 " "
+        LITERAL@270..275
+          BIT_STRING_LITERAL@270..275 "x\"_F\""
+        SEMI@275..276 ";"
+      WHITESPACE@276..278 "  "
+      LINE_COMMENT@278..300 "-- a leading underline"
+      WHITESPACE@300..301 "\n"
+      BEGIN_KW@301..306 "begin"
+      WHITESPACE@306..309 "\n  "
+      BLOCK_STMT@309..364
+        BLOCK_KW@309..314 "block"
+        WHITESPACE@314..332 "                  "
+        LINE_COMMENT@332..343 "-- no label"
+        WHITESPACE@343..346 "\n  "
+        BEGIN_KW@346..351 "begin"
+        WHITESPACE@351..354 "\n  "
+        END_KW@354..357 "end"
+        WHITESPACE@357..358 " "
+        BLOCK_KW@358..363 "block"
+        SEMI@363..364 ";"
+      WHITESPACE@364..367 "\n  "
+      FOR_GENERATE_STMT@367..420
+        FOR_KW@367..370 "for"
+        WHITESPACE@370..371 " "
+        IDENT@371..372 "i"
+        WHITESPACE@372..373 " "
+        IN_KW@373..375 "in"
+        WHITESPACE@375..376 " "
+        RANGE_EXPR@376..382
+          LITERAL@376..377
+            DECIMAL_LITERAL@376..377 "0"
+          WHITESPACE@377..378 " "
+          TO_KW@378..380 "to"
+          WHITESPACE@380..381 " "
+          LITERAL@381..382
+            DECIMAL_LITERAL@381..382 "1"
+        WHITESPACE@382..383 " "
+        GENERATE_KW@383..391 "generate"
+        WHITESPACE@391..393 "  "
+        LINE_COMMENT@393..404 "-- no label"
+        WHITESPACE@404..407 "\n  "
+        GENERATE_BODY@407..407
+        END_KW@407..410 "end"
+        WHITESPACE@410..411 " "
+        GENERATE_KW@411..419 "generate"
+        SEMI@419..420 ";"
+      WHITESPACE@420..423 "\n  "
+      PROCESS_STMT@423..626
+        PROCESS_KW@423..430 "process"
+        WHITESPACE@430..433 "\n  "
+        BEGIN_KW@433..438 "begin"
+        WHITESPACE@438..443 "\n    "
+        IF_STMT@443..554
+          IF_KW@443..445 "if"
+          WHITESPACE@445..446 " "
+          BINARY_EXPR@446..451
+            NAME@446..447
+              IDENT@446..447 "c"
+            WHITESPACE@447..448 " "
+            EQ@448..449 "="
+            WHITESPACE@449..450 " "
+            LITERAL@450..451
+              DECIMAL_LITERAL@450..451 "1"
+          WHITESPACE@451..452 " "
+          THEN_KW@452..456 "then"
+          WHITESPACE@456..463 "\n      "
+          NULL_STMT@463..468
+            NULL_KW@463..467 "null"
+            SEMI@467..468 ";"
+          WHITESPACE@468..473 "\n    "
+          ELSE_KW@473..477 "else"
+          WHITESPACE@477..484 "\n      "
+          NULL_STMT@484..489
+            NULL_KW@484..488 "null"
+            SEMI@488..489 ";"
+          WHITESPACE@489..494 "\n    "
+          ELSIF_KW@494..499 "elsif"
+          WHITESPACE@499..500 " "
+          BINARY_EXPR@500..505
+            NAME@500..501
+              IDENT@500..501 "c"
+            WHITESPACE@501..502 " "
+            EQ@502..503 "="
+            WHITESPACE@503..504 " "
+            LITERAL@504..505
+              DECIMAL_LITERAL@504..505 "2"
+          WHITESPACE@505..506 " "
+          THEN_KW@506..510 "then"
+          WHITESPACE@510..515 "     "
+          LINE_COMMENT@515..530 "-- after `else`"
+          WHITESPACE@530..537 "\n      "
+          NULL_STMT@537..542
+            NULL_KW@537..541 "null"
+            SEMI@541..542 ";"
+          WHITESPACE@542..547 "\n    "
+          END_KW@547..550 "end"
+          WHITESPACE@550..551 " "
+          IF_KW@551..553 "if"
+          SEMI@553..554 ";"
+        WHITESPACE@554..559 "\n    "
+        CASE_STMT@559..611
+          CASE_KW@559..563 "case"
+          WHITESPACE@563..564 " "
+          NAME@564..565
+            IDENT@564..565 "c"
+          WHITESPACE@565..566 " "
+          IS_KW@566..568 "is"
+          WHITESPACE@568..580 "            "
+          LINE_COMMENT@580..597 "-- no alternative"
+          WHITESPACE@597..602 "\n    "
+          END_KW@602..605 "end"
+          WHITESPACE@605..606 " "
+          CASE_KW@606..610 "case"
+          SEMI@610..611 ";"
+        WHITESPACE@611..614 "\n  "
+        END_KW@614..617 "end"
+        WHITESPACE@617..618 " "
+        PROCESS_KW@618..625 "process"
+        SEMI@625..626 ";"
+      WHITESPACE@626..627 "\n"
+      END_KW@627..630 "end"
+      SEMI@630..631 ";"
+  WHITESPACE@631..632 "\n"
+
+errors:
+  71..71: expected element declaration, found `end`
+  117..121: an underline in an identifier stands between two of its characters
+  135..137: an underline in a number stands between two of its characters
+  209..217: an underline in a number stands between two of its characters
+  270..275: an underline in a bit string literal stands between two of its characters
+  309..314: a block or generate statement needs a label
+  367..370: a block or generate statement needs a label
+  494..499: an if statement has one `else`, after every `elsif`
+  568..568: expected `when`, found `end`

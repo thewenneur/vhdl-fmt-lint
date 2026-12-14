@@ -89,6 +89,9 @@ impl Parser<'_> {
             RECORD_KW => {
                 self.start(RECORD_TYPE_DEF);
                 self.bump();
+                if self.at(END_KW) {
+                    self.error_expected("element declaration");
+                }
                 while !self.at(END_KW) && !self.at_eof() {
                     if !(self.at(IDENT) || self.at(EXT_IDENT)) {
                         self.recover("element declaration", TokenSet::new(&[END_KW]));
