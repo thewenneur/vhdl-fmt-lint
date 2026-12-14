@@ -101,15 +101,60 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
 
 // ---- The name after `end` ------------------------------------------------------
 
+/// What `end_names` checks, all in [`super::COLLECTED`].
+const END_NAMED: &[SyntaxKind] = &[
+    SyntaxKind::ENTITY_DECL,
+    SyntaxKind::ARCHITECTURE_BODY,
+    SyntaxKind::PACKAGE_DECL,
+    SyntaxKind::PACKAGE_BODY,
+    SyntaxKind::CONFIGURATION_DECL,
+    SyntaxKind::CONTEXT_DECL,
+    SyntaxKind::COMPONENT_DECL,
+    SyntaxKind::SUBPROGRAM_BODY,
+    SyntaxKind::RECORD_TYPE_DEF,
+    SyntaxKind::PROTECTED_TYPE_DEF,
+    SyntaxKind::PROTECTED_TYPE_BODY,
+    SyntaxKind::PHYSICAL_TYPE_DEF,
+    SyntaxKind::PROCESS_STMT,
+    SyntaxKind::BLOCK_STMT,
+    SyntaxKind::FOR_GENERATE_STMT,
+    SyntaxKind::IF_GENERATE_STMT,
+    SyntaxKind::CASE_GENERATE_STMT,
+    SyntaxKind::LOOP_STMT,
+    SyntaxKind::IF_STMT,
+    SyntaxKind::CASE_STMT,
+    SyntaxKind::SEQUENTIAL_BLOCK_STMT,
+];
+
 /// `end architecture rtl;`, `end process p;`, `end function f;`: the name that
 /// closes a construct is the one that opens it.
 fn end_names(u: &Unit, out: &mut Vec<Diagnostic>) {
     use SyntaxKind::*;
     let designator = |k: SyntaxKind| matches!(k, IDENT | EXT_IDENT | STRING_LITERAL);
-    for node in u.node.descendants() {
+    // From the walk the other checks share: a walk of its own costs every edit 3 to 6%.
+    let mut constructs: Vec<&SyntaxNode> = END_NAMED.iter().flat_map(|&k| u.nodes(k)).collect();
+    constructs.sort_by_key(|n| n.text_range().start());
+    for node in constructs {
+        // The designator after the last `end` of the construct itself, looked for in
+        // the green node: most constructs have none.
+        let green = node.green();
+        let kinds = || green.children().map(|c| SyntaxKind::from_raw(c.kind().0));
+        let Some(end) = kinds().rposition(|k| k == END_KW) else {
+            continue;
+        };
+        let Some(at) = kinds().skip(end + 1).position(designator) else {
+            continue;
+        };
+        let Some(closing) = node
+            .children_with_tokens()
+            .nth(end + 1 + at)
+            .and_then(|e| e.into_token())
+        else {
+            continue;
+        };
         let opening = match node.kind() {
             ENTITY_DECL | ARCHITECTURE_BODY | PACKAGE_DECL | PACKAGE_BODY | CONFIGURATION_DECL
-            | CONTEXT_DECL | COMPONENT_DECL => crate::syntax::designator(&node),
+            | CONTEXT_DECL | COMPONENT_DECL => crate::syntax::designator(node),
             SUBPROGRAM_BODY => node
                 .children()
                 .find(|c| matches!(c.kind(), FUNCTION_SPEC | PROCEDURE_SPEC))
@@ -130,22 +175,6 @@ fn end_names(u: &Unit, out: &mut Vec<Diagnostic>) {
                 .find(|c| c.kind() == LABEL)
                 .and_then(|label| crate::syntax::designator(&label)),
             _ => continue,
-        };
-        // The designator after the last `end` of the construct itself.
-        let mut closing = None;
-        for token in node.children_with_tokens().filter_map(|e| e.into_token()) {
-            match token.kind() {
-                END_KW => closing = None,
-                k if designator(k) => closing = closing.or(Some(token)),
-                _ => {}
-            }
-        }
-        let ended = node
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .any(|t| t.kind() == END_KW);
-        let Some(closing) = closing.filter(|_| ended) else {
-            continue;
         };
         let key = crate::syntax::designator_key(&closing);
         let message = match &opening {
