@@ -835,26 +835,51 @@ fn fmt(
 
 fn header(paths: &[PathBuf], check: bool) -> Result<()> {
     let mut configs = ConfigCache::default();
-    let mut changed = 0usize;
-    let mut unchanged = 0usize;
+    let mut jobs = Vec::new();
     for file in all_source_files(paths)? {
         let config = configs.for_file(&file)?;
-        let header = &config.header;
-        vfl_fmt::header::check(header).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+        let header = config.header.clone();
+        vfl_fmt::header::check(&header).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
         let verilog = verilog_standard(config, &file).is_some();
-        let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-        let (text, encoding) = decode(bytes);
         let path = absolute(&file)?;
         let root = find_root(&path).dir;
-        let data = vfl_fmt::header::collect(header, &root, &path, false);
-        match vfl_fmt::header::apply(&text, header, &data, verilog) {
+        jobs.push((file, path, root, header, verilog));
+    }
+    // Git for several files at once: one file is a few git processes.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = jobs.len().div_ceil(threads).max(1);
+    let data: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .chunks(chunk)
+            .map(|jobs| {
+                scope.spawn(move || {
+                    jobs.iter()
+                        .map(|(_, path, root, header, _)| {
+                            vfl_fmt::header::collect(header, root, path, false)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("header thread"))
+            .collect()
+    });
+    let mut changed = 0usize;
+    let mut unchanged = 0usize;
+    for ((file, _, _, header, verilog), data) in jobs.iter().zip(data) {
+        let data = data.map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+        let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
+        let (text, encoding) = decode(bytes);
+        match vfl_fmt::header::apply(&text, header, &data, *verilog) {
             None => unchanged += 1,
             Some(out) => {
                 changed += 1;
                 if check {
                     println!("{}: header would change", file.display());
                 } else {
-                    std::fs::write(&file, encode(&out, encoding))
+                    std::fs::write(file, encode(&out, encoding))
                         .with_context(|| format!("writing {}", file.display()))?;
                 }
             }

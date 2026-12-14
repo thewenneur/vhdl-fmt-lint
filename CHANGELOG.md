@@ -4,8 +4,6 @@
 
 ### Fixed
 
-- A conversion on the formal of a port map (`to_bool(q) => s`, `small(r) => t`) resolves the
-  function or the type it names; the reference was recorded without a target.
 - An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
   the process `proc`), `arch.s` and `ent.p` (a signal of the architecture, a port of its
   entity), `label.i` (the parameter of the loop or generate statement `label`). The suffix
@@ -14,6 +12,28 @@
   the type it names; the formal side of an association was not looked at.
 - A disconnection specification (`disconnect s : t after 5 ns;`) resolves the signals, the
   type and the time it names; it was skipped, so they had no reference.
+
+## [0.22.1] - 2026-12-14
+
+### Added
+
+- File headers: a `{project}` field, the project name of the new `[header] project` key, or
+  the name of the project root folder when it is empty. The documented template now writes
+  the original author (`{author}`) and the last editor (`{editor}`) on lines of their own.
+- docs/header.md: a guide to file headers, with examples of every key and field.
+
+### Fixed
+
+- A conversion on the formal of a port map (`to_bool(q) => s`, `small(r) => t`) resolves the
+  function or the type it names; the reference was recorded without a target.
+- File headers: `{created}` of a file without commits is its creation date on disk, not the
+  day the header is inserted.
+- File headers: changing `date_format` rewrites the dates a file without commits kept.
+- File headers: git runs without a console window on Windows, its processes start together,
+  and `vfl header` reads several files at once, so Notepad++ no longer stalls on a header.
+- File headers: in a git repository, a git error (git not on the `PATH`, a repository of
+  dubious ownership) is reported with git's message instead of writing a header with an
+  empty history.
 
 ## [0.22.0] - 2026-12-14
 

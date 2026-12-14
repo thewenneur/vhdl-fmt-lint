@@ -107,7 +107,7 @@ pub fn edit_with(
     let verilog = verilog_standard(config, path).is_some();
     // The buffer has changes when it is not what the file holds.
     let dirty = std::fs::read(path).map_or(true, |disk| disk != text.as_bytes());
-    let data = vfl_fmt::header::collect(header, root, path, dirty);
+    let data = vfl_fmt::header::collect(header, root, path, dirty)?;
     let (start, end, new) = vfl_fmt::header::header_edit(text, header, &data, verilog);
     Ok((text[start..end] != new).then_some((start..end, new)))
 }

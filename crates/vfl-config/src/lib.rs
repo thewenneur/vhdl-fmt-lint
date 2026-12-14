@@ -1101,6 +1101,9 @@ pub struct HeaderConfig {
     /// The header, one comment line per line, with fields such as `{file}`
     /// and a `{history}` line. Empty: no header.
     pub template: String,
+    /// The project name of `{project}`; empty: the name of the project
+    /// root folder.
+    pub project: String,
     /// The `strftime` format of the dates of the header and its history.
     pub date_format: String,
     /// One line of `{history}` per commit of the file, with `{date}`,
@@ -1118,6 +1121,7 @@ impl Default for HeaderConfig {
     fn default() -> Self {
         HeaderConfig {
             template: String::new(),
+            project: String::new(),
             date_format: "%Y-%m-%d".into(),
             history: "--   {date}  {author}  {subject}".into(),
             history_order: HistoryOrder::Newest,
