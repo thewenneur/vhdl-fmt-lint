@@ -1219,3 +1219,34 @@ end architecture;
         1
     );
 }
+
+#[test]
+fn aggregate_form() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type three is array (1 to 3) of integer;
+  type rec is record a, b : integer; end record;
+  constant ok1 : three := (1, 2 => 2, others => 0);
+  constant ok2 : rec := (b => 1, a => 2);
+  constant ok3 : three := (1 | 2 => 5, 3 => 6);
+  constant c1 : three := (1 => 10, others => 20, 2 => 25);
+  constant c2 : three := (1 => 1, 2, 3);
+  constant c3 : three := (1 => 1, others | 2 => 0);
+  constant c4 : three := (1 => 1, 2 => 2, 2 => 3, others => 0);
+  constant c5 : rec := (a => 1, A => 2);
+  signal s : bit_vector(0 to 1) := ('0' => '1', '0');
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/association"]),
+        [
+            "test.vhd:8: sema/association: no association can follow `others`",
+            "test.vhd:9: sema/association: a positional association cannot follow a named one",
+            "test.vhd:10: sema/association: `others` must be the only choice of its association",
+            "test.vhd:11: sema/association: this choice is written twice in the aggregate",
+            "test.vhd:12: sema/association: this choice is written twice in the aggregate",
+            "test.vhd:13: sema/association: a positional association cannot follow a named one",
+        ]
+    );
+}

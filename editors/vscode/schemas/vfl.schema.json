@@ -2685,7 +2685,7 @@
               ]
             },
             "sema/association": {
-              "description": "A positional association follows a named one, or a map has more positional associations than the unit has ports or generics.",
+              "description": "A positional association follows a named one, a map has more positional associations than the unit has ports or generics, or an aggregate misplaces `others` or writes a choice twice.",
               "anyOf": [
                 {
                   "enum": [

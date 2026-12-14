@@ -66,6 +66,11 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
                 }
             }
         }
+        if association {
+            for node in u.node.descendants().filter(|n| n.kind() == AGGREGATE) {
+                aggregate(u, &node, out);
+            }
+        }
         if attributes {
             for node in u.nodes(ATTRIBUTE_SPEC) {
                 attribute_spec(u, node, out);
@@ -488,6 +493,50 @@ fn is_protected_member(u: &Unit, decl: &Decl) -> bool {
 }
 
 // ---- E8: associations ----------------------------------------------------------
+
+/// The form of an aggregate: positional associations first, `others` last and
+/// alone, and no choice written twice.
+fn aggregate(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    let mut report = |at: &SyntaxNode, message: &str| {
+        u.push(out, codes::ASSOCIATION, trimmed(at), message.into());
+    };
+    let (mut named_seen, mut others_seen) = (false, false);
+    let mut written: FxHashSet<String> = FxHashSet::default();
+    for element in node
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::ELEMENT_ASSOCIATION)
+    {
+        if others_seen {
+            return report(&element, "no association can follow `others`");
+        }
+        let Some(choices) = element.children().find(|n| n.kind() == SyntaxKind::CHOICES) else {
+            if named_seen {
+                report(
+                    &element,
+                    "a positional association cannot follow a named one",
+                );
+                return;
+            }
+            continue;
+        };
+        named_seen = true;
+        let others = choices.has_child(|k| k == SyntaxKind::OTHERS_KW);
+        if others && choices.has_child(|k| k == SyntaxKind::BAR) {
+            return report(
+                &choices,
+                "`others` must be the only choice of its association",
+            );
+        }
+        others_seen = others;
+        for choice in choices.children() {
+            // What is written the same way names the same element.
+            let simple = matches!(choice.kind(), SyntaxKind::NAME | SyntaxKind::LITERAL);
+            if simple && !written.insert(choice.text().to_string().trim().to_ascii_lowercase()) {
+                return report(&choice, "this choice is written twice in the aggregate");
+            }
+        }
+    }
+}
 
 fn associations(u: &Unit, list: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     let Some(parent) = list.parent() else {

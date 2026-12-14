@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
+  association after a named one, an association after `others`, `others` beside another
+  choice, and a choice written twice. A compiler refuses such code.
+
 ### Fixed
 
 - The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
