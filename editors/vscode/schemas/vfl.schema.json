@@ -2992,6 +2992,34 @@
                 }
               ]
             },
+            "sema/end-name": {
+              "description": "The name after `end` is not the name of the unit, subprogram, type or labelled statement it closes.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/gated-clock": {
               "description": "A clock is made by logic (a gated or derived clock).",
               "anyOf": [

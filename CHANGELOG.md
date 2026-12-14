@@ -4,6 +4,9 @@
 
 ### Added
 
+- [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
+  name of the unit, component, subprogram, type or labelled statement it closes, as in
+  `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
 - [`sema/conformance`](docs/lints.md#semaconformance) (error): a subprogram body that does
   not repeat the specification of its declaration (`x, y : integer` against `x : integer;
   y : integer`, a mode added or left out), and the full declaration of a deferred constant
@@ -14,6 +17,12 @@
 - [`sema/missing-body`](docs/lints.md#semamissing-body) also reports a subprogram declared
   in an entity, an architecture, a package body, a process or another subprogram that has
   no body in the same declarative part.
+
+### Fixed
+
+- `sema/standard-feature` no longer reports an output port as read where the direction of
+  the actual is not known, as in the port map of a binding indication (`for u1 : c use
+  entity work.e port map (q => dout)`).
 
 ## [0.22.2] - 2026-12-14
 
