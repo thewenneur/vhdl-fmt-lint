@@ -1481,9 +1481,9 @@ The name is reported where it is used; selecting it (`p1.k`) or using one packag
 
 ### `sema/constraint`
 
-A subtype indication has too many or too few index ranges, or a constraint of the wrong kind.
+A subtype indication has too many or too few index ranges, or a constraint of the wrong kind. The bounds of a range type or of an array index are not of one numeric or discrete type.
 
-For example `std_logic_vector range 0 to 7` or a two-dimensional array with one index range.
+For example `std_logic_vector range 0 to 7` or a two-dimensional array with one index range. In a type definition: `range 1.0 to 9`, `array (0 to 'B')`, `array (integer range <>, 1 to 2)`.
 
 ### `sema/declared-before`
 

@@ -216,6 +216,9 @@ const COLLECTED: &[SyntaxKind] = &[
     SyntaxKind::PROCEDURE_CALL_STMT,
     SyntaxKind::ATTRIBUTE_SPEC,
     SyntaxKind::MODE_VIEW_DECL,
+    // sema/constraint: the bounds of range and array type definitions
+    SyntaxKind::RANGE_TYPE_DEF,
+    SyntaxKind::ARRAY_TYPE_DEF,
     // sema/conformance, sema/missing-body
     SyntaxKind::GENERATE_BODY,
     // sema/association: only aggregates with a named association
