@@ -15,8 +15,21 @@
   in an entity, an architecture, a package body, a process or another subprogram that has
   no body in the same declarative part.
 
+## [0.22.2] - 2026-12-14
+
+### Changed
+
+- The quick fixes that add `when others` (`style/case-others`, `sema/incomplete-case`) copy
+  the reset statements of the clocked process (`if rst = '1'`, `if nreset = '0'`, async or
+  sync) instead of `null`, so an unexpected value goes back to the reset state. Without a
+  reset the body stays `null`.
+
 ### Fixed
 
+- An undefined name comes before an unused one: an object an undefined name may mean
+  (a typo such as `data_rg` for `data_reg`, a name still being typed, or an object whose
+  type is undefined) is no longer reported as unused, unread or undriven, and use clauses
+  are not reported unused while a name of the unit is undefined.
 - The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
   `vfl lint` does: `library altera_mf` and the other vendor libraries no longer get a
   `sema/unknown-library` note there.
