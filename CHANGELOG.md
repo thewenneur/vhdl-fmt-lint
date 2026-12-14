@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-14
+
 ### Added
 
 - File headers: a `{project}` field, the project name of the new `[header] project` key, or

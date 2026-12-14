@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-14
+
+### Changed
+
+- Ships vfl 0.22.1: file headers get a `{project}` field, `{created}` is the file's creation (first commit, or creation date on disk), a new `date_format` applies everywhere, git runs faster and its errors are shown, and a full guide (docs/header.md).
+
 ## [0.22.0] - 2026-12-14
 
 ### Changed
