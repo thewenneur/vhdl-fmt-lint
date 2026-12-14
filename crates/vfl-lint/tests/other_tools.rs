@@ -574,6 +574,26 @@ end architecture;
     assert!(findings(text, &["sema/standard-feature"]).is_empty());
 }
 
+/// The port map of a binding indication connects an output port: not a read.
+#[test]
+fn an_output_port_in_a_binding_port_map_is_not_read() {
+    let text = "entity leaf is port (a : in bit; q : out bit); end entity;
+architecture rtl of leaf is
+begin
+  q <= a;
+end architecture;
+entity test is port (a : in bit; q : out bit); end entity;
+architecture rtl of test is
+  component cell port (din : in bit; dout : out bit); end component;
+  for u1 : cell use entity work.leaf(rtl) port map (a => din, q => dout);
+begin
+  u1 : cell port map (din => a, dout => q);
+end architecture;
+";
+    let found = run(&[("test.vhd", text)], &only_93(&["sema/standard-feature"])).0;
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn mode_views() {
     let text = "package p is
@@ -1217,5 +1237,44 @@ end architecture;
     assert_eq!(
         count("when done => state <= idle; when spare => state <= idle;"),
         1
+    );
+}
+
+#[test]
+fn end_names() {
+    let text = "entity test is end entity tset;
+architecture rtl of test is
+  type rec is record a : bit; end record cer;
+  function f return bit is
+  begin
+    return '0';
+  end function g;
+begin
+  p1 : process
+  begin
+    l1 : for i in 0 to 1 loop
+      null;
+    end loop l2;
+    wait;
+  end process p2;
+  process
+  begin
+    wait;
+  end process p3;
+  b1 : block
+  begin
+  end block b1;
+end architecture rtl;
+";
+    assert_eq!(
+        findings(text, &["sema/end-name"]),
+        [
+            "test.vhd:1: sema/end-name: `tset` closes what `test` opens: the names must be the same",
+            "test.vhd:3: sema/end-name: `cer` closes what `rec` opens: the names must be the same",
+            "test.vhd:7: sema/end-name: `g` closes what `f` opens: the names must be the same",
+            "test.vhd:13: sema/end-name: `l2` closes what `l1` opens: the names must be the same",
+            "test.vhd:15: sema/end-name: `p2` closes what `p1` opens: the names must be the same",
+            "test.vhd:19: sema/end-name: `p3` closes a statement that has no label",
+        ]
     );
 }

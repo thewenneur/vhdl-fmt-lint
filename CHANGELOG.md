@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
+  name of the unit, component, subprogram, type or labelled statement it closes, as in
+  `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
+
+### Fixed
+
+- `sema/standard-feature` no longer reports an output port as read where the direction of
+  the actual is not known, as in the port map of a binding indication (`for u1 : c use
+  entity work.e port map (q => dout)`).
+
 ## [0.22.2] - 2026-12-14
 
 ### Changed
