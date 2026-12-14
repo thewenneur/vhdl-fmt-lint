@@ -563,3 +563,52 @@ end package body;
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// `to_bool(q) => s`: the conversion on a formal is a name of the place where
+/// the map is written, a function or a type.
+#[test]
+fn a_conversion_on_a_formal_resolves() {
+    let design = "\
+entity inner is
+  port (q : out integer; r : out integer);
+end entity;
+architecture a of inner is
+begin
+  q <= 1;
+  r <= 2;
+end architecture;
+entity top is
+end entity;
+architecture a of top is
+  type small is range 0 to 7;
+  function to_bool (v : integer) return boolean is
+  begin
+    return v /= 0;
+  end function;
+  signal s : boolean;
+  signal t : small;
+begin
+  u : entity work.inner port map (to_bool(q) => s, small(r) => t);
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.ends_with("unread-signal"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let kind = |text: &str| {
+        let at = design.rfind(text).unwrap();
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("to_bool(q)"), vfl_sema::DeclKind::Function);
+    assert_eq!(kind("small(r)"), vfl_sema::DeclKind::Type);
+}

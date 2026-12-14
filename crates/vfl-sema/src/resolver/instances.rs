@@ -325,7 +325,11 @@ impl<'a> Resolver<'a> {
             if let Some(inner) = inner
                 && let Some(id) = find(&identifier_key(inner.text()))
             {
-                self.record(token.text_range(), Targets::new(), Access::Other);
+                // The conversion is a function or a type of the place where the
+                // map is written.
+                if let Some(prefix) = formal.children().next() {
+                    self.name_expr(&prefix, Access::Read);
+                }
                 self.record(
                     inner.text_range(),
                     smallvec![Target::Decl(id)],

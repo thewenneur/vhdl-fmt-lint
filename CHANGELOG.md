@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A conversion on the formal of a port map (`to_bool(q) => s`, `small(r) => t`) resolves the
+  function or the type it names; the reference was recorded without a target.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added
