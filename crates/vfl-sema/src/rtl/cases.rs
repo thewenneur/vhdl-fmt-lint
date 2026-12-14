@@ -526,10 +526,23 @@ impl<'a> Checker<'a> {
                 };
                 (title, choices)
             }
-            None => (
-                "Add `when others => null;`".to_owned(),
-                vec!["others".to_owned()],
-            ),
+            None => {
+                let (inserted, reset) =
+                    crate::resets::others_alternative(node, text, indent, newline);
+                let title = if reset {
+                    "Add `when others` with the reset values"
+                } else {
+                    "Add `when others => null;`"
+                };
+                return Some(Fix {
+                    title: title.to_owned(),
+                    edits: vec![Edit {
+                        range: TextRange::empty(TextSize::from(start as u32)),
+                        text: inserted,
+                    }],
+                    safe: false,
+                });
+            }
         };
         let inserted: String = choices
             .iter()
