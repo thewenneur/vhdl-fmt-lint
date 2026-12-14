@@ -1815,10 +1815,13 @@ fn no_values(u: &Unit, out: &mut Vec<Diagnostic>) {
         if r.access == crate::decl::Access::Read
             && let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id))
             && let Some(what) = valueless(decl.kind)
-            // Not the prefix of an expanded name or of an attribute.
-            && !u.text[usize::from(r.range.end())..]
-                .trim_start()
-                .starts_with(['.', '\''])
+            // Not the prefix of an expanded name or of an attribute, nor the
+            // name of a record element in an aggregate (`(a => 1)` in an
+            // architecture `a`).
+            && {
+                let after = u.text[usize::from(r.range.end())..].trim_start();
+                !after.starts_with(['.', '\'']) && !after.starts_with("=>")
+            }
         {
             u.push(
                 out,

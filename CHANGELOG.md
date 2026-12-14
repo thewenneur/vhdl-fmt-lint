@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- `sema/no-value` no longer reports the name of a record element in an aggregate
+  (`(rtl => 1)`) when a unit or a label has the same name.
 - `sema/standard-feature` no longer reports an output port as read where the direction of
   the actual is not known, as in the port map of a binding indication (`for u1 : c use
   entity work.e port map (q => dout)`).

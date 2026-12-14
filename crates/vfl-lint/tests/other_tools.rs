@@ -1659,6 +1659,8 @@ fn units_and_labels_have_no_value() {
 architecture rtl of test is
   type t is range rtl to 3;
   signal s : integer;
+  type pair is record rtl, b : integer; end record;
+  signal r : pair;
   function f return integer is
   begin
     return rtl;
@@ -1676,6 +1678,7 @@ begin
   begin
     v := test;
     v := p.v;
+    r := (rtl => 1, b => 2);
     report p'path_name;
     wait;
   end process;
@@ -1685,9 +1688,9 @@ end architecture;
         findings(text, &["sema/no-value", "sema/constraint"]),
         [
             "test.vhd:3: sema/constraint: a bound of a range type is an integer or a real, not a unit or label",
-            "test.vhd:7: sema/no-value: `rtl` is an architecture: it has no value",
-            "test.vhd:15: sema/no-value: `b` is a label: it has no value",
-            "test.vhd:20: sema/no-value: `test` is an entity: it has no value",
+            "test.vhd:9: sema/no-value: `rtl` is an architecture: it has no value",
+            "test.vhd:17: sema/no-value: `b` is a label: it has no value",
+            "test.vhd:22: sema/no-value: `test` is an entity: it has no value",
         ]
     );
 }
