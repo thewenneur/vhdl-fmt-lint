@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
+  `vfl lint` does: `library altera_mf` and the other vendor libraries no longer get a
+  `sema/unknown-library` note there.
 - An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
   the process `proc`), `arch.s` and `ent.p` (a signal of the architecture, a port of its
   entity), `label.i` (the parameter of the loop or generate statement `label`). The suffix
