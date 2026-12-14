@@ -94,6 +94,71 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::CONFIGURATION) {
         configuration(u, out);
     }
+    if u.on(codes::END_NAME) {
+        end_names(u, out);
+    }
+}
+
+// ---- The name after `end` ------------------------------------------------------
+
+/// `end architecture rtl;`, `end process p;`, `end function f;`: the name that
+/// closes a construct is the one that opens it.
+fn end_names(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let designator = |k: SyntaxKind| matches!(k, IDENT | EXT_IDENT | STRING_LITERAL);
+    for node in u.node.descendants() {
+        let opening = match node.kind() {
+            ENTITY_DECL | ARCHITECTURE_BODY | PACKAGE_DECL | PACKAGE_BODY | CONFIGURATION_DECL
+            | CONTEXT_DECL | COMPONENT_DECL => crate::syntax::designator(&node),
+            SUBPROGRAM_BODY => node
+                .children()
+                .find(|c| matches!(c.kind(), FUNCTION_SPEC | PROCEDURE_SPEC))
+                .and_then(|spec| crate::syntax::designator(&spec)),
+            RECORD_TYPE_DEF | PROTECTED_TYPE_DEF | PROTECTED_TYPE_BODY | PHYSICAL_TYPE_DEF => {
+                node.parent().and_then(|p| crate::syntax::designator(&p))
+            }
+            PROCESS_STMT
+            | BLOCK_STMT
+            | FOR_GENERATE_STMT
+            | IF_GENERATE_STMT
+            | CASE_GENERATE_STMT
+            | LOOP_STMT
+            | IF_STMT
+            | CASE_STMT
+            | SEQUENTIAL_BLOCK_STMT => node
+                .children()
+                .find(|c| c.kind() == LABEL)
+                .and_then(|label| crate::syntax::designator(&label)),
+            _ => continue,
+        };
+        // The designator after the last `end` of the construct itself.
+        let mut closing = None;
+        for token in node.children_with_tokens().filter_map(|e| e.into_token()) {
+            match token.kind() {
+                END_KW => closing = None,
+                k if designator(k) => closing = closing.or(Some(token)),
+                _ => {}
+            }
+        }
+        let ended = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .any(|t| t.kind() == END_KW);
+        let Some(closing) = closing.filter(|_| ended) else {
+            continue;
+        };
+        let key = crate::syntax::designator_key(&closing);
+        let message = match &opening {
+            Some(name) if crate::syntax::designator_key(name) == key => continue,
+            Some(name) => format!(
+                "`{}` closes what `{}` opens: the names must be the same",
+                closing.text(),
+                name.text()
+            ),
+            None => format!("`{}` closes a statement that has no label", closing.text()),
+        };
+        u.push(out, codes::END_NAME, closing.text_range(), message);
+    }
 }
 
 // ---- E1: read-only targets ---------------------------------------------------

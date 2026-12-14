@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
+  name of the unit, component, subprogram, type or labelled statement it closes, as in
+  `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
+
 ### Fixed
 
 - The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
