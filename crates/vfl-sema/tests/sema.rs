@@ -563,3 +563,52 @@ end package body;
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// `proc.c`, `arch.q`, `label.i`: an expanded name whose prefix is a construct
+/// around the name resolves to what that construct declares.
+#[test]
+fn expanded_names_resolve() {
+    let design = "\
+entity e is
+  port (p : in bit);
+end entity;
+architecture a of e is
+  signal q : bit;
+begin
+  proc : process
+    variable c : character;
+  begin
+    proc.c := 'a';
+    a.q <= a.p;
+    l1 : for i in 0 to 3 loop
+      if l1.i = 2 then
+        null;
+      end if;
+    end loop;
+    wait;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis
+        .diagnostics()
+        .iter()
+        .filter(|d| !d.code.contains("unread") && !d.code.contains("unused"))
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let kind = |text: &str| {
+        let at = design.rfind(text).unwrap() + text.find('.').unwrap() + 1;
+        let found = analysis
+            .references()
+            .find(|(_, r)| usize::from(r.range.start()) == at);
+        let (_, r) = found.unwrap_or_else(|| panic!("no reference for `{text}`"));
+        let vfl_sema::Target::Decl(id) = r.targets[0] else {
+            panic!("`{text}` is not a declaration");
+        };
+        analysis.decl(id).unwrap().kind
+    };
+    assert_eq!(kind("proc.c"), vfl_sema::DeclKind::Variable);
+    assert_eq!(kind("a.q"), vfl_sema::DeclKind::Signal);
+    assert!(matches!(kind("a.p"), vfl_sema::DeclKind::Port { .. }));
+    assert_eq!(kind("l1.i"), vfl_sema::DeclKind::LoopParameter);
+}
