@@ -2965,7 +2965,7 @@
               ]
             },
             "sema/interface-object": {
-              "description": "A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.",
+              "description": "A port, generic or parameter has a class or a mode it cannot have, an attribute of it is read that cannot be, or a subprogram named by an operator symbol cannot be that operator.",
               "anyOf": [
                 {
                   "enum": [
@@ -3245,7 +3245,7 @@
               ]
             },
             "sema/misplaced-statement": {
-              "description": "A `return` is outside a subprogram, or an `exit` or `next` outside a loop.",
+              "description": "A `return` is outside a subprogram, an `exit` or `next` outside a loop, or a declaration or statement stands where the language allows none of its kind.",
               "anyOf": [
                 {
                   "enum": [

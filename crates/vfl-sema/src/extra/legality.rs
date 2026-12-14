@@ -37,6 +37,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
                 assignment_kind(u, node, out);
             }
         }
+        if misplaced {
+            misplaced_declarations(u, out);
+        }
         if misplaced || returns {
             for node in u.nodes(RETURN_STMT) {
                 return_statement(u, node, misplaced, returns, out);
@@ -386,6 +389,64 @@ fn return_statement(
             "`return` outside a function or procedure".into(),
         ),
         _ => {}
+    }
+}
+
+/// A declaration in a declarative part that allows none of its kind, and
+/// a statement an entity cannot hold.
+fn misplaced_declarations(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    for (region, place) in [
+        (ENTITY_DECL, "an entity"),
+        (ARCHITECTURE_BODY, "an architecture"),
+        (BLOCK_STMT, "a block"),
+        (GENERATE_BODY, "a generate statement"),
+        (PACKAGE_DECL, "a package"),
+        (PACKAGE_BODY, "a package body"),
+        (PROCESS_STMT, "a process"),
+        (SUBPROGRAM_BODY, "a subprogram"),
+    ] {
+        let sequential = matches!(region, PROCESS_STMT | SUBPROGRAM_BODY);
+        for node in u.nodes(region) {
+            for child in node.children() {
+                let has = |kind| child.children_with_tokens().any(|t| t.kind() == kind);
+                let message = match child.kind() {
+                    VARIABLE_DECL if sequential == has(SHARED_KW) => {
+                        if sequential {
+                            format!("a shared variable cannot be declared in {place}")
+                        } else {
+                            format!("a variable declared in {place} must be `shared`")
+                        }
+                    }
+                    SIGNAL_DECL if sequential || region == PACKAGE_BODY => {
+                        format!("a signal cannot be declared in {place}")
+                    }
+                    COMPONENT_DECL
+                        if sequential || matches!(region, ENTITY_DECL | PACKAGE_BODY) =>
+                    {
+                        format!("a component cannot be declared in {place}")
+                    }
+                    CONSTANT_DECL if region != PACKAGE_DECL && !has(COLON_EQ) => {
+                        "a constant without value is declared in a package".to_owned()
+                    }
+                    SIGNAL_ASSIGN_STMT
+                    | SELECTED_ASSIGN_STMT
+                    | COMPONENT_INSTANTIATION_STMT
+                    | BLOCK_STMT
+                    | FOR_GENERATE_STMT
+                    | IF_GENERATE_STMT
+                    | CASE_GENERATE_STMT
+                        if region == ENTITY_DECL =>
+                    {
+                        "an entity holds only assertions, passive procedure calls and \
+                         passive processes"
+                            .to_owned()
+                    }
+                    _ => continue,
+                };
+                u.push(out, codes::MISPLACED_STATEMENT, trimmed(&child), message);
+            }
+        }
     }
 }
 
@@ -1560,6 +1621,8 @@ fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
                     .is_some_and(|p| p.kind == DeclKind::Function);
                 if mode == Mode::Linkage {
                     Some("a parameter cannot be of mode `linkage`".to_string())
+                } else if mode == Mode::Buffer {
+                    Some("a parameter cannot be of mode `buffer`".to_string())
                 } else if function
                     && !matches!(mode, Mode::In | Mode::View)
                     && u.standard < vfl_syntax::Standard::Vhdl2019
@@ -1573,9 +1636,30 @@ fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
                     && interface_decl(u, decl).is_some_and(|n| has(&n, &[CONSTANT_KW]).is_some())
                 {
                     Some("a constant parameter is of mode `in`".to_string())
+                } else if function
+                    && u.standard < vfl_syntax::Standard::Vhdl2019
+                    && decl.subtype.is_some_and(|t| plain(u, t, 0))
+                    && {
+                        // The text from the `(` or `;` before the name: no
+                        // search of the tree for each parameter.
+                        let before = &u.text[..usize::from(decl.range.start())];
+                        let from = before.rfind(['(', ';']).map_or(0, |i| i + 1);
+                        before[from..]
+                            .trim_start()
+                            .get(..8)
+                            .is_some_and(|w| w.eq_ignore_ascii_case("variable"))
+                    }
+                {
+                    Some("a function parameter is a constant, a signal or a file".to_string())
                 } else {
                     None
                 }
+            }
+            DeclKind::Procedure if decl.name.starts_with('"') => {
+                Some("a procedure is named by an identifier, not an operator symbol".to_string())
+            }
+            DeclKind::Function if decl.name.starts_with('"') => {
+                operator(u, &decl.name, decl.params.as_ref().map_or(0, |p| p.len()))
             }
             _ => None,
         };
@@ -1635,6 +1719,33 @@ fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
             format!("`{}'{attribute}`: `{0}` {problem}", decl.spelling),
         );
     }
+}
+
+/// What is wrong with a function named by the string `name` that has
+/// `count` parameters.
+fn operator(u: &Unit, name: &str, count: usize) -> Option<String> {
+    let symbol = name.trim_matches('"').to_ascii_lowercase();
+    let later = u.standard >= vfl_syntax::Standard::Vhdl2008;
+    let counts: &[usize] = match symbol.as_str() {
+        "abs" | "not" | "??" => &[1],
+        "+" | "-" => &[1, 2],
+        // Reduction operators have one operand.
+        "and" | "or" | "nand" | "nor" | "xor" | "xnor" if later => &[1, 2],
+        "and" | "or" | "nand" | "nor" | "xor" | "xnor" | "=" | "/=" | "<" | "<=" | ">" | ">="
+        | "sll" | "srl" | "sla" | "sra" | "rol" | "ror" | "&" | "*" | "/" | "mod" | "rem"
+        | "**" | "?=" | "?/=" | "?<" | "?<=" | "?>" | "?>=" => &[2],
+        _ => return Some("this string is not an operator symbol".to_string()),
+    };
+    (!counts.contains(&count)).then(|| {
+        format!(
+            "this operator has {}, not {count}",
+            match counts {
+                [1] => "one parameter",
+                [2] => "two parameters",
+                _ => "one or two parameters",
+            }
+        )
+    })
 }
 
 /// A type mark as written.
