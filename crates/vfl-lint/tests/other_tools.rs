@@ -1603,3 +1603,42 @@ end package;
         ]
     );
 }
+
+#[test]
+fn units_and_labels_have_no_value() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type t is range rtl to 3;
+  signal s : integer;
+  function f return integer is
+  begin
+    return rtl;
+  end function;
+begin
+  b : block
+    signal x : integer;
+  begin
+    x <= 1;
+  end block;
+  s <= b;
+  s <= b.x + 1;
+  p : process
+    variable v : integer;
+  begin
+    v := test;
+    v := p.v;
+    report p'path_name;
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/no-value", "sema/constraint"]),
+        [
+            "test.vhd:3: sema/constraint: a bound of a range type is an integer or a real, not a unit or label",
+            "test.vhd:7: sema/no-value: `rtl` is an architecture: it has no value",
+            "test.vhd:15: sema/no-value: `b` is a label: it has no value",
+            "test.vhd:20: sema/no-value: `test` is an entity: it has no value",
+        ]
+    );
+}

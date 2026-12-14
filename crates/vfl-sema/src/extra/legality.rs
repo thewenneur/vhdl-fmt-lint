@@ -112,6 +112,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::TYPE_USE) {
         type_use(u, out);
     }
+    if u.on(codes::NO_VALUE) {
+        no_values(u, out);
+    }
     if u.on(codes::INTERFACE_OBJECT) {
         interface_objects(u, out);
     }
@@ -1660,6 +1663,40 @@ fn plain(u: &Unit, mark: DeclId, depth: u8) -> bool {
     }
 }
 
+/// What `kind` is when it has no value: a unit or a label.
+fn valueless(kind: DeclKind) -> Option<&'static str> {
+    Some(match kind {
+        DeclKind::Label => "a label",
+        DeclKind::Architecture => "an architecture",
+        DeclKind::Entity => "an entity",
+        DeclKind::Package => "a package",
+        DeclKind::Configuration => "a configuration",
+        DeclKind::Component => "a component",
+        _ => return None,
+    })
+}
+
+/// A unit or a label read as a value.
+fn no_values(u: &Unit, out: &mut Vec<Diagnostic>) {
+    for r in u.refs {
+        if r.access == crate::decl::Access::Read
+            && let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id))
+            && let Some(what) = valueless(decl.kind)
+            // Not the prefix of an expanded name or of an attribute.
+            && !u.text[usize::from(r.range.end())..]
+                .trim_start()
+                .starts_with(['.', '\''])
+        {
+            u.push(
+                out,
+                codes::NO_VALUE,
+                r.range,
+                format!("`{}` is {what}: it has no value", decl.spelling),
+            );
+        }
+    }
+}
+
 fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
     use SyntaxKind::*;
     let has = |node: &SyntaxNode, kinds: &[SyntaxKind]| {
@@ -1845,6 +1882,7 @@ fn bound_kind(u: &Unit, bound: &SyntaxNode) -> Option<&'static str> {
             let (_, decl) = u.named(bound)?;
             match decl.kind {
                 DeclKind::Type | DeclKind::Subtype => Some("type"),
+                kind if valueless(kind).is_some() => Some("unit or label"),
                 DeclKind::EnumLiteral => Some("enumeration"),
                 DeclKind::Constant => {
                     let base = u.analysis.base_type(decl.subtype?)?;

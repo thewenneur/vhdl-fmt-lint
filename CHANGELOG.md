@@ -4,6 +4,9 @@
 
 ### Added
 
+- [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
+  is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
+  compiler refuses such code. `sema/constraint` reports one as the bound of a type too.
 - [`sema/end-name`](docs/lints.md#semaend-name) (error): the name after `end` is not the
   name of the unit, component, subprogram, type or labelled statement it closes, as in
   `end architecture rtl;` for an architecture named `behav`. A compiler refuses such code.
