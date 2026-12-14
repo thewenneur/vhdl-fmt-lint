@@ -34,7 +34,7 @@ use crate::rtl::static_int;
 use crate::syntax::is_designator;
 
 mod fixture;
-mod hazards;
+pub(crate) mod hazards;
 mod widths;
 
 pub use hazards::{Device, HazardChecks, Timing, WaitTimeout, glob, glob_matches};
