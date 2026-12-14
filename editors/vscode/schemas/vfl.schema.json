@@ -2852,6 +2852,34 @@
                 }
               ]
             },
+            "sema/conformance": {
+              "description": "A subprogram body does not repeat the specification of its declaration, or the full declaration of a deferred constant its subtype.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/conflicting-use": {
               "description": "Two use clauses make the same name visible from two packages, so neither is.",
               "anyOf": [
@@ -3245,7 +3273,7 @@
               ]
             },
             "sema/missing-body": {
-              "description": "A package declares a subprogram, a deferred constant or a protected type that no package body completes.",
+              "description": "A package declares a subprogram, a deferred constant or a protected type that no package body completes, or a subprogram declared elsewhere has no body beside it.",
               "anyOf": [
                 {
                   "enum": [

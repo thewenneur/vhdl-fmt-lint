@@ -23,6 +23,16 @@
 - [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
   association after a named one, an association after `others`, `others` beside another
   choice, and a choice written twice. A compiler refuses such code.
+- [`sema/conformance`](docs/lints.md#semaconformance) (error): a subprogram body that does
+  not repeat the specification of its declaration (`x, y : integer` against `x : integer;
+  y : integer`, a mode added or left out), and the full declaration of a deferred constant
+  with another subtype. A compiler refuses such code.
+
+### Changed
+
+- [`sema/missing-body`](docs/lints.md#semamissing-body) also reports a subprogram declared
+  in an entity, an architecture, a package body, a process or another subprogram that has
+  no body in the same declarative part.
 
 ### Fixed
 

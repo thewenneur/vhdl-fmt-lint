@@ -92,6 +92,10 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
     if u.on(codes::MISSING_BODY) {
         missing_bodies(u, out);
+        local_bodies(u, out);
+    }
+    if u.on(codes::CONFORMANCE) {
+        conformance(u, out);
     }
     if u.on(codes::TYPE_USE) {
         type_use(u, out);
@@ -993,6 +997,191 @@ fn missing_bodies(u: &Unit, out: &mut Vec<Diagnostic>) {
             _ => format!("protected type `{}` has no body", decl.spelling),
         };
         u.push(out, codes::MISSING_BODY, decl.range, message);
+    }
+}
+
+/// The specification of a subprogram declaration or body.
+fn subprogram_spec(node: &SyntaxNode) -> Option<SyntaxNode> {
+    node.children().find(|c| {
+        matches!(
+            c.kind(),
+            SyntaxKind::FUNCTION_SPEC | SyntaxKind::PROCEDURE_SPEC
+        )
+    })
+}
+
+/// The subprograms that `region` declares itself, by name: the specifications
+/// of the declarations, and those of the bodies.
+type Specs = FxHashMap<String, Vec<SyntaxNode>>;
+fn specs_of(region: &SyntaxNode) -> (Specs, Specs) {
+    let (mut declared, mut bodies) = (Specs::default(), Specs::default());
+    for child in region.children() {
+        let into = match child.kind() {
+            SyntaxKind::SUBPROGRAM_DECL => &mut declared,
+            SyntaxKind::SUBPROGRAM_BODY => &mut bodies,
+            _ => continue,
+        };
+        if let Some(spec) = subprogram_spec(&child)
+            && let Some(name) = crate::syntax::designator(&spec)
+        {
+            let key = crate::syntax::designator_key(&name);
+            into.entry(key).or_default().push(spec);
+        }
+    }
+    (declared, bodies)
+}
+
+/// A subprogram declared outside a package declaration has its body in the
+/// same declarative part.
+fn local_bodies(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    for region in u.node.descendants().filter(|n| {
+        matches!(
+            n.kind(),
+            ENTITY_DECL
+                | ARCHITECTURE_BODY
+                | PACKAGE_BODY
+                | PROCESS_STMT
+                | BLOCK_STMT
+                | GENERATE_BODY
+                | SUBPROGRAM_BODY
+                | PROTECTED_TYPE_BODY
+        )
+    }) {
+        let (declared, bodies) = specs_of(&region);
+        if declared.is_empty() {
+            continue;
+        }
+        // Subprograms given by a `foreign` attribute have no VHDL body.
+        let foreign = region.children().any(|n| {
+            n.kind() == ATTRIBUTE_SPEC
+                && n.text()
+                    .to_string()
+                    .to_ascii_lowercase()
+                    .contains("foreign")
+        });
+        for (name, specs) in &declared {
+            if foreign || bodies.contains_key(name) {
+                continue;
+            }
+            for spec in specs {
+                let Some(token) = crate::syntax::designator(spec) else {
+                    continue;
+                };
+                let message = format!("`{}` is declared but has no body here", token.text());
+                u.push(out, codes::MISSING_BODY, token.text_range(), message);
+            }
+        }
+    }
+}
+
+/// The text of a specification or subtype as its lexical elements, for a
+/// comparison: without comments, spaces or case.
+// shortcut: a string or an extended identifier loses its spaces and its case
+// too; compare tokens if two specifications ever differ only there.
+fn lexical(node: &SyntaxNode) -> String {
+    let text = node.text().to_string();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let code = line.find("--").map_or(line, |at| &line[..at]);
+        out.extend(code.chars().filter(|c| !c.is_whitespace()));
+    }
+    out.to_ascii_lowercase()
+}
+
+/// A subprogram body repeats the specification of its declaration, and the
+/// full declaration of a deferred constant its subtype, element for element.
+fn conformance(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let report = |out: &mut Vec<Diagnostic>, body: &SyntaxNode, what: &str| {
+        let Some(token) = crate::syntax::designator(body) else {
+            return;
+        };
+        let message = format!(
+            "the {what} of `{}` is not written as in its declaration",
+            token.text()
+        );
+        u.push(out, codes::CONFORMANCE, token.text_range(), message);
+    };
+    let compare = |out: &mut Vec<Diagnostic>, declared: &Specs, bodies: &Specs| {
+        for (name, specs) in declared {
+            // Overloads are told apart by their parameters: not compared.
+            if let ([spec], Some([body])) = (specs.as_slice(), bodies.get(name).map(Vec::as_slice))
+                && lexical(spec) != lexical(body)
+            {
+                report(out, body, "specification");
+            }
+        }
+    };
+    for region in u.node.descendants().filter(|n| {
+        matches!(
+            n.kind(),
+            ENTITY_DECL
+                | ARCHITECTURE_BODY
+                | PACKAGE_BODY
+                | PROCESS_STMT
+                | BLOCK_STMT
+                | GENERATE_BODY
+                | SUBPROGRAM_BODY
+                | PROTECTED_TYPE_BODY
+        )
+    }) {
+        let (declared, bodies) = specs_of(&region);
+        compare(out, &declared, &bodies);
+    }
+    // A package body against its package.
+    let info = &u.analysis.units()[u.unit as usize];
+    if info.kind != DeclKind::PackageBody {
+        return;
+    }
+    let named = |p: &&crate::analysis::UnitInfo| {
+        p.kind == DeclKind::Package
+            && Some(p.name.as_str()) == info.primary.as_deref()
+            && p.library == info.library
+    };
+    // A project may hold several packages of one name (alternatives chosen at
+    // compile time): the one of the file of the body, or the only one.
+    let mut packages = u.analysis.units().iter().filter(named);
+    let package = (u.analysis.units().iter())
+        .find(|p| named(p) && p.file == info.file)
+        .or_else(|| packages.next().filter(|_| packages.next().is_none()));
+    let package = package.and_then(|p| {
+        let root = u.analysis.files().get(p.file as usize)?.syntax();
+        let unit = root
+            .children()
+            .filter(|n| n.kind() == DESIGN_UNIT)
+            .nth(p.index)?;
+        unit.children().find(|n| n.kind() == PACKAGE_DECL)
+    });
+    let body = u.node.descendants().find(|n| n.kind() == PACKAGE_BODY);
+    let (Some(package), Some(body)) = (package, body) else {
+        return;
+    };
+    compare(out, &specs_of(&package).0, &specs_of(&body).1);
+    // Deferred constants: the subtype of the full declaration.
+    let constants = |region: &SyntaxNode| -> FxHashMap<String, SyntaxNode> {
+        let mut found = FxHashMap::default();
+        for decl in region.children().filter(|n| n.kind() == CONSTANT_DECL) {
+            let names = decl.children().find(|n| n.kind() == IDENT_LIST);
+            for name in names.iter().flat_map(crate::syntax::idents) {
+                found.insert(vfl_syntax::identifier_key(name.text()), decl.clone());
+            }
+        }
+        found
+    };
+    let subtype = |decl: &SyntaxNode| decl.children().find(|n| n.kind() == SUBTYPE_INDICATION);
+    let full = constants(&body);
+    for (name, deferred) in constants(&package) {
+        if deferred.has_child(|k| k == COLON_EQ) {
+            continue;
+        }
+        if let Some(decl) = full.get(&name)
+            && let (Some(a), Some(b)) = (subtype(&deferred), subtype(decl))
+            && lexical(&a) != lexical(&b)
+            && let Some(names) = decl.children().find(|n| n.kind() == IDENT_LIST)
+        {
+            report(out, &names, "subtype");
+        }
     }
 }
 
