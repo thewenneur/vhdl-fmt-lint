@@ -145,6 +145,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/end-name`](#semaend-name) | error | error |  |
+| [`sema/no-value`](#semano-value) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -1506,6 +1507,12 @@ architecture named `behav`, `end process p2;` for the process `p1`, `end functio
 the function `f`. A name after the `end` of a statement without a label is reported too.
 Units, components, subprograms, record, protected and physical types and labelled
 statements are checked. A compiler refuses such code.
+
+### `sema/no-value`
+
+A unit or a label is used where a value is expected.
+
+An entity, an architecture, a package, a configuration, a component or the label of a statement has no value: `x <= rtl;` for an architecture `rtl`, `return p1;` for a process `p1`. The prefix of an expanded name (`p1.v`) or of an attribute (`p1'path_name`) is not reported. A compiler refuses such code.
 
 ### `sema/gated-clock`
 

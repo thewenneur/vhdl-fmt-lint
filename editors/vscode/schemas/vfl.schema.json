@@ -3076,6 +3076,34 @@
                 }
               ]
             },
+            "sema/no-value": {
+              "description": "A unit or a label is used where a value is expected.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/gated-clock": {
               "description": "A clock is made by logic (a gated or derived clock).",
               "anyOf": [
