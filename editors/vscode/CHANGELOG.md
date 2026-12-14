@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
+### Changed
+
+- Ships vfl 0.22.0: configuration declarations resolved (go to definition, references and rename in binding maps), protected type bodies type checked, and `vfl order --top` follows components declared in another library's package.
+
 ## [0.21.3] - 2026-12-11
 
 ### Changed
