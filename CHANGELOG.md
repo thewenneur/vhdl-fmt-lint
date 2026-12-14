@@ -4,11 +4,11 @@
 
 ### Added
 
-- `sema/interface-object`: a port declared `constant` or `variable`, a generic declared
-  `signal` or with a mode other than `in`, a function parameter of a mode other than `in`
-  (before VHDL-2019), a parameter of mode `linkage`, and `'stable`, `'quiet`, `'delayed` or
-  `'transaction` read on a signal parameter, on a `linkage` port or (before VHDL-2008) on an
-  output port are reported.
+### Fixed
+
+- `sema/standard-feature` no longer reports an output port as read where the direction of
+  the actual is not known, as in the port map of a binding indication (`for u1 : c use
+  entity work.e port map (q => dout)`).
 
 ## [0.22.2] - 2026-12-14
 

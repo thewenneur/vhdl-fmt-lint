@@ -142,6 +142,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/interface-object`](#semainterface-object) | error | error |  |
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
 | [`sema/default-association`](#semadefault-association) | off | info |  |
+| [`sema/end-name`](#semaend-name) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -1481,6 +1482,14 @@ Compilers that read the file in order reject it.
 An input port is left to its default value in an instantiation. `info` in `strict`.
 
 An input with a default value that is not associated, or associated with `open`, silently takes the default.
+
+### `sema/end-name`
+
+The name after `end` is not the name of what it closes: `end architecture rtl;` for an
+architecture named `behav`, `end process p2;` for the process `p1`, `end function g;` for
+the function `f`. A name after the `end` of a statement without a label is reported too.
+Units, components, subprograms, record, protected and physical types and labelled
+statements are checked. A compiler refuses such code.
 
 ### `sema/gated-clock`
 

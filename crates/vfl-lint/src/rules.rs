@@ -1006,6 +1006,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::END_NAME,
+        "The name after `end` is not the name of the unit, subprogram, type or labelled statement it closes.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::GATED_CLOCK,
         "A clock is made by logic (a gated or derived clock).",
         Warn,
