@@ -1444,6 +1444,8 @@ twice (`(2 => a, 2 => b)`, compared as written).
 
 An attribute specification names an item of another class, or is not where the item is declared.
 
+Also reported: an attribute that is not declared, a numeric literal that is not of the attribute's type (`1.2` for an `integer` attribute), the attribute of a design unit specified outside the declarative part of that unit, and a specification after one of the same attribute and class for `others` or `all`.
+
 ### `sema/circular-dependency`
 
 Packages depend on each other in a cycle.
