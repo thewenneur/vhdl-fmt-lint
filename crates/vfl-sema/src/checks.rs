@@ -34,6 +34,61 @@ fn usage_of<'r>(
     usage
 }
 
+/// The names `results` report as not declared, lower case, with where.
+/// An undefined name comes before an unused one: it is often a typo of a
+/// declared object, or one being typed, which then only looks unused.
+fn unresolved<'a>(
+    ctx: &Ctx,
+    results: impl Iterator<Item = &'a UnitResult>,
+) -> Vec<(u32, TextRange, String)> {
+    let mut names = Vec::new();
+    for result in results {
+        for d in result.diagnostics.iter() {
+            if d.code == codes::UNRESOLVED_NAME {
+                let text = &ctx.files[d.file as usize].text;
+                let name = text[d.range].to_ascii_lowercase();
+                names.push((d.file, d.range, name));
+            }
+        }
+    }
+    names
+}
+
+/// Whether one of the `unresolved` names may be `decl`: it is in the
+/// declaration (an undefined type), or spelled close to its name.
+fn may_mean(unresolved: &[(u32, TextRange, String)], decl: &Decl) -> bool {
+    unresolved.iter().any(|(file, range, name)| {
+        *file == decl.file && decl.full_range.contains_range(*range) || similar(name, &decl.name)
+    })
+}
+
+/// Equal, one the start of the other (being typed), or a typo: one edit
+/// apart for each three letters, at most two.
+fn similar(a: &str, b: &str) -> bool {
+    if a.starts_with(b) || b.starts_with(a) {
+        return true;
+    }
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let allowed = (a.len().max(b.len()) / 3).min(2);
+    if a.len().abs_diff(b.len()) > allowed {
+        return false;
+    }
+    // Levenshtein distance, one row at a time.
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, &ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let next = (diagonal + usize::from(ca != cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            diagonal = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()] <= allowed
+}
+
 /// Checks within one unit, run right after it is resolved.
 pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> UnitResult {
     let info = &ctx.units[unit as usize];
@@ -41,6 +96,7 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
         return result;
     }
     let usage = usage_of(result.refs.iter());
+    let unresolved = unresolved(ctx, std::iter::once(&result));
     // Declarations directly in an entity or package are visible elsewhere;
     // only report the ones nothing outside the unit can see.
     let exported_parent = matches!(info.kind, DeclKind::Entity | DeclKind::Package);
@@ -83,6 +139,9 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
             ),
             _ => continue,
         };
+        if !unresolved.is_empty() && may_mean(&unresolved, decl) {
+            continue;
+        }
         let fix = matches!(
             code,
             codes::UNUSED_SIGNAL | codes::UNUSED_VARIABLE | codes::UNUSED_CONSTANT
@@ -335,9 +394,14 @@ fn unit_project_checks(
             .unwrap_or_default(),
         _ => Vec::new(),
     };
+    let unresolved = unresolved(
+        ctx,
+        std::iter::once(result).chain(related.iter().filter_map(|&u| ctx.result(u))),
+    );
 
-    // Unused use clauses.
-    if unit.kind != DeclKind::Context && !result.use_items.is_empty() {
+    // Unused use clauses; not while a name is undefined, which may be meant
+    // to come from one of them.
+    if unit.kind != DeclKind::Context && !result.use_items.is_empty() && unresolved.is_empty() {
         let mut used: FxHashSet<u32> = FxHashSet::default();
         for &u in std::iter::once(&id).chain(&related) {
             if let Some(r) = ctx.result(u) {
@@ -419,6 +483,9 @@ fn unit_project_checks(
                 ),
                 _ => continue,
             };
+            if !unresolved.is_empty() && may_mean(&unresolved, decl) {
+                continue;
+            }
             diags.push((
                 false,
                 Diagnostic {
