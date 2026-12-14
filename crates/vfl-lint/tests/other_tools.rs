@@ -1526,6 +1526,43 @@ end architecture;
 }
 
 #[test]
+fn modes_of_ports_connected_in_an_instantiation() {
+    let text = "entity sub is
+  port (i : in bit; o : out bit; io : inout bit; b : buffer bit; v : out bit_vector(0 to 3));
+end entity;
+entity test is
+  port (pi : in bit; po, po2 : out bit; pio : inout bit; pb : buffer bit; n : in integer;
+        pv : out bit_vector(0 to 3));
+end entity;
+architecture rtl of test is
+  component sub is
+    port (i : in bit; o : out bit; io : inout bit; b : buffer bit; v : out bit_vector(0 to 3));
+  end component;
+  signal arr : bit_vector(0 to 3);
+  for all : sub use entity work.sub port map (i, o, io, b, v);
+begin
+  ok : sub port map (i => pi, o => po, io => pio, b => pb, v => pv);
+  index : sub port map (i => pio, o => arr(n), io => pio, b => pb, v => open);
+  u1 : sub port map (i => pi, o => pi, io => pi, b => pi, v => open);
+  u2 : sub port map (pi, po, po, po2, open);
+end architecture;
+";
+    let rules = ["sema/read-only-target", "sema/standard-feature"];
+    assert_eq!(
+        run(&[("test.vhd", text)], &only_93(&rules)).0,
+        [
+            "test.vhd:17: sema/read-only-target: `pi` is an input port and cannot be connected to a port that is written",
+            "test.vhd:17: sema/read-only-target: `pi` is an input port and cannot be connected to a port that is written",
+            "test.vhd:17: sema/read-only-target: `pi` is an input port and cannot be connected to a port that is written",
+            "test.vhd:18: sema/standard-feature: `po` is an output port: connecting it to an `inout` or `buffer` port requires VHDL-2008",
+            "test.vhd:18: sema/standard-feature: `po2` is an output port: connecting it to an `inout` or `buffer` port requires VHDL-2008",
+        ]
+    );
+    // VHDL-2008 allows an output there.
+    assert_eq!(findings(text, &rules).len(), 3);
+}
+
+#[test]
 fn bounds_of_type_definitions() {
     let text = "\
 package p is
