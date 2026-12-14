@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- An expanded name whose prefix is a construct around it resolves: `proc.v` (a variable of
+  the process `proc`), `arch.s` and `ent.p` (a signal of the architecture, a port of its
+  entity), `label.i` (the parameter of the loop or generate statement `label`). The suffix
+  had no reference.
+- A conversion on the formal of a call (`get(to_real(p) => x)`) resolves the function or
+  the type it names; the formal side of an association was not looked at.
+- A disconnection specification (`disconnect s : t after 5 ns;`) resolves the signals, the
+  type and the time it names; it was skipped, so they had no reference.
+
 ## [0.22.1] - 2026-12-14
 
 ### Added
