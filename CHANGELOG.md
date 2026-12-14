@@ -13,6 +13,8 @@
 
 ### Fixed
 
+- A conversion on the formal of a port map (`to_bool(q) => s`, `small(r) => t`) resolves the
+  function or the type it names; the reference was recorded without a target.
 - File headers: `{created}` of a file without commits is its creation date on disk, not the
   day the header is inserted.
 - File headers: changing `date_format` rewrites the dates a file without commits kept.

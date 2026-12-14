@@ -10,7 +10,7 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ### Changed
 
-- Ships vfl 0.22.1: file headers get a `{project}` field, `{created}` is the file's creation (first commit, or creation date on disk), a new `date_format` applies everywhere, git runs faster and its errors are shown, and a full guide (docs/header.md).
+- Ships vfl 0.22.1: file headers get a `{project}` field, `{created}` is the file's creation (first commit, or creation date on disk), a new `date_format` applies everywhere, git runs faster and its errors are shown, and a full guide (docs/header.md); a conversion on the formal of a port map resolves the function or type it names.
 
 ## [0.22.0] - 2026-12-14
 
