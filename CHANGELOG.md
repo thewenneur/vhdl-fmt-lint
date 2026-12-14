@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A conversion on the formal of a call (`get(to_real(p) => x)`) resolves the function or
+  the type it names; the formal side of an association was not looked at.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added

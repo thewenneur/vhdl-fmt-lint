@@ -563,3 +563,50 @@ end package body;
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn a_conversion_on_a_formal_of_a_call_resolves() {
+    let design = "\
+entity top is
+end entity;
+architecture a of top is
+  function to_real (v : integer) return real is
+  begin
+    return real(v);
+  end function;
+  procedure get (p : out integer) is
+  begin
+    p := 3;
+  end procedure;
+begin
+  process
+    variable x : real;
+    type pair is array (1 to 2) of integer;
+    variable y : pair;
+    procedure both (q : out pair) is
+    begin
+      q := (1, 2);
+    end procedure;
+  begin
+    get(to_real(p) => x);
+    both(q(1) => y(2), q(2) => y(1));
+    wait;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("design.vhd", "work", design)]);
+    let errors: Vec<_> = analysis.diagnostics().iter().collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let at = design.rfind("to_real(p)").unwrap();
+    let found = analysis
+        .references()
+        .find(|(_, r)| usize::from(r.range.start()) == at);
+    let (_, r) = found.expect("no reference for the conversion");
+    let vfl_sema::Target::Decl(id) = r.targets[0] else {
+        panic!("the conversion is not a declaration");
+    };
+    assert_eq!(
+        analysis.decl(id).unwrap().kind,
+        vfl_sema::DeclKind::Function
+    );
+}

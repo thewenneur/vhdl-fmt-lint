@@ -193,6 +193,17 @@ impl<'a> Resolver<'a> {
                     rowan::NodeOrToken::Token(t) if t.kind() == SyntaxKind::ARROW => {
                         past_arrow = true;
                     }
+                    // `to_real(p) => a`: the name of the conversion on a formal. What
+                    // it is applied to is a parameter, known once the call is.
+                    rowan::NodeOrToken::Node(n)
+                        if !past_arrow && n.kind() == SyntaxKind::CALL_EXPR =>
+                    {
+                        if let Some(prefix) = n.children().next() {
+                            self.soft += 1;
+                            self.name_expr(&prefix, Access::Other);
+                            self.soft -= 1;
+                        }
+                    }
                     rowan::NodeOrToken::Node(n) if past_arrow => {
                         if self.in_subtype > 0 && n.kind() == SyntaxKind::CALL_EXPR {
                             // A record element constraint: `rec_t(field(7 downto 0))`.
