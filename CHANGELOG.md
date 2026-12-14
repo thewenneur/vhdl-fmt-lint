@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- An undefined name comes before an unused one: an object an undefined name may mean
+  (a typo such as `data_rg` for `data_reg`, a name still being typed, or an object whose
+  type is undefined) is no longer reported as unused, unread or undriven, and use clauses
+  are not reported unused while a name of the unit is undefined.
 - The editors (VS Code, Notepad++, Zed) load the bundled vendor declarations as
   `vfl lint` does: `library altera_mf` and the other vendor libraries no longer get a
   `sema/unknown-library` note there.

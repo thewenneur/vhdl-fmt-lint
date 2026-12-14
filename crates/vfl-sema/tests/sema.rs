@@ -835,3 +835,50 @@ end architecture;
         vfl_sema::DeclKind::Generic { .. }
     ));
 }
+
+#[test]
+fn an_undefined_name_comes_before_unused() {
+    let text = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity e is
+  port (clk : in std_logic; q : out std_logic);
+end entity;
+architecture rtl of e is
+  signal data_reg : std_logic;
+  signal s2 : undefined_t;
+  signal spare : std_logic;
+begin
+  process (clk) is
+  begin
+    if rising_edge(clk) then
+      data_rg <= '1';
+      q <= data_rg;
+    end if;
+  end process;
+end architecture;
+";
+    let analysis = Analysis::new(vec![input("e.vhd", "work", text)]);
+    let found: Vec<_> = (analysis.diagnostics().iter())
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect();
+    // `data_reg` (typo `data_rg`) and `s2` (undefined type) are not unused;
+    // `spare` resembles no undefined name, so it still is.
+    assert!(
+        found
+            .iter()
+            .all(|d| !d.contains("data_reg") && !d.contains("`s2`")),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().any(|d| d.contains("`spare` is never used")),
+        "{found:#?}"
+    );
+    assert_eq!(
+        found
+            .iter()
+            .filter(|d| d.starts_with("sema/unresolved-name"))
+            .count(),
+        3
+    );
+}
