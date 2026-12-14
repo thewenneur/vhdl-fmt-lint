@@ -8,7 +8,7 @@ use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange};
 use super::{Enabled, Unit, extra_codes as codes, token, trimmed};
 
 use crate::analysis::Analysis;
-use crate::decl::{Decl, DeclId, DeclKind, FileId, Mode, Target};
+use crate::decl::{Access, Decl, DeclId, DeclKind, FileId, Mode, Target};
 use crate::diagnostic::{Diagnostic, Edit, Fix};
 
 pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
@@ -17,6 +17,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
     if u.on(codes::STANDARD_FEATURE) && u.standard < vfl_syntax::Standard::Vhdl2008 {
         output_reads(u, out);
+    }
+    if u.on(codes::READ_ONLY_TARGET) || u.on(codes::STANDARD_FEATURE) {
+        port_actuals(u, out);
     }
     let kind = u.on(codes::ASSIGNMENT_KIND);
     let misplaced = u.on(codes::MISPLACED_STATEMENT);
@@ -240,6 +243,62 @@ fn read_only_targets(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// A port of the unit as the actual of an instance's port whose mode it
+/// cannot serve: an input for a port that is written, and before
+/// VHDL-2008 an output for an `inout` or `buffer` port.
+fn port_actuals(u: &Unit, out: &mut Vec<Diagnostic>) {
+    let earlier = u.standard < vfl_syntax::Standard::Vhdl2008;
+    for map in u.nodes(SyntaxKind::PORT_MAP_ASPECT) {
+        // Not the port map of a binding indication, whose actuals are the
+        // ports of a component.
+        if map.parent().map(|p| p.kind()) != Some(SyntaxKind::COMPONENT_INSTANTIATION_STMT) {
+            continue;
+        }
+        for r in u.refs_in(map.text_range()) {
+            if !matches!(r.access, Access::Write | Access::ReadWrite) {
+                continue;
+            }
+            let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
+                continue;
+            };
+            let (code, message) = match decl.kind {
+                DeclKind::Port { mode: Mode::In, .. } => (
+                    codes::READ_ONLY_TARGET,
+                    "is an input port and cannot be connected to a port that is written",
+                ),
+                DeclKind::Port {
+                    mode: Mode::Out, ..
+                } if earlier && r.access == Access::ReadWrite => (
+                    codes::STANDARD_FEATURE,
+                    "is an output port: connecting it to an `inout` or `buffer` port requires VHDL-2008",
+                ),
+                _ => continue,
+            };
+            // The actual itself, not a name in its index: `arr(n)`.
+            let before =
+                &u.text[usize::from(map.text_range().start())..usize::from(r.range.start())];
+            // shortcut: a unit with a `linkage` port, which takes any actual, is skipped whole; match formals to actuals if a design needs it.
+            let linkage = |id: &DeclId| {
+                u.decl(*id).is_none_or(|d| {
+                    matches!(
+                        d.kind,
+                        DeclKind::Port {
+                            mode: Mode::Linkage,
+                            ..
+                        }
+                    )
+                })
+            };
+            if u.on(code)
+                && before.matches('(').count() == before.matches(')').count() + 1
+                && map_interface(u, map).is_some_and(|ports| !ports.iter().any(linkage))
+            {
+                u.push(out, code, r.range, format!("`{}` {message}", decl.spelling));
+            }
+        }
+    }
+}
+
 // ---- E16: features of a later standard ---------------------------------------
 
 /// Reads of `out` ports, which VHDL-2008 allows and earlier standards
@@ -248,7 +307,7 @@ fn output_reads(u: &Unit, out: &mut Vec<Diagnostic>) {
     for r in u.refs {
         // An actual whose direction is not known (the port map of a binding
         // indication) may only be written.
-        if r.access != crate::decl::Access::Read {
+        if r.access != Access::Read {
             continue;
         }
         let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
@@ -1732,7 +1791,7 @@ fn conflicting_uses(u: &Unit, out: &mut Vec<Diagnostic>) {
     // the same name visible: neither is, and the resolver gives both.
     let mut reported = FxHashSet::default();
     for r in u.refs {
-        if r.targets.len() < 2 || r.access == crate::decl::Access::Other {
+        if r.targets.len() < 2 || r.access == Access::Other {
             continue;
         }
         let mut owners: Vec<(u32, &Decl)> = Vec::new();

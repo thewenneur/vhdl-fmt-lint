@@ -20,6 +20,10 @@
 
 ### Changed
 
+- [`sema/read-only-target`](docs/lints.md#semaread-only-target) also reports an input port
+  connected, in an instantiation, to a port that is written, and
+  [`sema/standard-feature`](docs/lints.md#semastandard-feature) an output port connected
+  to an `inout` or `buffer` port before VHDL-2008.
 - [`sema/association`](docs/lints.md#semaassociation) also checks aggregates: a positional
   association after a named one, an association after `others`, `others` beside another
   choice, and a choice written twice. A compiler refuses such code.

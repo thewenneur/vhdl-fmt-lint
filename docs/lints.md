@@ -1605,6 +1605,8 @@ An input port, a constant, a generic, an `in` parameter or a loop or generate pa
 
 Compilers reject these assignments; vfl reports them as you type.
 
+An input port connected, in an instantiation, to a port that is written (`out`, `inout` or `buffer`) is reported too.
+
 ### `sema/reset-source`
 
 An asynchronous reset comes from logic, or from a register of another clock domain without a synchronizer.
@@ -1626,6 +1628,8 @@ Fix (safe): removes the repeated name.
 Code needs a later VHDL standard than the one configured: an output port is read before VHDL-2008.
 
 Syntax of later standards (`process (all)`, `?=`, external names) is already a `syntax/error` with the standard configured; this rule reports what only analysis shows.
+
+An output port connected to an `inout` or `buffer` port of an instance is such a read.
 
 ### `sema/state-type`
 
