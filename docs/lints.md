@@ -140,6 +140,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/conflicting-use`](#semaconflicting-use) | error | error |  |
 | [`sema/constraint`](#semaconstraint) | error | error |  |
 | [`sema/type-use`](#sematype-use) | error | error |  |
+| [`sema/interface-object`](#semainterface-object) | error | error |  |
 | [`sema/declared-before`](#semadeclared-before) | error | error |  |
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/end-name`](#semaend-name) | error | error |  |
@@ -1516,6 +1517,12 @@ Fix (safe): declares the function `impure`, in its body and in its declaration w
 A loop without `while` or `for` is empty, or has no `exit`, `return` or `wait` and never ends.
 
 A loop that calls a procedure is not reported, since the procedure may wait or the loop may be left by an exception.
+
+### `sema/interface-object`
+
+A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.
+
+A port is a signal and a generic is a constant of mode `in`. A function parameter is of mode `in` (before VHDL-2019), a constant parameter too, and no parameter is of mode `linkage`. The attributes `'stable`, `'quiet`, `'delayed` and `'transaction` cannot be read on a signal parameter or on a port of mode `linkage`, nor, before VHDL-2008, on an output port.
 
 ### `sema/internal-tristate`
 

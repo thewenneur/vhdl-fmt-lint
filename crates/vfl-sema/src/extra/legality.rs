@@ -91,6 +91,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::TYPE_USE) {
         type_use(u, out);
     }
+    if u.on(codes::INTERFACE_OBJECT) {
+        interface_objects(u, out);
+    }
     if u.on(codes::CONFLICTING_USE) {
         conflicting_uses(u, out);
     }
@@ -1262,6 +1265,143 @@ fn type_use(u: &Unit, out: &mut Vec<Diagnostic>) {
 /// `an access`, `a file`, `a protected`.
 fn a(kind: &str) -> String {
     format!("{} {kind}", if kind == "access" { "an" } else { "a" })
+}
+
+// ---- classes and modes of interface objects, and their attributes ----------------
+
+/// The interface declaration (`signal a, b : in bit`) of a port, generic
+/// or parameter.
+fn interface_decl(u: &Unit, decl: &Decl) -> Option<SyntaxNode> {
+    let at = u.node.covering_element(decl.range);
+    let node = at.as_node().cloned().or_else(|| at.parent())?;
+    node.ancestors()
+        .find(|n| n.kind() == SyntaxKind::INTERFACE_OBJECT_DECL)
+}
+
+/// Whether a type is known to hold no access or protected type: a scalar,
+/// or an array of such.
+fn plain(u: &Unit, mark: DeclId, depth: u8) -> bool {
+    use crate::decl::TypeDef;
+    let def = u
+        .analysis
+        .base_type(mark)
+        .and_then(|t| u.decl(t)?.type_def.as_deref());
+    match def {
+        Some(
+            TypeDef::Enum(_)
+            | TypeDef::Integer
+            | TypeDef::Real
+            | TypeDef::Physical
+            | TypeDef::Scalar,
+        ) => true,
+        Some(TypeDef::Array {
+            element: Some(e), ..
+        }) if depth < 8 => plain(u, *e, depth + 1),
+        _ => false,
+    }
+}
+
+fn interface_objects(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let has = |node: &SyntaxNode, kinds: &[SyntaxKind]| {
+        node.child_token(|k| kinds.contains(&k))
+            .map(|t| t.text().to_ascii_lowercase())
+    };
+    for decl in u.decls {
+        let problem = match decl.kind {
+            DeclKind::Port { .. } => interface_decl(u, decl)
+                .and_then(|n| has(&n, &[CONSTANT_KW, VARIABLE_KW, FILE_KW]))
+                .map(|class| format!("a port is a signal, not a {class}")),
+            DeclKind::Generic { .. } => interface_decl(u, decl).and_then(|n| {
+                has(&n, &[SIGNAL_KW, VARIABLE_KW, FILE_KW])
+                    .map(|class| format!("a generic is a constant, not a {class}"))
+                    .or_else(|| {
+                        has(&n, &[OUT_KW, INOUT_KW, BUFFER_KW, LINKAGE_KW])
+                            .map(|mode| format!("a generic is of mode `in`, not `{mode}`"))
+                    })
+            }),
+            DeclKind::Parameter { mode, .. } => {
+                let function = decl
+                    .parent
+                    .and_then(|p| u.decl(p))
+                    .is_some_and(|p| p.kind == DeclKind::Function);
+                if mode == Mode::Linkage {
+                    Some("a parameter cannot be of mode `linkage`".to_string())
+                } else if function
+                    && !matches!(mode, Mode::In | Mode::View)
+                    && u.standard < vfl_syntax::Standard::Vhdl2019
+                    // Not a VHDL-2019 file read under an earlier standard,
+                    // where a parameter of a protected or access type, or
+                    // holding one, can be `inout`.
+                    && decl.subtype.is_some_and(|t| plain(u, t, 0))
+                {
+                    Some("a function parameter is of mode `in`".to_string())
+                } else if mode != Mode::In
+                    && interface_decl(u, decl).is_some_and(|n| has(&n, &[CONSTANT_KW]).is_some())
+                {
+                    Some("a constant parameter is of mode `in`".to_string())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(problem) = problem {
+            u.push(
+                out,
+                codes::INTERFACE_OBJECT,
+                decl.range,
+                format!("`{}`: {problem}", decl.spelling),
+            );
+        }
+    }
+    // `p'stable`, `p'quiet`, `p'delayed`, `p'transaction`: not of a signal
+    // parameter; not of an `out` port before VHDL-2008, nor of a `linkage`
+    // port.
+    // shortcut: the prefix is a whole name (`p'stable`, not `p(1)'stable`); upgrade if a design needs it.
+    for r in u.refs {
+        let rest = u.text[usize::from(r.range.end())..].trim_start();
+        let Some(rest) = rest.strip_prefix('\'') else {
+            continue;
+        };
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        let attribute = rest[..end].to_ascii_lowercase();
+        if !matches!(
+            attribute.as_str(),
+            "stable" | "quiet" | "delayed" | "transaction"
+        ) {
+            continue;
+        }
+        let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
+            continue;
+        };
+        let problem = match decl.kind {
+            DeclKind::Parameter { .. }
+                if interface_decl(u, decl)
+                    .is_some_and(|n| n.child_token(|k| k == SIGNAL_KW).is_some()) =>
+            {
+                "is a signal parameter: this attribute of it cannot be read"
+            }
+            DeclKind::Port {
+                mode: Mode::Linkage,
+                ..
+            } => "is a port of mode `linkage`: this attribute of it cannot be read",
+            DeclKind::Port {
+                mode: Mode::Out, ..
+            } if u.standard < vfl_syntax::Standard::Vhdl2008 => {
+                "is an output port: reading this attribute of it requires VHDL-2008"
+            }
+            _ => continue,
+        };
+        u.push(
+            out,
+            codes::INTERFACE_OBJECT,
+            r.range,
+            format!("`{}'{attribute}`: `{0}` {problem}", decl.spelling),
+        );
+    }
 }
 
 /// A type mark as written.

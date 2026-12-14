@@ -1090,6 +1090,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::INTERFACE_OBJECT,
+        "A port, generic or parameter has a class or a mode it cannot have, or an attribute of it is read that cannot be.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::CONFLICTING_USE,
         "Two use clauses make the same name visible from two packages, so neither is.",
         Error,

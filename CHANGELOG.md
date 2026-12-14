@@ -12,6 +12,11 @@
   record or array holding one), a file type whose elements are, an access type that
   designates a file type, and before VHDL-2019 a record or array with an element of a
   file type.
+- `sema/interface-object`: a port declared `constant` or `variable`, a generic declared
+  `signal` or with a mode other than `in`, a function parameter of a mode other than `in`
+  (before VHDL-2019), a parameter of mode `linkage`, and `'stable`, `'quiet`, `'delayed` or
+  `'transaction` read on a signal parameter, on a `linkage` port or (before VHDL-2008) on an
+  output port are reported.
 
 ### Fixed
 
