@@ -1804,22 +1804,40 @@ fn fsm_missing_states_and_their_two_fixes() {
         ),
         "{fixed_text}"
     );
-    // Or a state nothing names leaves the type; `WAIT_ACK` is assigned.
-    assert!(diagnostics[1].also.is_none());
-    let also = diagnostics[2].also.as_ref().unwrap();
-    assert_eq!(also.title, "Remove the unused state `DONE` from `state_t`");
-    assert!(!also.safe);
-    let removed = apply_fixes(&text, Some(also)).0;
-    assert!(
-        removed.contains("type state_t is (IDLE, SPARE, RUN, WAIT_ACK);"),
-        "{removed}"
+    // Or a state nothing names leaves the type, alone or with the other
+    // unused ones; `WAIT_ACK` is assigned.
+    assert!(diagnostics[1].also.is_empty());
+    let titles: Vec<&str> = diagnostics[2]
+        .also
+        .iter()
+        .map(|f| f.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Remove the unused state `DONE` from `state_t`",
+            "Remove the 2 unused states from `state_t`"
+        ]
     );
-    let also = diagnostics[0].also.as_ref().unwrap();
-    let removed = apply_fixes(&text, Some(also)).0;
+    assert!(diagnostics[2].also.iter().all(|f| !f.safe));
+    let removed = |d: &Diagnostic, i: usize| apply_fixes(&text, Some(&d.also[i])).0;
+    let done = removed(&diagnostics[2], 0);
     assert!(
-        removed.contains("type state_t is (IDLE, RUN, WAIT_ACK, DONE);"),
-        "{removed}"
+        done.contains("type state_t is (IDLE, SPARE, RUN, WAIT_ACK);"),
+        "{done}"
     );
+    let spare = removed(&diagnostics[0], 0);
+    assert!(
+        spare.contains("type state_t is (IDLE, RUN, WAIT_ACK, DONE);"),
+        "{spare}"
+    );
+    for d in [&diagnostics[0], &diagnostics[2]] {
+        let all = removed(d, 1);
+        assert!(
+            all.contains("type state_t is (IDLE, RUN, WAIT_ACK);"),
+            "{all}"
+        );
+    }
 
     // Every state named, or no `when others` (`sema/incomplete-case`'s).
     let all = fsm_case(
@@ -1871,7 +1889,7 @@ end architecture;
     );
     assert!(diagnostics[0].fix.is_some());
     // Another file may use `DONE`.
-    assert!(diagnostics[0].also.is_none());
+    assert!(diagnostics[0].also.is_empty());
 }
 
 #[test]

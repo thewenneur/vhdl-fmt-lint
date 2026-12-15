@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state): when several missing
+  states are unused, each one's quick fixes also remove them all at once. A problem can
+  now carry any number of extra fixes, and editors offer a fix shared by several problems
+  on a line once.
+
 ## [0.22.5] - 2026-12-15
 
 ### Changed

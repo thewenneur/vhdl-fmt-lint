@@ -52,7 +52,7 @@ pub struct Finding {
     /// convention, which editors offer to rename it to everywhere.
     pub rename: Option<String>,
     /// Another way to fix it, which editors offer beside `fix`.
-    pub also: Option<Fix>,
+    pub also: Vec<Fix>,
 }
 
 impl Finding {
@@ -63,7 +63,7 @@ impl Finding {
             message: message.into(),
             fix: None,
             rename: None,
-            also: None,
+            also: Vec::new(),
         }
     }
 
@@ -87,7 +87,7 @@ pub struct Diagnostic {
     pub rename: Option<String>,
     /// Another way to fix it, which editors offer beside `fix` (not
     /// applied by `--fix`).
-    pub also: Option<Fix>,
+    pub also: Vec<Fix>,
 }
 
 /// What [`lint`] needs to know about one file.

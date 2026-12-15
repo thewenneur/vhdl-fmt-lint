@@ -358,7 +358,7 @@ impl<'a> Checker<'a> {
             range,
             message,
             fix: None,
-            also: None,
+            also: Vec::new(),
         });
     }
 

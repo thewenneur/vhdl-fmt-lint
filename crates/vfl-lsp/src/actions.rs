@@ -52,23 +52,32 @@ pub(crate) fn actions(world: &World, file: FileId, start: TextSize, end: TextSiz
             continue;
         }
         for fix in d.fix.iter().chain(&d.also) {
+            let title = if fix.safe {
+                fix.title.clone()
+            } else {
+                format!("{} (may change behavior)", fix.title)
+            };
+            let edits: Edits = fix
+                .edits
+                .iter()
+                .map(|e| (file, e.range, e.text.clone()))
+                .collect();
+            // Findings on one line can share a fix (`sema/fsm-missing-state`).
+            if fixes
+                .iter()
+                .any(|a: &Action| a.title == title && a.edits == edits)
+            {
+                continue;
+            }
             fixes.push(Action {
-                title: if fix.safe {
-                    fix.title.clone()
-                } else {
-                    format!("{} (may change behavior)", fix.title)
-                },
+                title,
                 problem: index,
                 safe: fix.safe,
                 preferred: fix.safe,
                 rename: None,
                 silences: false,
                 associate: None,
-                edits: fix
-                    .edits
-                    .iter()
-                    .map(|e| (file, e.range, e.text.clone()))
-                    .collect(),
+                edits,
             });
         }
         // Its edits, across the project, are worked out when it is chosen.

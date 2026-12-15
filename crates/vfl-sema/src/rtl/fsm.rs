@@ -328,7 +328,7 @@ impl Checker<'_> {
                             spelling(literal)
                         ),
                         fix: None,
-                        also: None,
+                        also: Vec::new(),
                     });
                 } else if global.is_empty() && edges[literal].iter().all(|&t| t == literal) {
                     diags.push(Diagnostic {
@@ -340,7 +340,7 @@ impl Checker<'_> {
                             spelling(literal)
                         ),
                         fix: None,
-                        also: None,
+                        also: Vec::new(),
                     });
                 }
             }
@@ -484,7 +484,7 @@ impl Checker<'_> {
                         names.join(", ")
                     ),
                     fix: branch_fix(&[gap]),
-                    also: None,
+                    also: Vec::new(),
                 });
             }
             self.diags.extend(diags);
@@ -497,10 +497,46 @@ impl Checker<'_> {
             .collect();
         missing.sort_unstable();
         missing.dedup();
-        let mut diags = Vec::new();
+        // Each missing state with its declaration and whether nothing names
+        // it, when the type is declared in this unit, which then sees
+        // every use of it.
+        let mut states = Vec::new();
         for l in missing {
             let id = self.literal_decl(ty, literals, l)?;
-            let decl = self.decl(id)?;
+            let unused = ty.unit == self.unit
+                && !self.result.refs.iter().any(|r| {
+                    r.targets
+                        .iter()
+                        .any(|t| matches!(t, Target::Decl(d) if *d == id))
+                });
+            states.push((l, self.decl(id)?, unused));
+        }
+        let unused: Vec<TextRange> = states
+            .iter()
+            .filter(|(_, _, unused)| *unused)
+            .map(|(_, d, _)| d.range)
+            .collect();
+        // `'high`, `'pos` and the encoding change: unsafe.
+        let removal = |ranges: &[TextRange], title: String| {
+            self.literal_removal(type_decl, ranges).map(|edits| Fix {
+                title,
+                edits,
+                safe: false,
+            })
+        };
+        let remove_all = (unused.len() > 1)
+            .then(|| {
+                removal(
+                    &unused,
+                    format!(
+                        "Remove the {} unused states from `{type_name}`",
+                        unused.len()
+                    ),
+                )
+            })
+            .flatten();
+        let mut diags = Vec::new();
+        for (l, decl, is_unused) in states {
             let cases: Vec<&CaseGap> = gaps.iter().filter(|g| g.missing.contains(&l)).collect();
             let lines: Vec<String> = cases
                 .iter()
@@ -517,26 +553,15 @@ impl Checker<'_> {
                 decl.spelling,
                 lines.join(", ")
             );
-            // Nothing names it, when the type is declared in this unit,
-            // which then sees every use of it.
-            let used = ty.unit != self.unit
-                || self.result.refs.iter().any(|r| {
-                    r.targets
-                        .iter()
-                        .any(|t| matches!(t, Target::Decl(d) if *d == id))
-                });
-            let also = (!used)
-                .then(|| self.literal_removal(type_decl, &[decl.range]))
-                .flatten()
-                .map(|edits| Fix {
-                    title: format!(
-                        "Remove the unused state `{}` from `{type_name}`",
-                        &text[std::ops::Range::<usize>::from(decl.range)]
-                    ),
-                    edits,
-                    // `'high`, `'pos` and the encoding change.
-                    safe: false,
-                });
+            let mut also = Vec::new();
+            if is_unused {
+                let name = &text[std::ops::Range::<usize>::from(decl.range)];
+                also.extend(removal(
+                    &[decl.range],
+                    format!("Remove the unused state `{name}` from `{type_name}`"),
+                ));
+                also.extend(remove_all.clone());
+            }
             diags.push(Diagnostic {
                 code: codes::FSM_MISSING_STATE,
                 file: self.file,

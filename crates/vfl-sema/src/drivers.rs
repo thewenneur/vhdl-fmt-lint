@@ -363,7 +363,7 @@ impl<'a> Architecture<'a> {
                     range,
                     message,
                     fix: None,
-                    also: None,
+                    also: Vec::new(),
                 });
             }
         }
@@ -615,7 +615,7 @@ impl<'a> Architecture<'a> {
                 range: assignments[first].write.range,
                 message,
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
     }
