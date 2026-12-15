@@ -148,6 +148,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/end-name`](#semaend-name) | error | error |  |
 | [`sema/no-value`](#semano-value) | error | error |  |
 | [`sema/alias`](#semaalias) | error | error |  |
+| [`sema/static-name`](#semastatic-name) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -1557,6 +1558,12 @@ The subtype indication of an alias is not of the type of the object it names, or
 
 `alias b : bit is count;` for an integer `count`, or `alias t2 : t is t;` for a type `t` (an alias of a type, subprogram or other non-object has no subtype indication). A compiler refuses such code.
 
+### `sema/static-name`
+
+A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter.
+
+A name in the sensitivity list of a process or a `wait`, the actual of a port (before VHDL-2008) and an element of an aggregate target must be static: `wait on a(k);` for a variable `k` is refused. A compiler refuses such code. An aggregate target that names an element twice, `(s1, s1) <= v;`, is reported by `sema/association`.
+
 ### `sema/gated-clock`
 
 A clock is made by logic (a gated or derived clock).
@@ -1660,6 +1667,8 @@ An input port, a constant, a generic, an `in` parameter or a loop or generate pa
 Compilers reject these assignments; vfl reports them as you type.
 
 An input port connected, in an instantiation, to a port that is written (`out`, `inout` or `buffer`) is reported too.
+
+A constant, a generic, a loop or generate parameter or an `in` parameter given as the actual of an `out` or `inout` parameter of a procedure is reported too: `copy(6, i);` inside `for i in ...`.
 
 ### `sema/reset-source`
 

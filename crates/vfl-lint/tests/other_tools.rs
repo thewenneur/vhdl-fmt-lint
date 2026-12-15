@@ -1812,6 +1812,41 @@ end architecture;
 }
 
 #[test]
+fn read_only_objects_as_actuals_of_written_parameters() {
+    let text = "entity test is port (a : in integer); end entity;
+architecture rtl of test is
+  procedure copy (variable vi : in integer; variable vo : out integer) is begin vo := vi; end;
+  procedure drive (signal so : inout integer) is begin end;
+  procedure look (signal si : in integer) is begin end;
+  constant c : integer := 1;
+  type arr is array (0 to 3) of integer;
+begin
+  process
+    variable v : integer;
+    variable w : arr;
+  begin
+    for i in 0 to 1 loop
+      copy(i, v);
+      copy(6, i);
+      copy(c, w(i));
+      copy(vo => c, vi => 1);
+    end loop;
+    drive(a);
+    look(a);
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/read-only-target"]),
+        [
+            "test.vhd:15: sema/read-only-target: `i` is a loop parameter and cannot be the actual of an `out` or `inout` parameter",
+            "test.vhd:17: sema/read-only-target: `c` is a constant and cannot be the actual of an `out` or `inout` parameter",
+        ]
+    );
+}
+
+#[test]
 fn aliases_of_the_type_of_their_object() {
     let text = "entity test is end entity;
 architecture rtl of test is
@@ -1835,6 +1870,52 @@ end architecture;
             "test.vhd:8: sema/alias: `count` is of type `integer`: the subtype of its alias must be of that type",
             "test.vhd:9: sema/alias: `t` is not an object: its alias cannot have a subtype indication",
             "test.vhd:12: sema/alias: `b` is of type `bit`: the subtype of its alias must be of that type",
+        ]
+    );
+}
+
+#[test]
+fn names_that_must_be_static() {
+    let text = "entity test is port (q : out bit; n : in integer); end entity;
+architecture rtl of test is
+  component c is port (a : in bit); end component;
+  constant k : integer := 1;
+  signal a, b : bit_vector(0 to 3);
+  signal i : integer;
+begin
+  u1 : c port map (a(i));
+  u2 : c port map (a => a(k));
+  u4 : c port map (a => a(a'high));
+  g : for j in 0 to 1 generate
+    u3 : c port map (a(j));
+  end generate;
+  process (a(n), b(0 to k), b(0 to i))
+    variable v : integer;
+    variable w : bit_vector(0 to 1);
+  begin
+    wait on a(v);
+    for m in 0 to 1 loop wait on a(m); end loop;
+    (a(v), b(k)) <= w;
+    (a(1), a(1)) <= w;
+    (q, q) <= w;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        run(
+            &[("test.vhd", text)],
+            &only_93(&["sema/static-name", "sema/association"])
+        )
+        .0,
+        [
+            "test.vhd:8: sema/static-name: the actual of a port must be a static name: its index reads `i`, a signal",
+            "test.vhd:14: sema/static-name: a name in a sensitivity list must be a static name: its index reads `n`, a port",
+            "test.vhd:14: sema/static-name: a name in a sensitivity list must be a static name: its index reads `i`, a signal",
+            "test.vhd:18: sema/static-name: a name in a sensitivity list must be a static name: its index reads `v`, a variable",
+            "test.vhd:19: sema/static-name: a name in a sensitivity list must be a static name: its index reads `m`, a loop parameter",
+            "test.vhd:20: sema/static-name: an element of an aggregate target must be a static name: its index reads `v`, a variable",
+            "test.vhd:21: sema/association: `a(1)` is assigned twice by this aggregate",
+            "test.vhd:22: sema/association: `q` is assigned twice by this aggregate",
         ]
     );
 }

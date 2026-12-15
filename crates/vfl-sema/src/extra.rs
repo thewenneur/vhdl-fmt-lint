@@ -72,6 +72,7 @@ pub mod extra_codes {
     pub const NO_VALUE: &str = "sema/no-value";
     pub const OTHERS_POSITION: &str = "sema/others-position";
     pub const ALIAS: &str = "sema/alias";
+    pub const STATIC_NAME: &str = "sema/static-name";
     pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
@@ -123,6 +124,7 @@ pub mod extra_codes {
         CONFORMANCE,
         OTHERS_POSITION,
         ALIAS,
+        STATIC_NAME,
     ];
 }
 

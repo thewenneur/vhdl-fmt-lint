@@ -12,6 +12,10 @@
 - [`sema/alias`](docs/lints.md#semaalias) (error): the subtype indication of an alias is not
   of the type of the object it names (`alias b : bit is count;` for an integer), or the
   alias names a type or another non-object. A compiler refuses such code.
+- [`sema/static-name`](docs/lints.md#semastatic-name) (error): a name in a sensitivity
+  list, a port actual (before VHDL-2008) or an aggregate target has an index that reads a
+  variable, signal or port, as in `wait on a(k);`. A compiler refuses such code.
+  `sema/association` also reports an aggregate target that names an element twice.
 - [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
   is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
   compiler refuses such code. `sema/constraint` reports one as the bound of a type too.
@@ -39,6 +43,8 @@
   or `inout` parameter declared without `signal`) and a variable assignment to a signal
   parameter. `sema/standard-feature` reports a condition that is a `bit` or `std_ulogic`
   object before VHDL-2008.
+- `sema/read-only-target` also reports a constant, generic, loop or generate parameter or `in`
+  parameter given as the actual of an `out` or `inout` parameter of a procedure.
 - Syntax errors take priority over every other rule: while a file has a
   [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
   that file (CLI and editors), instead of mixing it with problems the patched-up tree made
