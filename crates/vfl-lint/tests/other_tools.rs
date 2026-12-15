@@ -1838,3 +1838,47 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn parameter_classes_and_bit_conditions() {
+    let text = "library ieee; use ieee.std_logic_1164.all;
+entity test is end entity;
+architecture rtl of test is
+  procedure p1 (a : out real; signal b : out real; variable c : inout real; d, e : inout real) is
+  begin
+    a <= 1.0;
+    b <= 1.0;
+    c <= 1.0;
+    e <= 1.0;
+    b := 1.0;
+  end procedure;
+  signal s : std_ulogic;
+begin
+  process
+    variable k : bit;
+    variable ok : boolean;
+  begin
+    assert k;
+    assert ok;
+    if ok then end if;
+    while k loop end loop;
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        run(
+            &[("test.vhd", text)],
+            &only_93(&["sema/assignment-kind", "sema/standard-feature"])
+        )
+        .0,
+        [
+            "test.vhd:6: sema/assignment-kind: `a` is a variable parameter: assign it with `:=`",
+            "test.vhd:8: sema/assignment-kind: `c` is a variable parameter: assign it with `:=`",
+            "test.vhd:9: sema/assignment-kind: `e` is a variable parameter: assign it with `:=`",
+            "test.vhd:10: sema/assignment-kind: `b` is a signal parameter: assign it with `<=`",
+            "test.vhd:18: sema/standard-feature: `k` is of type `bit`: a condition of that type requires VHDL-2008",
+            "test.vhd:21: sema/standard-feature: `k` is of type `bit`: a condition of that type requires VHDL-2008",
+        ]
+    );
+}

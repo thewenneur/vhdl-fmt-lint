@@ -35,6 +35,10 @@
 
 ### Changed
 
+- `sema/assignment-kind` also reports a signal assignment to a variable parameter (an `out`
+  or `inout` parameter declared without `signal`) and a variable assignment to a signal
+  parameter. `sema/standard-feature` reports a condition that is a `bit` or `std_ulogic`
+  object before VHDL-2008.
 - Syntax errors take priority over every other rule: while a file has a
   [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
   that file (CLI and editors), instead of mixing it with problems the patched-up tree made
