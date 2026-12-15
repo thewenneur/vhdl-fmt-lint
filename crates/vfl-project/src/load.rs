@@ -1094,10 +1094,10 @@ mod tests {
             .unwrap();
         assert_eq!(conflict.chosen, ["good"]);
         let message = conflict.message();
-        assert!(
-            message.contains("a_old.tcl puts it in `stale`"),
-            "{message}"
-        );
+        assert!(message.contains("a_old.tcl says `stale`"), "{message}");
+        // The code's opinion names the file and the reference that make it.
+        assert!(message.contains("`good.pkg` in tb/tb.vhd"), "{message}");
+        assert!(message.len() < 260, "{message}");
         assert!(message.contains("vfl uses `good`"), "{message}");
     }
 

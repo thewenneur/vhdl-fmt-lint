@@ -30,6 +30,9 @@
 
 ### Changed
 
+- `project/library-conflict` is shorter, and names who holds each opinion: a list by its
+  path from the project root, the code by the reference that places the file
+  (`` `good.pkg` in tb/tb.vhd `` rather than "the code").
 - Syntax errors take priority over every other rule: while a file has a
   [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
   that file (CLI and editors), instead of mixing it with problems the patched-up tree made
