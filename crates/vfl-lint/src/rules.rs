@@ -1199,7 +1199,7 @@ pub const RULES: &[Rule] = &[
         "A state register is a vector of named constants instead of an enumeration.",
         Off,
         Info,
-        false,
+        true,
     ),
     rule(
         extra_codes::UNNEEDED_OTHERS,

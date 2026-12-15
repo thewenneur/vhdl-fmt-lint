@@ -12,6 +12,7 @@
 mod clocks;
 mod legality;
 mod processes;
+mod state_enum;
 mod structure;
 
 use rustc_hash::FxHashMap;

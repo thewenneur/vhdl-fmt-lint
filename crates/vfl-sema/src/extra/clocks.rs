@@ -934,15 +934,16 @@ fn state_machines(u: &Unit, clocked: &[Clocked], out: &mut Vec<Diagnostic>) {
                         })
                         .count();
                     if named_choices >= 2 {
-                        u.push(
-                            out,
-                            codes::STATE_TYPE,
-                            decl.range,
-                            format!(
-                                "state register `{}` is a vector of named constants: an enumeration type lets tools check and encode the states",
-                                decl.spelling
-                            ),
+                        let message = format!(
+                            "state register `{}` is a vector of named constants: an enumeration type lets tools check and encode the states",
+                            decl.spelling
                         );
+                        match super::state_enum::fix(u, id, decl) {
+                            Some(fix) => {
+                                u.push_fix(out, codes::STATE_TYPE, decl.range, message, fix)
+                            }
+                            None => u.push(out, codes::STATE_TYPE, decl.range, message),
+                        }
                     }
                 }
                 _ => {}

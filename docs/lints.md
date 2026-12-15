@@ -169,7 +169,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/return-value`](#semareturn-value) | error | error |  |
 | [`sema/sensitivity-list-form`](#semasensitivity-list-form) | warn | warn | safe |
 | [`sema/standard-feature`](#semastandard-feature) | error | error |  |
-| [`sema/state-type`](#semastate-type) | off | info |  |
+| [`sema/state-type`](#semastate-type) | off | info | unsafe |
 | [`sema/static-condition`](#semastatic-condition) | info | warn |  |
 | [`sema/superfluous-reset`](#semasuperfluous-reset) | info | warn | unsafe |
 | [`sema/unconstrained-integer`](#semaunconstrained-integer) | info | warn |  |
@@ -1715,6 +1715,8 @@ A condition that is a `bit` or `std_ulogic` object (`assert k;`, `if s then`) ne
 A state register is a vector of named constants instead of an enumeration. `info` in `strict`.
 
 The selector of a `case` in a clocked process is a register of an array type, and two choices at least are named constants.
+
+Fix (unsafe): declares `type <register>_t is (...)` whose literals take the names of the state constants, in declaration order, retypes the register (and the signals or variables it is copied to or from) with it, removes the constants and writes literals of a constant's value (`"00"`, `x"0"`, `(others => '0')`) as its name. Offered only when every use of the register and of the constants fits an enumeration: assignments, `case` and `with .. select` choices, `=` and `/=`, sensitivity lists. A slice, a conversion, a port map or a constant of another file leaves the finding without a fix.
 
 ### `sema/static-condition`
 

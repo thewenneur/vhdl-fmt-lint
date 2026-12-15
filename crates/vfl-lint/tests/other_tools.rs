@@ -2082,3 +2082,76 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn state_type_fix_makes_an_enumeration() {
+    let text = "library ieee; use ieee.std_logic_1164.all;
+entity test is port (clk, rst, go : in std_logic; busy : out std_logic); end entity;
+architecture rtl of test is
+  constant IDLE : std_logic_vector(1 downto 0) := \"00\";
+  constant RUN  : std_logic_vector(1 downto 0) := \"01\";
+  constant DONE : std_logic_vector(1 downto 0) := b\"10\";
+  signal state, next_state : std_logic_vector(1 downto 0) := \"00\";
+begin
+  process (clk, rst) begin
+    if rst = '1' then state <= (others => '0');
+    elsif rising_edge(clk) then null;
+    end if;
+  end process;
+  process (clk) begin
+    if rising_edge(clk) then
+      next_state <= state;
+      case state is
+        when IDLE => if go = '1' then state <= RUN; end if;
+        when RUN => state <= \"10\";
+        when others => state <= IDLE;
+      end case;
+    end if;
+  end process;
+  busy <= '1' when state /= IDLE else '0';
+end architecture;
+";
+    assert_eq!(
+        fixed(text, "sema/state-type"),
+        "library ieee; use ieee.std_logic_1164.all;
+entity test is port (clk, rst, go : in std_logic; busy : out std_logic); end entity;
+architecture rtl of test is
+  type state_t is (IDLE, RUN, DONE);
+  signal state, next_state : state_t := IDLE;
+begin
+  process (clk, rst) begin
+    if rst = '1' then state <= IDLE;
+    elsif rising_edge(clk) then null;
+    end if;
+  end process;
+  process (clk) begin
+    if rising_edge(clk) then
+      next_state <= state;
+      case state is
+        when IDLE => if go = '1' then state <= RUN; end if;
+        when RUN => state <= DONE;
+        when others => state <= IDLE;
+      end case;
+    end if;
+  end process;
+  busy <= '1' when state /= IDLE else '0';
+end architecture;
+"
+    );
+}
+
+#[test]
+fn state_type_without_fix_when_the_vector_is_needed() {
+    // `o <= enc` needs the vector: no enumeration can take its place.
+    let text = RTL.replace("  o <= rb;", "  o <= rb;\n  o(1 downto 0) <= enc;");
+    let (lines, diagnostics) = run(&[("test.vhd", &text)], &only(&["sema/state-type"]));
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    assert!(diagnostics[0].fix.is_none());
+    // The plain RTL case gets one.
+    let fixed = fixed(RTL, "sema/state-type");
+    assert!(
+        fixed.contains("  type enc_t is (S0, S1);\n  signal enc : enc_t;\n"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("constant S0"), "{fixed}");
+}
