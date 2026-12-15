@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) is reported on each
+  missing state's literal in the type declaration rather than on the `case`, and the
+  removal quick fix removes that one state. A type declared in another file still gets it
+  on the `case`.
+
 ### Fixed
 
 - `project/library-conflict` no longer reports a file that several lists each put in
