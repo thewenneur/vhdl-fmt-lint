@@ -510,6 +510,7 @@ impl<'a> Hazards<'_, 'a, '_> {
             range,
             message,
             fix: None,
+            also: None,
         });
     }
 
@@ -520,6 +521,7 @@ impl<'a> Hazards<'_, 'a, '_> {
             range,
             message,
             fix: Some(fix),
+            also: None,
         });
     }
 

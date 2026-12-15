@@ -14,6 +14,7 @@ cases.vhd:23:10: sema/undriven-signal: signal `v` is read but never assigned
 cases.vhd:28:10: sema/undriven-signal: signal `ctrl` is read but never assigned
 cases.vhd:38:5: sema/incomplete-case: the choices do not cover `done` [fix: Add a `when done` alternative]
 cases.vhd:41:12: sema/duplicate-choice: `load` is already covered by the choice at line 40
+cases.vhd:44:5: sema/fsm-missing-state: `when others` takes states `load`, `run`, `done` of `state_t`: give every state its own `when` [fix: Add `when load | run | done`, doing what `when others` does]
 cases.vhd:49:5: sema/incomplete-case: the choices do not cover `3` [fix: Add a `when 3` alternative]
 cases.vhd:52:12: sema/duplicate-choice: `2` is already covered by the choice at line 51
 cases.vhd:55:5: sema/incomplete-case: the choices do not cover `4 to 15` [fix: Add a `when 4 to 15` alternative]

@@ -1005,6 +1005,7 @@ fn too_large(file: FileId, size: usize, config: &Config) -> vfl_lint::Diagnostic
         ),
         fix: None,
         rename: None,
+        also: None,
     }
 }
 

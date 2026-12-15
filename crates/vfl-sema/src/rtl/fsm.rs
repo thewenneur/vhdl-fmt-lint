@@ -4,11 +4,12 @@
 //! nothing but a reset leaves.
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange};
+use vfl_syntax::green_walk::{ChildTokens, descendants_where};
+use vfl_syntax::{SyntaxKind, SyntaxNode, TextRange, TextSize};
 
 use super::Checker;
 use crate::decl::{DeclId, DeclKind, Target, TypeDef};
-use crate::diagnostic::{Diagnostic, codes};
+use crate::diagnostic::{Diagnostic, Edit, Fix, codes};
 use crate::resolver::mark_token;
 
 /// One alternative of a `case` on the state.
@@ -81,6 +82,7 @@ impl Checker<'_> {
             if let Some(id) = self.state_object(&selector)
                 && self.user_enum(id).is_some()
             {
+                self.missing_states(&case, id);
                 machines.entry(id).or_default().push(case);
             }
         }
@@ -310,6 +312,7 @@ impl Checker<'_> {
                             spelling(literal)
                         ),
                         fix: None,
+                        also: None,
                     });
                 } else if global.is_empty() && edges[literal].iter().all(|&t| t == literal) {
                     diags.push(Diagnostic {
@@ -321,11 +324,189 @@ impl Checker<'_> {
                             spelling(literal)
                         ),
                         fix: None,
+                        also: None,
                     });
                 }
             }
         }
         self.diags.extend(diags);
         Some(())
+    }
+
+    /// A `case` on a state whose `when others` takes states of its type
+    /// that no choice names (`sema/fsm-missing-state`). Without `when
+    /// others`, `sema/incomplete-case` reports them.
+    fn missing_states(&mut self, case: &SyntaxNode, state: DeclId) -> Option<()> {
+        use SyntaxKind::*;
+        let (ty, literals) = self.user_enum(state)?;
+        if !descendants_where(case, |k| k == ERROR).is_empty() {
+            return None;
+        }
+        let mut named = vec![false; literals.len()];
+        let mut others = None;
+        for alternative in case.children().filter(|n| n.kind() == CASE_ALTERNATIVE) {
+            for element in alternative
+                .children()
+                .find(|n| n.kind() == CHOICES)?
+                .children_with_tokens()
+            {
+                match element {
+                    rowan::NodeOrToken::Token(t) if t.kind() == OTHERS_KW => {
+                        others = Some(alternative.clone())
+                    }
+                    rowan::NodeOrToken::Token(_) => {}
+                    // Ranges and anything else are not followed.
+                    rowan::NodeOrToken::Node(n) => named[self.literal_of(&n, ty, literals)?] = true,
+                }
+            }
+        }
+        let others = others?;
+        let missing: Vec<usize> = (0..literals.len()).filter(|&l| !named[l]).collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let type_decl = self.decl(ty)?;
+        let literal_decl = |l: usize| {
+            type_decl
+                .members
+                .as_ref()
+                .and_then(|m| m.get(&literals[l]).first().copied())
+        };
+        let spelling = |l: usize| {
+            literal_decl(l)
+                .and_then(|id| self.decl(id))
+                .map_or_else(|| literals[l].clone(), |d| d.spelling.clone())
+        };
+        let names: Vec<String> = missing.iter().map(|&l| spelling(l)).collect();
+        let shown: Vec<String> = names.iter().take(5).map(|n| format!("`{n}`")).collect();
+        let list = match names.len().saturating_sub(5) {
+            0 => shown.join(", "),
+            more => format!("{} and {more} more", shown.join(", ")),
+        };
+        let states = if names.len() == 1 { "state" } else { "states" };
+        let message = format!(
+            "`when others` takes {states} {list} of `{}`: give every state its own `when`",
+            type_decl.spelling
+        );
+        let text = &self.ctx.files[self.file as usize].text;
+
+        // Fix: one `when` naming the missing states, before `when others`,
+        // doing what `when others` does, so the design is unchanged (one
+        // alternative, not a copy per state, which `sema/branch-clone`
+        // would report).
+        let when = usize::from(others.text_range().start());
+        let line = text[..when].rfind('\n').map_or(0, |i| i + 1);
+        let arrow = others.child_token(|k| k == ARROW)?.text_range().end();
+        let body = text[usize::from(arrow)..usize::from(others.text_range().end())].trim_end();
+        let branches = text[line..when].trim().is_empty().then(|| {
+            let indent = &text[line..when];
+            let newline = if text[..line].ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let choices = names.join(" | ");
+            Fix {
+                title: format!("Add `when {choices}`, doing what `when others` does"),
+                edits: vec![Edit {
+                    range: TextRange::empty(TextSize::from(line as u32)),
+                    text: format!("{indent}when {choices} =>{body}{newline}"),
+                }],
+                safe: true,
+            }
+        });
+
+        // Fix: remove the missing states nothing names from the type, when
+        // it is declared in this unit, which then sees every use of it.
+        let unused: Vec<TextRange> = if ty.unit == self.unit && type_decl.file == self.file {
+            missing
+                .iter()
+                .filter_map(|&l| {
+                    let id = literal_decl(l)?;
+                    let used = self.result.refs.iter().any(|r| {
+                        r.targets
+                            .iter()
+                            .any(|t| matches!(t, Target::Decl(d) if *d == id))
+                    });
+                    (!used).then(|| self.decl(id).map(|d| d.range)).flatten()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let removal = self.literal_removal(type_decl, &unused).map(|edits| Fix {
+            title: match unused.len() {
+                1 => format!(
+                    "Remove the unused state `{}` from `{}`",
+                    &text[std::ops::Range::<usize>::from(unused[0])],
+                    type_decl.spelling
+                ),
+                n => format!("Remove the {n} unused states from `{}`", type_decl.spelling),
+            },
+            edits,
+            // `'high`, `'pos` and the encoding change.
+            safe: false,
+        });
+
+        let (fix, also) = match branches {
+            Some(b) => (Some(b), removal),
+            None => (removal, None),
+        };
+        self.diags.push(Diagnostic {
+            code: codes::FSM_MISSING_STATE,
+            file: self.file,
+            range: case.child_token(|k| k == CASE_KW)?.text_range(),
+            message,
+            fix,
+            also,
+        });
+        Some(())
+    }
+
+    /// The edits that remove the literals at `removed` from the list of an
+    /// enumeration type declared in this file: each one up to the next
+    /// literal, and the trailing ones from the end of the last kept one.
+    fn literal_removal(&self, ty: &crate::decl::Decl, removed: &[TextRange]) -> Option<Vec<Edit>> {
+        if removed.is_empty() {
+            return None;
+        }
+        let root = self.ctx.files[self.file as usize].syntax();
+        let list: Vec<TextRange> = match root.covering_element(ty.full_range) {
+            rowan::NodeOrToken::Node(n) => n
+                .descendants()
+                .find(|n| n.kind() == SyntaxKind::ENUM_TYPE_DEF)?
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| {
+                    matches!(
+                        t.kind(),
+                        SyntaxKind::IDENT | SyntaxKind::EXT_IDENT | SyntaxKind::CHAR_LITERAL
+                    )
+                })
+                .map(|t| t.text_range())
+                .collect(),
+            rowan::NodeOrToken::Token(_) => return None,
+        };
+        let gone = |r: &TextRange| removed.contains(r);
+        if !removed.iter().all(|r| list.contains(r)) {
+            return None;
+        }
+        let last_kept = list.iter().rposition(|r| !gone(r))?;
+        let mut edits = Vec::new();
+        for (i, r) in list.iter().enumerate().take(last_kept) {
+            if gone(r) {
+                edits.push(Edit {
+                    range: TextRange::new(r.start(), list[i + 1].start()),
+                    text: String::new(),
+                });
+            }
+        }
+        if last_kept + 1 < list.len() {
+            edits.push(Edit {
+                range: TextRange::new(list[last_kept].end(), list[list.len() - 1].end()),
+                text: String::new(),
+            });
+        }
+        Some(edits)
     }
 }

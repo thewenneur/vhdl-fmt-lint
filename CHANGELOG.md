@@ -4,6 +4,11 @@
 
 ### Added
 
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) (warn): a `case` on a
+  state machine's state whose `when others` takes states no choice names. Two quick fixes:
+  add `when <missing states>` doing what `when others` does (safe, applied by `--fix`), or
+  remove the states nothing uses from the type (editors only). Editors can now offer a
+  second fix for a problem.
 - [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
   is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
   compiler refuses such code. `sema/constraint` reports one as the bound of a type too.

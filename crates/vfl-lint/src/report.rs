@@ -324,6 +324,10 @@ fn human<'a>(
             };
             let _ = writeln!(out, "{gutter} {} {}", paint(color, "34", "="), note);
         }
+        if let Some(fix) = &d.also {
+            let note = format!("or, in an editor: {}", fix.title);
+            let _ = writeln!(out, "{gutter} {} {}", paint(color, "34", "="), note);
+        }
         out.push('\n');
     }
     out
@@ -480,6 +484,7 @@ mod tests {
             message: "signal `x` is never used".into(),
             fix: None,
             rename: None,
+            also: None,
         }
     }
 
