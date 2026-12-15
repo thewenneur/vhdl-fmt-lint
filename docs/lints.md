@@ -1483,6 +1483,10 @@ In an aggregate: a positional association after a named one (`(1 => a, b)`), an 
 after `others`, `others` beside another choice (`others | 2 => x`), and a choice written
 twice (`(2 => a, 2 => b)`, compared as written).
 
+In a procedure call: a signal given to a `variable` parameter, or a variable to a `signal`
+parameter (`proc(s)` for `procedure proc (variable x : in integer)`). Only procedures
+declared in the same design unit are checked.
+
 ### `sema/attribute-specification`
 
 An attribute specification names an item of another class, or is not where the item is declared.

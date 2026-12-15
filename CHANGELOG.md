@@ -4,6 +4,12 @@
 
 ## [0.22.6] - 2026-12-15
 
+### Added
+
+- [`sema/association`](docs/lints.md#semaassociation): a signal given to a `variable`
+  parameter of a procedure, or a variable to a `signal` parameter (procedures declared in
+  the same design unit).
+
 ### Changed
 
 - [`style/trailing-whitespace`](docs/lints.md#styletrailing-whitespace) no longer reports
