@@ -464,14 +464,17 @@ pub(crate) fn decide(
         ranked
     };
 
-    // Report the files where an opinion of a list was set aside.
+    // Report the files where an opinion of a list was set aside: one of its
+    // libraries is not taken. Lists that each name some of the libraries
+    // taken (UVVM's `.core` files, one per VIP library) agree.
     let mut conflicts = Vec::new();
     for &i in &contested {
         let chosen = &all[i][best.chosen[i]];
-        let set_aside = all[i]
-            .iter()
-            .enumerate()
-            .any(|(k, o)| k != best.chosen[i] && o.listed() && !o.union);
+        let set_aside = all[i].iter().any(|o| {
+            o.listed()
+                && !o.union
+                && (o.libs.iter()).any(|(l, _)| !chosen.libs.iter().any(|(c, _)| c == l))
+        });
         if !set_aside {
             continue;
         }

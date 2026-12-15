@@ -9,6 +9,13 @@
   removal quick fix removes that one state. A type declared in another file still gets it
   on the `case`.
 
+### Fixed
+
+- `project/library-conflict` no longer reports a file that several lists each put in
+  their own library when vfl keeps all of those libraries (UVVM's shared
+  `src_target_dependent` files, listed by every VIP's `.core`). It reports a file only
+  when a library a list names is dropped.
+
 ## [0.22.3] - 2026-12-15
 
 ### Added
