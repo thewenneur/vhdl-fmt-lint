@@ -105,6 +105,14 @@ fn line_rules_apply_to_verilog() {
 }
 
 #[test]
+fn block_comments_keep_their_trailing_blanks() {
+    check(
+        "module m;\n/* one  \n   two\t\n*/ // expect: style/trailing-whitespace \nendmodule\n",
+        &["style/trailing-whitespace"],
+    );
+}
+
+#[test]
 fn rules_of_meaning_wait_for_the_file_to_parse() {
     let text = "module m (input logic a, output logic y);
     assign y = missing
