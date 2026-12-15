@@ -8,6 +8,8 @@
   parameter of a procedure, or a variable to a `signal` parameter (procedures declared in
   the same design unit).
 
+## [0.22.4] - 2026-12-15
+
 ### Changed
 
 - [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) is reported on each
