@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.5] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.5: `sema/read-only-target` flags a constant, generic or literal connected to an output port of an instance, `project/library-conflict` shows on the `.qip`, `.qsf` or `.tcl` entry that sets a file aside, and the parser refuses `a and b or c` without parentheses.
+
 ## [0.22.4] - 2026-12-15
 
 ### Changed

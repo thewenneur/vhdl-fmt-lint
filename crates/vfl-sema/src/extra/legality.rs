@@ -381,6 +381,22 @@ fn port_actuals(u: &Unit, out: &mut Vec<Diagnostic>) {
                     codes::READ_ONLY_TARGET,
                     "is an input port and cannot be connected to a port that is written",
                 ),
+                DeclKind::Constant => (
+                    codes::READ_ONLY_TARGET,
+                    "is a constant and cannot be connected to a port that is written",
+                ),
+                DeclKind::Generic { .. } => (
+                    codes::READ_ONLY_TARGET,
+                    "is a generic and cannot be connected to a port that is written",
+                ),
+                DeclKind::LoopParameter => (
+                    codes::READ_ONLY_TARGET,
+                    "is a loop parameter and cannot be connected to a port that is written",
+                ),
+                DeclKind::GenerateParameter => (
+                    codes::READ_ONLY_TARGET,
+                    "is a generate parameter and cannot be connected to a port that is written",
+                ),
                 DeclKind::Port {
                     mode: Mode::Out, ..
                 } if earlier && r.access == Access::ReadWrite => (
@@ -410,6 +426,70 @@ fn port_actuals(u: &Unit, out: &mut Vec<Diagnostic>) {
             {
                 u.push(out, code, r.range, format!("`{}` {message}", decl.spelling));
             }
+        }
+        if u.on(codes::READ_ONLY_TARGET) {
+            literal_actuals(u, map, out);
+        }
+    }
+}
+
+/// A literal as the actual of an instance's port that is written:
+/// `o => '0'`.
+fn literal_actuals(u: &Unit, map: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let Some(list) = map.children().find(|c| c.kind() == ASSOCIATION_LIST) else {
+        return;
+    };
+    let literal = |n: &SyntaxNode| matches!(n.kind(), LITERAL | PHYSICAL_LITERAL);
+    // Most port maps have no literal: they are skipped before the lookup
+    // of the instantiated unit.
+    if !list
+        .children()
+        .any(|e| e.children().last().is_some_and(|a| literal(&a)))
+    {
+        return;
+    }
+    let Some(ports) = map_interface(u, map) else {
+        return;
+    };
+    for (i, element) in list.children().enumerate() {
+        let parts: Vec<SyntaxNode> = element.children().collect();
+        let (port, actual) = match parts.as_slice() {
+            [actual] => (ports.get(i).copied(), actual),
+            [formal, actual] => {
+                let Some(name) = formal
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| matches!(t.kind(), IDENT | EXT_IDENT))
+                else {
+                    continue;
+                };
+                let key = vfl_syntax::identifier_key(name.text()).to_string();
+                let named = ports
+                    .iter()
+                    .find(|&&p| u.decl(p).is_some_and(|d| d.name == key));
+                (named.copied(), actual)
+            }
+            _ => continue,
+        };
+        if !literal(actual) {
+            continue;
+        }
+        let written = port.and_then(|p| u.decl(p)).is_some_and(|p| {
+            matches!(
+                p.kind,
+                DeclKind::Port {
+                    mode: Mode::Out | Mode::InOut | Mode::Buffer,
+                    ..
+                }
+            )
+        });
+        if written {
+            let message = format!(
+                "`{}` is a literal and cannot be connected to a port that is written",
+                actual.text().to_string().trim()
+            );
+            u.push(out, codes::READ_ONLY_TARGET, trimmed(actual), message);
         }
     }
 }
