@@ -51,6 +51,8 @@ pub struct Diagnostic {
     pub range: TextRange,
     pub message: String,
     pub fix: Option<Fix>,
+    /// Another way to fix it, which editors offer beside `fix`.
+    pub also: Option<Fix>,
 }
 
 /// The codes semantic analysis reports.
@@ -84,6 +86,7 @@ pub mod codes {
     pub const RESET_POLARITY: &str = "sema/reset-polarity";
     pub const FSM_UNREACHABLE_STATE: &str = "sema/fsm-unreachable-state";
     pub const FSM_STUCK_STATE: &str = "sema/fsm-stuck-state";
+    pub const FSM_MISSING_STATE: &str = "sema/fsm-missing-state";
     pub const INCOMPLETE_CASE: &str = "sema/incomplete-case";
     pub const DUPLICATE_CHOICE: &str = "sema/duplicate-choice";
     pub const MULTIPLE_DRIVERS: &str = "sema/multiple-drivers";

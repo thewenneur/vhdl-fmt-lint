@@ -83,6 +83,7 @@ impl<'a> Resolver<'a> {
                     if missing.len() == 1 { "it" } else { "them" }
                 ),
                 fix,
+                also: None,
             });
         }
         let mut unneeded: Vec<(DeclId, TextRange)> = listed
@@ -116,6 +117,7 @@ impl<'a> Resolver<'a> {
                     "`{name}` is in the sensitivity list but the process never reads it"
                 ),
                 fix,
+                also: None,
             });
         }
     }

@@ -1619,6 +1619,34 @@
                 }
               ]
             },
+            "sema/fsm-missing-state": {
+              "description": "A `case` on a state machine's state leaves states of its type to `when others` instead of naming each one.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/incomplete-case": {
               "description": "The choices of a `case` statement or selected assignment leave out values of the selector's subtype, and there is no `when others`.",
               "anyOf": [

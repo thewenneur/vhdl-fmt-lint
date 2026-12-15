@@ -3188,6 +3188,49 @@ fn quick_fixes_add_missing_case_alternatives() {
     );
 }
 
+#[test]
+fn quick_fixes_name_every_state_or_remove_the_unused_ones() {
+    const FSM: &str = "library ieee;
+use ieee.std_logic_1164.all;
+entity fsm is
+  port (clk, go : in std_logic);
+end entity;
+architecture rtl of fsm is
+  type state_t is (IDLE, RUN, SPARE);
+  signal state : state_t;
+begin
+  process (clk)
+  begin
+    if rising_edge(clk) then
+      case state is
+        when IDLE => if go = '1' then state <= RUN; end if;
+        when others => state <= IDLE;
+      end case;
+    end if;
+  end process;
+end architecture;
+";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("vfl.toml"), "").unwrap();
+    std::fs::write(dir.path().join("fsm.vhd"), FSM).unwrap();
+    let uri = url(&dir.path().join("fsm.vhd"));
+    let mut client = Client::start(dir.path());
+
+    let fixes = quick_fixes(&mut client, &uri, 12);
+    let add = fix(
+        &fixes,
+        "Add `when RUN | SPARE`, doing what `when others` does",
+    );
+    assert!(apply(FSM, &add["edit"], &uri).contains(
+        "        when RUN | SPARE => state <= IDLE;\n        when others => state <= IDLE;"
+    ));
+    let remove = fix(
+        &fixes,
+        "Remove the unused state `SPARE` from `state_t` (may change behavior)",
+    );
+    assert!(apply(FSM, &remove["edit"], &uri).contains("type state_t is (IDLE, RUN);"));
+}
+
 /// A hierarchy as indented lines: `label: name(architecture)`, with
 /// the kind of grouping nodes and the flags of the others.
 fn outline(nodes: &Value) -> String {

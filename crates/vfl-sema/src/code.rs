@@ -650,6 +650,7 @@ impl<'a> Checker<'a, '_> {
             range,
             message,
             fix: None,
+            also: None,
         });
     }
 
@@ -1786,6 +1787,7 @@ impl<'a> Checker<'a, '_> {
                     }],
                     safe: true,
                 }),
+                also: None,
             });
         }
     }

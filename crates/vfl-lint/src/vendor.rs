@@ -110,6 +110,7 @@ pub fn lint(
                     edits: vec![vfl_sema::Edit { range, text }],
                 }),
                 rename: None,
+                also: None,
             })
         })
         .collect();

@@ -95,6 +95,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/reset-polarity`](#semareset-polarity) | warn | error | |
 | [`sema/fsm-unreachable-state`](#semafsm-unreachable-state) | warn | warn | |
 | [`sema/fsm-stuck-state`](#semafsm-stuck-state) | info | warn | |
+| [`sema/fsm-missing-state`](#semafsm-missing-state) | warn | warn | safe, unsafe |
 | [`sema/incomplete-case`](#semaincomplete-case) | error | error | unsafe |
 | [`sema/duplicate-choice`](#semaduplicate-choice) | error | error | safe |
 | [`sema/multiple-drivers`](#semamultiple-drivers) | warn | error | |
@@ -757,6 +758,36 @@ State machines are found as for
 [`sema/fsm-unreachable-state`](#semafsm-unreachable-state). Nothing is reported when the
 state is assigned a literal outside the `case` other than by a reset. A final state that
 waits for a reset is sometimes intended, hence `info` in `recommended`; `warn` in `strict`.
+
+### `sema/fsm-missing-state`
+
+Every state of a state machine gets its own `when` in a `case` on the state. This rule
+reports, at its `case` keyword, a `case` whose `when others` takes states no choice names:
+a state added to the type and forgotten in the `case`, or one nothing uses.
+
+```vhdl
+type state_t is (IDLE, RUN, WAIT_ACK, SPARE);
+...
+case state is   -- `when others` takes states `WAIT_ACK`, `SPARE` of `state_t`
+  when IDLE   => if go = '1' then state <= RUN; end if;
+  when RUN    => state <= WAIT_ACK;
+  when others => state <= IDLE;
+end case;
+```
+
+Two fixes:
+
+- **Add `when WAIT_ACK | SPARE`**, doing what `when others` does, before it (safe: the
+  design does not change; `when others` stays for illegal encodings). Split it to give a
+  state its own behavior. This is the fix `vfl lint --fix` applies.
+- **Remove the unused states from the type**: the missing states that nothing names
+  (`SPARE` here, but not `WAIT_ACK`, which is assigned). Offered in editors only, when the
+  type is declared in the same architecture, which then holds every use of it. Unsafe:
+  `'high`, `'pos` and the state encoding change.
+
+State machines are found as for [`sema/fsm-unreachable-state`](#semafsm-unreachable-state).
+A `case` with a range choice is left alone, and one without `when others` is
+[`sema/incomplete-case`](#semaincomplete-case)'s. `warn` in every preset.
 
 ### `sema/incomplete-case`
 
@@ -1634,6 +1665,8 @@ An input port, a constant, a generic, an `in` parameter or a loop or generate pa
 Compilers reject these assignments; vfl reports them as you type.
 
 An input port connected, in an instantiation, to a port that is written (`out`, `inout` or `buffer`) is reported too.
+
+A constant, a generic, a loop or generate parameter or an `in` parameter given as the actual of an `out` or `inout` parameter of a procedure is reported too: `copy(6, i);` inside `for i in ...`.
 
 ### `sema/reset-source`
 
