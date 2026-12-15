@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration): a character
+  literal written twice in an enumeration type (`('a', 'b', 'a')`).
+
 ## [0.22.4] - 2026-12-15
 
 ### Changed
@@ -13,8 +18,6 @@
 
 ### Fixed
 
-- [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration): a character
-  literal written twice in an enumeration type (`('a', 'b', 'a')`).
 - `project/library-conflict` no longer reports a file that several lists each put in
   their own library when vfl keeps all of those libraries (UVVM's shared
   `src_target_dependent` files, listed by every VIP's `.core`). It reports a file only
