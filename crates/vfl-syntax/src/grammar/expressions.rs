@@ -49,7 +49,21 @@ impl Parser<'_> {
     fn logical_expression(&mut self) {
         let checkpoint = self.checkpoint();
         self.relation();
+        let mut first = None;
         while self.at_set(LOGICAL_OPS) {
+            // `a and b or c` and `a nand b nand c` need parentheses.
+            let op = self.current();
+            match first {
+                None => first = Some(op),
+                Some(NAND_KW | NOR_KW) => self.error_here(format!(
+                    "a sequence of `{}` needs parentheses: the operator is not associative",
+                    self.nth_text(0).to_ascii_lowercase()
+                )),
+                Some(f) if f != op => self.error_here(
+                    "logical operators of different kinds need parentheses to be combined",
+                ),
+                Some(_) => {}
+            }
             self.start_at(checkpoint, BINARY_EXPR);
             self.bump();
             self.relation();

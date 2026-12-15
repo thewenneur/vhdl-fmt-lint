@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The parser refuses logical operators of different kinds combined without parentheses
+  (`a and b or c`) and a sequence of `nand` or `nor` (`a nor b nor c`), as compilers do.
+
 ## [0.22.3] - 2026-12-15
 
 ### Added
