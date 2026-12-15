@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration): a character
+  literal written twice in an enumeration type (`('a', 'b', 'a')`).
+
 ## [0.22.4] - 2026-12-15
 
 ### Changed
