@@ -8,6 +8,11 @@
   list, a port actual (before VHDL-2008) or an aggregate target has an index that reads a
   variable, signal, port or loop parameter, as in `wait on a(k);`. A compiler refuses such code.
   `sema/association` also reports an aggregate target that names an element twice.
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) (warn): a `case` on a
+  state machine's state whose `when others` takes states no choice names. Two quick fixes:
+  add `when <missing states>` doing what `when others` does (safe, applied by `--fix`), or
+  remove the states nothing uses from the type (editors only). Editors can now offer a
+  second fix for a problem.
 - [`sema/alias`](docs/lints.md#semaalias) (error): the subtype indication of an alias is not
   of the type of the object it names (`alias b : bit is count;` for an integer), or the
   alias names a type or another non-object. A compiler refuses such code.

@@ -2518,6 +2518,7 @@ pub(super) fn file_order(
                         if kind == DeclKind::Entity { "entity" } else { "package" }
                     ),
                     fix: None,
+                    also: None,
                 });
             }
         }
@@ -2600,6 +2601,7 @@ pub(super) fn file_order(
                     range: units[start].name_range,
                     message: format!("circular dependency: {}", names.join(" -> ")),
                     fix: None,
+                    also: None,
                 });
             }
         }

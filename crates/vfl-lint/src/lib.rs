@@ -51,6 +51,8 @@ pub struct Finding {
     /// For a naming finding: a name for the declaration that follows the
     /// convention, which editors offer to rename it to everywhere.
     pub rename: Option<String>,
+    /// Another way to fix it, which editors offer beside `fix`.
+    pub also: Option<Fix>,
 }
 
 impl Finding {
@@ -61,6 +63,7 @@ impl Finding {
             message: message.into(),
             fix: None,
             rename: None,
+            also: None,
         }
     }
 
@@ -82,6 +85,9 @@ pub struct Diagnostic {
     /// For a naming problem: a name that follows the convention, to rename
     /// the declaration to everywhere (not applied by `--fix`).
     pub rename: Option<String>,
+    /// Another way to fix it, which editors offer beside `fix` (not
+    /// applied by `--fix`).
+    pub also: Option<Fix>,
 }
 
 /// What [`lint`] needs to know about one file.
@@ -445,6 +451,7 @@ fn lint_file(
         let code = d.code;
         let mut finding = Finding::new(code, d.range, d.message.clone());
         finding.fix = d.fix.clone();
+        finding.also = d.also.clone();
         findings.push(finding);
     }
     let max_line_length = rules::options(lint_config, "style/line-length")
@@ -639,6 +646,7 @@ fn lint_file(
             message: finding.message,
             fix: finding.fix,
             rename: finding.rename,
+            also: finding.also,
         });
     }
     (out, errors)

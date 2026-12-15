@@ -157,6 +157,7 @@ pub(crate) fn unit_checks(ctx: &Ctx, unit: UnitId, mut result: UnitResult) -> Un
             range: decl.range,
             message,
             fix,
+            also: None,
         });
     }
     if !unread.is_empty() {
@@ -427,6 +428,7 @@ fn unit_project_checks(
                     range: item.range,
                     message: format!("nothing from `{item_text}` is used"),
                     fix: Some(remove_use_item(text, item)),
+                    also: None,
                 },
             ));
         }
@@ -508,6 +510,7 @@ fn unit_project_checks(
                         })
                         .flatten(),
                     message,
+                    also: None,
                 },
             ));
         }
@@ -582,6 +585,7 @@ fn duplicate_units(ctx: &Ctx, diags: &mut Vec<Diagnostic>) {
                         others.join(", ")
                     ),
                     fix: None,
+                    also: None,
                 });
             }
         }

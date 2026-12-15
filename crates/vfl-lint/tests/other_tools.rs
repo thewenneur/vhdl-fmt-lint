@@ -1699,6 +1699,118 @@ end architecture;
     );
 }
 
+/// A state machine whose `case` has `when others` and `choices` for
+/// states of `(IDLE, SPARE, RUN, WAIT_ACK, DONE)`.
+fn fsm_case(choices: &str) -> String {
+    format!(
+        "library ieee;
+use ieee.std_logic_1164.all;
+entity e is
+  port (clk, go : in std_logic);
+end entity;
+architecture rtl of e is
+  type state_t is (IDLE, SPARE, RUN, WAIT_ACK, DONE);
+  signal state : state_t := IDLE;
+begin
+  process (clk)
+  begin
+    if rising_edge(clk) then
+      case state is
+{choices}        when others =>
+          state <= IDLE;
+      end case;
+    end if;
+  end process;
+end architecture;
+"
+    )
+}
+
+#[test]
+fn fsm_missing_states_and_their_two_fixes() {
+    let rule = "sema/fsm-missing-state";
+    let text = fsm_case(
+        "        when IDLE =>
+          if go = '1' then state <= RUN; end if;
+        when RUN =>
+          state <= WAIT_ACK;
+",
+    );
+    assert_eq!(
+        findings(&text, &[rule]),
+        [
+            "test.vhd:13: sema/fsm-missing-state: `when others` takes states `SPARE`, `WAIT_ACK`, `DONE` of `state_t`: give every state its own `when`"
+        ]
+    );
+    // One alternative doing what `when others` does: nothing changes.
+    let fixed_text = fixed(&text, rule);
+    assert!(
+        fixed_text.contains(
+            "          state <= WAIT_ACK;
+        when SPARE | WAIT_ACK | DONE =>
+          state <= IDLE;
+        when others =>"
+        ),
+        "{fixed_text}"
+    );
+    // Or the states nothing names leave the type; `WAIT_ACK` is assigned.
+    let (_, diagnostics) = run(&[("test.vhd", &text)], &only(&[rule]));
+    let also = diagnostics[0].also.as_ref().unwrap();
+    assert_eq!(also.title, "Remove the 2 unused states from `state_t`");
+    assert!(!also.safe);
+    let removed = apply_fixes(&text, Some(also)).0;
+    assert!(
+        removed.contains("type state_t is (IDLE, RUN, WAIT_ACK);"),
+        "{removed}"
+    );
+
+    // Every state named, or no `when others` (`sema/incomplete-case`'s).
+    let all = fsm_case(
+        "        when IDLE | SPARE | RUN => null;
+        when WAIT_ACK | DONE => null;
+",
+    );
+    assert!(findings(&all, &[rule]).is_empty());
+    let no_others = text.replace("        when others =>\n          state <= IDLE;\n", "");
+    assert!(findings(&no_others, &[rule]).is_empty());
+}
+
+#[test]
+fn fsm_missing_state_removal_needs_the_type_in_the_unit() {
+    let pkg = "package p is
+  type state_t is (IDLE, RUN, DONE);
+end package;
+";
+    let text = "library ieee;
+use ieee.std_logic_1164.all;
+use work.p.all;
+entity e is
+  port (clk : in std_logic);
+end entity;
+architecture rtl of e is
+  signal state : state_t;
+begin
+  process (clk)
+  begin
+    if rising_edge(clk) then
+      case state is
+        when IDLE => state <= RUN;
+        when others => state <= IDLE;
+      end case;
+    end if;
+  end process;
+end architecture;
+";
+    let (lines, diagnostics) = run(
+        &[("p.vhd", pkg), ("test.vhd", text)],
+        &only(&["sema/fsm-missing-state"]),
+    );
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(diagnostics[0].fix.is_some());
+    // Another file may use `DONE`.
+    assert!(diagnostics[0].also.is_none());
+}
+
 #[test]
 fn names_that_must_be_static() {
     let text = "entity test is port (q : out bit; n : in integer); end entity;

@@ -363,6 +363,7 @@ impl<'a> Architecture<'a> {
                     range,
                     message,
                     fix: None,
+                    also: None,
                 });
             }
         }
@@ -614,6 +615,7 @@ impl<'a> Architecture<'a> {
                 range: assignments[first].write.range,
                 message,
                 fix: None,
+                also: None,
             });
         }
     }

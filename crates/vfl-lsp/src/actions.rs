@@ -51,7 +51,7 @@ pub(crate) fn actions(world: &World, file: FileId, start: TextSize, end: TextSiz
         if d.file != file || d.range.end() < start || d.range.start() > end {
             continue;
         }
-        if let Some(fix) = &d.fix {
+        for fix in d.fix.iter().chain(&d.also) {
             fixes.push(Action {
                 title: if fix.safe {
                     fix.title.clone()

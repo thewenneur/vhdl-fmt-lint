@@ -376,6 +376,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        codes::FSM_MISSING_STATE,
+        "A `case` on a state machine's state leaves states of its type to `when others` instead of naming each one.",
+        Warn,
+        Warn,
+        true,
+    ),
+    rule(
         codes::INCOMPLETE_CASE,
         "The choices of a `case` statement or selected assignment leave out values of the selector's subtype, and there is no `when others`.",
         Error,
