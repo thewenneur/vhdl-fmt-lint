@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.7] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.7: when several states a `case` leaves to `when others` are unused, the quick fixes on each state name also remove them all at once, and a fix shared by several problems on a line is listed once.
+
 ## [0.22.6] - 2026-12-15
 
 ### Changed

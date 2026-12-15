@@ -485,7 +485,7 @@ impl<'a> Checker<'a> {
                     decl.spelling
                 ),
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
     }
@@ -681,7 +681,7 @@ impl<'a> Checker<'a> {
                     "`{name}` is not assigned on every path through this combinational process, which infers a latch"
                 ),
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
     }
@@ -905,7 +905,7 @@ impl<'a> Checker<'a> {
                             name(p.clock)
                         ),
                         fix: None,
-                        also: None,
+                        also: Vec::new(),
                     });
                 }
             }

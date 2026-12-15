@@ -293,7 +293,7 @@ impl<'a> Resolver<'a> {
                 range,
                 message,
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
     }

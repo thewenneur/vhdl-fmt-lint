@@ -11,6 +11,15 @@
   alternative or another generate. [`sema/broken-sequence`](docs/lints.md#semabroken-sequence)
   now checks the assignments of every generate body (`for`, `if`, `elsif`, `else`, `case`).
 
+## [0.22.7] - 2026-12-15
+
+### Changed
+
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state): when several missing
+  states are unused, each one's quick fixes also remove them all at once. A problem can
+  now carry any number of extra fixes, and editors offer a fix shared by several problems
+  on a line once.
+
 ## [0.22.6] - 2026-12-15
 
 ### Added

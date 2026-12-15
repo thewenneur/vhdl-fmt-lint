@@ -220,7 +220,7 @@ impl Checker<'_> {
                 range,
                 message,
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
         self.reset_uses.push(ResetUse {
@@ -281,7 +281,7 @@ impl Checker<'_> {
                     "`{name}` is not reset by `{reset_name}` in this process, so the reset acts as an enable on it"
                 ),
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
     }
@@ -298,7 +298,7 @@ impl Checker<'_> {
             range: i.range,
             message: i.message,
             fix: None,
-            also: None,
+            also: Vec::new(),
         }));
     }
 }

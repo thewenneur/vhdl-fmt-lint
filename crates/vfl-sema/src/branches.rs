@@ -101,7 +101,7 @@ impl Analysis {
                 range,
                 message,
                 fix,
-                also: None,
+                also: Vec::new(),
             })
             .collect();
         MissingBranches {

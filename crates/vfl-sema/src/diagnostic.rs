@@ -51,8 +51,8 @@ pub struct Diagnostic {
     pub range: TextRange,
     pub message: String,
     pub fix: Option<Fix>,
-    /// Another way to fix it, which editors offer beside `fix`.
-    pub also: Option<Fix>,
+    /// Other ways to fix it, which editors offer beside `fix`.
+    pub also: Vec<Fix>,
 }
 
 /// The codes semantic analysis reports.

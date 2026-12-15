@@ -3196,7 +3196,7 @@ entity fsm is
   port (clk, go : in std_logic);
 end entity;
 architecture rtl of fsm is
-  type state_t is (IDLE, RUN, SPARE);
+  type state_t is (IDLE, RUN, SPARE, DONE);
   signal state : state_t;
 begin
   process (clk)
@@ -3219,16 +3219,27 @@ end architecture;
     let fixes = quick_fixes(&mut client, &uri, 6);
     let add = fix(
         &fixes,
-        "Add `when RUN | SPARE`, doing what `when others` does",
+        "Add `when RUN | SPARE | DONE`, doing what `when others` does",
     );
     assert!(apply(FSM, &add["edit"], &uri).contains(
-        "        when RUN | SPARE => state <= IDLE;\n        when others => state <= IDLE;"
+        "        when RUN | SPARE | DONE => state <= IDLE;\n        when others => state <= IDLE;"
     ));
+    // The line has three findings: each fix is offered once.
+    let titles: Vec<&str> = fixes.iter().filter_map(|f| f["title"].as_str()).collect();
+    let mut unique = titles.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(titles.len(), unique.len(), "{titles:#?}");
     let remove = fix(
         &fixes,
         "Remove the unused state `SPARE` from `state_t` (may change behavior)",
     );
-    assert!(apply(FSM, &remove["edit"], &uri).contains("type state_t is (IDLE, RUN);"));
+    assert!(apply(FSM, &remove["edit"], &uri).contains("type state_t is (IDLE, RUN, DONE);"));
+    let all = fix(
+        &fixes,
+        "Remove the 2 unused states from `state_t` (may change behavior)",
+    );
+    assert!(apply(FSM, &all["edit"], &uri).contains("type state_t is (IDLE, RUN);"));
 }
 
 /// A hierarchy as indented lines: `label: name(architecture)`, with

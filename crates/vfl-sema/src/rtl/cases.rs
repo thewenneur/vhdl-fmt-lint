@@ -397,7 +397,7 @@ impl<'a> Checker<'a> {
                     self.ctx.line_of(self.file, earlier.start())
                 ),
                 fix,
-                also: None,
+                also: Vec::new(),
             });
         }
         self.diags.extend(diags);
@@ -488,7 +488,7 @@ impl<'a> Checker<'a> {
             range: keyword.text_range(),
             message,
             fix,
-            also: None,
+            also: Vec::new(),
         });
     }
 

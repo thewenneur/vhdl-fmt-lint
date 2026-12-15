@@ -784,7 +784,8 @@ Two fixes:
   design does not change; `when others` stays for illegal encodings). Split it to give a
   state its own behavior. This is the fix `vfl lint --fix` applies.
 - **Remove the unused state from the type**: offered on a missing state that nothing names
-  (`SPARE` here, but not `WAIT_ACK`, which is assigned). Offered in editors only, when the
+  (`SPARE` here, but not `WAIT_ACK`, which is assigned). When several are unused, each one
+  also offers **Remove the N unused states** at once. Offered in editors only, when the
   type is declared in the same architecture, which then holds every use of it. Unsafe:
   `'high`, `'pos` and the state encoding change.
 
