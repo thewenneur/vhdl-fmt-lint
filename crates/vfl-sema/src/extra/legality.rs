@@ -34,6 +34,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::STATIC_NAME) || u.on(codes::ASSOCIATION) {
         static_names(u, out);
     }
+    if u.on(codes::ASSOCIATION) {
+        call_classes(u, out);
+    }
     let kind = u.on(codes::ASSIGNMENT_KIND);
     let misplaced = u.on(codes::MISPLACED_STATEMENT);
     let returns = u.on(codes::RETURN_VALUE);
@@ -494,6 +497,100 @@ fn output_reads(u: &Unit, out: &mut Vec<Diagnostic>) {
 }
 
 // ---- E2: `:=` to a signal, `<=` to a variable --------------------------------
+
+/// Actuals of the wrong class for a `signal` or `variable` parameter: a
+/// signal given to a variable parameter, or a variable to a signal one.
+// shortcut: only procedures declared in the same design unit, whose
+// parameter classes can be read from the tree; widen if the class is ever
+// kept on `Decl`.
+fn call_classes(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    // Only calls by the name of a procedure of this unit are resolved.
+    let local: Vec<String> = u
+        .nodes(SUBPROGRAM_BODY)
+        .iter()
+        .filter_map(|b| b.first_child().filter(|s| s.kind() == PROCEDURE_SPEC))
+        .filter_map(|spec| crate::syntax::designator(&spec))
+        .map(|t| t.text().to_owned())
+        .collect();
+    if local.is_empty() {
+        return;
+    }
+    let here = u.node.text_range();
+    // Reading a class walks the tree: the same parameters come back often.
+    let mut classes: FxHashMap<DeclId, &'static str> = FxHashMap::default();
+    let mut class_of = |id: DeclId, decl: &Decl, mode: Mode| {
+        *classes
+            .entry(id)
+            .or_insert_with(|| parameter_class(u, decl, mode))
+    };
+    for call in u.nodes(PROCEDURE_CALL_STMT) {
+        let Some(head) = call.children().next().filter(|h| h.kind() == CALL_EXPR) else {
+            continue;
+        };
+        let Some(name) = head.children().next() else {
+            continue;
+        };
+        let called = name.first_token();
+        if !called.is_some_and(|t| local.iter().any(|l| l.eq_ignore_ascii_case(t.text()))) {
+            continue;
+        }
+        let Some((_, procedure)) = u.named(&name) else {
+            continue;
+        };
+        let (DeclKind::Procedure, Some(params)) = (procedure.kind, &procedure.params) else {
+            continue;
+        };
+        if procedure.file != u.file || !here.contains_range(procedure.range) {
+            continue;
+        }
+        let Some(list) = head.children().find(|c| c.kind() == ASSOCIATION_LIST) else {
+            continue;
+        };
+        for (i, element) in list.children().enumerate() {
+            let parts: Vec<SyntaxNode> = element.children().collect();
+            let (param, actual) = match parts.as_slice() {
+                [actual] => (params.get(i).copied(), actual),
+                [formal, actual] => {
+                    let key =
+                        vfl_syntax::identifier_key(formal.text().to_string().trim()).to_string();
+                    let named = params
+                        .iter()
+                        .find(|&&p| u.decl(p).is_some_and(|d| d.name == key));
+                    (named.copied(), actual)
+                }
+                _ => continue,
+            };
+            let Some((param_id, param)) = param.and_then(|p| Some((p, u.decl(p)?))) else {
+                continue;
+            };
+            let DeclKind::Parameter { mode, .. } = param.kind else {
+                continue;
+            };
+            let Some((id, decl)) = u.target_object(actual) else {
+                continue;
+            };
+            let actual_class = match decl.kind {
+                DeclKind::Signal | DeclKind::Port { .. } => "signal",
+                DeclKind::Variable => "variable",
+                DeclKind::Parameter { mode, .. } => class_of(id, decl, mode),
+                _ => continue,
+            };
+            let formal = class_of(param_id, param, mode);
+            if formal != "signal" && formal != "variable" {
+                continue;
+            }
+            if actual_class.is_empty() || actual_class == formal {
+                continue;
+            }
+            let message = format!(
+                "`{}` is a {actual_class} and cannot be the actual of {formal} parameter `{}`",
+                decl.spelling, param.spelling
+            );
+            u.push(out, codes::ASSOCIATION, trimmed(actual), message);
+        }
+    }
+}
 
 /// The class of a parameter of this file: the word that starts its
 /// declaration, else `constant` for mode `in` and `variable` for the
