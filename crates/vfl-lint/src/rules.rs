@@ -1258,7 +1258,7 @@ pub const RULES: &[Rule] = &[
         true,
     ),
     rule(
-        crate::structure::OTHERS_POSITION,
+        extra_codes::OTHERS_POSITION,
         "`others` is not the last choice, or is combined with other choices.",
         Error,
         Error,

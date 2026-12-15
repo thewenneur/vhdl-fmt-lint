@@ -27,6 +27,9 @@
 
 ### Changed
 
+- `sema/others-position` moved from the lint checks to the semantic checks of `vfl-sema`,
+  so tools that use the analysis alone (a simulator) see it too. It now also reports
+  `others` out of place in a selected variable assignment.
 - [`sema/attribute-specification`](docs/lints.md#semaattribute-specification) also reports
   an attribute that is not declared, a numeric literal that is not of the attribute's type,
   the attribute of a design unit specified outside that unit, and a specification after

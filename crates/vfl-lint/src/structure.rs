@@ -1,6 +1,5 @@
 //! Rules on the structure of the code, from its syntax tree and comments:
-//! nesting depth, declarations of several objects, `others` choices out
-//! of place, library clauses nothing needs, deprecated packages, names
+//! nesting depth, declarations of several objects, library clauses nothing needs, deprecated packages, names
 //! reserved elsewhere, operators whose precedence surprises, nested
 //! comments, literal forms, vector directions, prohibited constructs,
 //! unknown pragmas, missing labels, encrypted blocks.
@@ -14,7 +13,6 @@ use crate::style::StyleContext;
 
 pub const NESTING_DEPTH: &str = "style/nesting-depth";
 pub const MULTIPLE_DECLARATIONS: &str = "style/multiple-declarations";
-pub const OTHERS_POSITION: &str = "sema/others-position";
 pub const UNNEEDED_LIBRARY: &str = "style/unneeded-library";
 pub const DEPRECATED_PACKAGE: &str = "style/deprecated-package";
 pub const RESERVED_WORD: &str = "style/reserved-word";
@@ -47,7 +45,6 @@ pub struct Options {
 pub const IDS: &[&str] = &[
     NESTING_DEPTH,
     MULTIPLE_DECLARATIONS,
-    OTHERS_POSITION,
     UNNEEDED_LIBRARY,
     DEPRECATED_PACKAGE,
     RESERVED_WORD,
@@ -72,7 +69,6 @@ pub fn check(
     }
     let depth = enabled(NESTING_DEPTH);
     let multiple = enabled(MULTIPLE_DECLARATIONS);
-    let others = enabled(OTHERS_POSITION);
     let library = enabled(UNNEEDED_LIBRARY);
     let deprecated = enabled(DEPRECATED_PACKAGE);
     let precedence = enabled(OPERATOR_PRECEDENCE);
@@ -85,9 +81,6 @@ pub fn check(
         let kind = g.kind();
         (depth && matches!(kind, PROCESS_STMT | SUBPROGRAM_BODY))
             || (multiple && matches!(kind, SIGNAL_DECL | VARIABLE_DECL | CONSTANT_DECL))
-            || (others && kind == CASE_STMT && others_misplaced(g, CASE_ALTERNATIVE))
-            || (others && kind == AGGREGATE && others_misplaced(g, ELEMENT_ASSOCIATION))
-            || (others && kind == SELECTED_WAVEFORMS)
             || (library && kind == DESIGN_UNIT)
             || (deprecated && kind == USE_CLAUSE)
             || (precedence && kind == BINARY_EXPR && precedence_candidate(g))
@@ -239,15 +232,7 @@ pub fn check(
             SyntaxKind::SIGNAL_DECL | SyntaxKind::VARIABLE_DECL | SyntaxKind::CONSTANT_DECL => {
                 multiple_declaration(ctx, &node, out)
             }
-            SyntaxKind::CASE_STMT => {
-                if others && others_misplaced_node(&node) {
-                    others_position(&node, out);
-                }
-                if labels {
-                    missing_label(ctx, &node, &options.labels, out);
-                }
-            }
-            SyntaxKind::AGGREGATE | SyntaxKind::SELECTED_WAVEFORMS => others_position(&node, out),
+            SyntaxKind::CASE_STMT => missing_label(ctx, &node, &options.labels, out),
             SyntaxKind::DESIGN_UNIT => libraries(ctx, &node, &prefixes, out),
             SyntaxKind::USE_CLAUSE => deprecated_package(ctx, &node, out),
             SyntaxKind::BINARY_EXPR => operator_precedence(&node, out),
@@ -375,8 +360,6 @@ fn replace(title: String, range: TextRange, text: &str, safe: bool) -> Fix {
     }
 }
 
-// ---- `others` out of place ---------------------------------------------------------
-
 /// Whether `text` contains `word` (ASCII, lowercase, containing
 /// `protect`), in any case.
 fn contains_ignore_case(text: &str, word: &str) -> bool {
@@ -390,45 +373,6 @@ fn contains_ignore_case(text: &str, word: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case(word.as_bytes()))
 }
 
-/// Whether a `case` or an aggregate has an `others` choice that is not
-/// alone in the last item, read on the green tree.
-fn others_misplaced(g: GreenAt<'_, vfl_syntax::Vhdl>, item: SyntaxKind) -> bool {
-    let items: Vec<_> = g.nodes().filter(|n| n.kind() == item).collect();
-    items.iter().enumerate().any(|(i, it)| {
-        it.nodes()
-            .filter(|c| c.kind() == SyntaxKind::CHOICES)
-            .any(|choices| {
-                let others = choices.tokens().any(|(k, _)| k == SyntaxKind::OTHERS_KW);
-                let count = choices.nodes().count()
-                    + choices.tokens().filter(|(k, _)| !k.is_trivia()).count();
-                others && (count != 1 || i + 1 != items.len())
-            })
-    })
-}
-
-/// [`others_misplaced`] for a `case` also checked for labels.
-fn others_misplaced_node(node: &SyntaxNode) -> bool {
-    let items: Vec<_> = node
-        .children()
-        .filter(|n| n.kind() == SyntaxKind::CASE_ALTERNATIVE)
-        .collect();
-    items.iter().enumerate().any(|(i, it)| {
-        it.children()
-            .filter(|c| c.kind() == SyntaxKind::CHOICES)
-            .any(|choices| {
-                choices
-                    .child_token(|k| k == SyntaxKind::OTHERS_KW)
-                    .is_some()
-                    && (choices
-                        .children_with_tokens()
-                        .filter(|e| !e.kind().is_trivia())
-                        .count()
-                        != 1
-                        || i + 1 != items.len())
-            })
-    })
-}
-
 /// Whether a binary expression may be one `operator_precedence` reports:
 /// a relation whose left operand is a `not`, or a shift.
 fn precedence_candidate(g: GreenAt<'_, vfl_syntax::Vhdl>) -> bool {
@@ -440,47 +384,6 @@ fn precedence_candidate(g: GreenAt<'_, vfl_syntax::Vhdl>) -> bool {
         SLL_KW | SRL_KW | SLA_KW | SRA_KW | ROL_KW | ROR_KW => true,
         EQ | NEQ | LT | LTE | GT | GTE => g.nodes().next().is_some_and(|l| l.kind() == UNARY_EXPR),
         _ => false,
-    }
-}
-
-fn others_position(node: &SyntaxNode, out: &mut Vec<Finding>) {
-    let (kind, what) = match node.kind() {
-        SyntaxKind::CASE_STMT => (SyntaxKind::CASE_ALTERNATIVE, "case alternative"),
-        SyntaxKind::AGGREGATE => (SyntaxKind::ELEMENT_ASSOCIATION, "association"),
-        _ => (SyntaxKind::WAVEFORM, "choice"),
-    };
-    let items: Vec<SyntaxNode> = node.children().filter(|n| n.kind() == kind).collect();
-    for (i, item) in items.iter().enumerate() {
-        let choices = if kind == SyntaxKind::WAVEFORM {
-            // `with s select x <= a when others, b when c;`: the choices
-            // follow each waveform.
-            item.next_sibling()
-                .filter(|n| n.kind() == SyntaxKind::CHOICES)
-        } else {
-            item.children().find(|n| n.kind() == SyntaxKind::CHOICES)
-        };
-        let Some(choices) = choices else { continue };
-        let Some(others) = choices.child_token(|k| k == SyntaxKind::OTHERS_KW) else {
-            continue;
-        };
-        let alone = choices
-            .children_with_tokens()
-            .filter(|e| !e.kind().is_trivia())
-            .count()
-            == 1;
-        if !alone {
-            out.push(Finding::new(
-                OTHERS_POSITION,
-                others.text_range(),
-                "`others` cannot be combined with other choices",
-            ));
-        } else if i + 1 != items.len() {
-            out.push(Finding::new(
-                OTHERS_POSITION,
-                others.text_range(),
-                format!("`others` must be the last {what}"),
-            ));
-        }
     }
 }
 
