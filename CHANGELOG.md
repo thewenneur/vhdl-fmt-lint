@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- [`sema/read-only-target`](docs/lints.md#semaread-only-target) also reports a constant,
+  generic, loop or generate parameter or literal connected to an `out`, `inout` or
+  `buffer` port of an instance: `o => '0'`.
+
 ## [0.22.4] - 2026-12-15
 
 ### Changed
