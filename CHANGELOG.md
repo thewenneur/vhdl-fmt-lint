@@ -27,6 +27,8 @@
 
 ### Changed
 
+- `sema/read-only-target` also reports a constant, generic, loop or generate parameter or `in`
+  parameter given as the actual of an `out` or `inout` parameter of a procedure.
 - `sema/others-position` moved from the lint checks to the semantic checks of `vfl-sema`,
   so tools that use the analysis alone (a simulator) see it too. It now also reports
   `others` out of place in a selected variable assignment.

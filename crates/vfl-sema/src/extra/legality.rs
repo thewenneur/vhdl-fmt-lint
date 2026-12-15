@@ -14,6 +14,7 @@ use crate::diagnostic::{Diagnostic, Edit, Fix};
 pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::READ_ONLY_TARGET) {
         read_only_targets(u, out);
+        call_actuals(u, out);
     }
     if u.on(codes::STANDARD_FEATURE) && u.standard < vfl_syntax::Standard::Vhdl2008 {
         output_reads(u, out);
@@ -256,6 +257,92 @@ fn read_only_targets(u: &Unit, out: &mut Vec<Diagnostic>) {
             trimmed(&target),
             format!("`{}` is {what} and cannot be assigned", decl.spelling),
         );
+    }
+}
+
+/// A constant, generic, loop parameter or `in` parameter as the actual of
+/// an `out` or `inout` parameter of the procedure a call names.
+fn call_actuals(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let read_only = |kind: DeclKind| {
+        matches!(
+            kind,
+            DeclKind::Parameter { mode: Mode::In, .. }
+                | DeclKind::Constant
+                | DeclKind::Generic { .. }
+                | DeclKind::LoopParameter
+                | DeclKind::GenerateParameter
+        )
+    };
+    for call in u.nodes(PROCEDURE_CALL_STMT) {
+        // Most calls name no such object: they are skipped without a walk.
+        // The resolver marks the actuals of `out` parameters, and of calls it
+        // could not resolve, as written.
+        let names_one = u.refs_in(call.text_range()).iter().any(|r| {
+            matches!(r.access, Access::Write | Access::ReadWrite)
+                && super::single_decl(r)
+                    .and_then(|id| u.decl(id))
+                    .is_some_and(|d| read_only(d.kind))
+        });
+        if !names_one {
+            continue;
+        }
+        let Some(head) = call.children().next().filter(|h| h.kind() == CALL_EXPR) else {
+            continue;
+        };
+        let Some((_, procedure)) = head.children().next().and_then(|h| u.named(&h)) else {
+            continue;
+        };
+        let (DeclKind::Procedure, Some(params)) = (procedure.kind, &procedure.params) else {
+            continue;
+        };
+        let Some(list) = head.children().find(|c| c.kind() == ASSOCIATION_LIST) else {
+            continue;
+        };
+        for (i, element) in list.children().enumerate() {
+            let parts: Vec<SyntaxNode> = element.children().collect();
+            let (param, actual) = match parts.as_slice() {
+                [actual] => (params.get(i).copied(), actual),
+                [formal, actual] => {
+                    let key =
+                        vfl_syntax::identifier_key(formal.text().to_string().trim()).to_string();
+                    let named = params
+                        .iter()
+                        .find(|&&p| u.decl(p).is_some_and(|d| d.name == key));
+                    (named.copied(), actual)
+                }
+                _ => continue,
+            };
+            let written = param.and_then(|p| u.decl(p)).is_some_and(|p| {
+                matches!(
+                    p.kind,
+                    DeclKind::Parameter {
+                        mode: Mode::Out | Mode::InOut | Mode::Buffer,
+                        ..
+                    }
+                )
+            });
+            if !written {
+                continue;
+            }
+            let Some((_, decl)) = u.target_object(actual) else {
+                continue;
+            };
+            let what = match decl.kind {
+                // shortcut: input ports are left out: a VHDL-2019 mode view read as VHDL-2008 looks like one; add them with a check of the standard if a design needs it.
+                DeclKind::Parameter { mode: Mode::In, .. } => "a parameter of mode `in`",
+                DeclKind::Constant => "a constant",
+                DeclKind::Generic { .. } => "a generic",
+                DeclKind::LoopParameter => "a loop parameter",
+                DeclKind::GenerateParameter => "a generate parameter",
+                _ => continue,
+            };
+            let message = format!(
+                "`{}` is {what} and cannot be the actual of an `out` or `inout` parameter",
+                decl.spelling
+            );
+            u.push(out, codes::READ_ONLY_TARGET, trimmed(actual), message);
+        }
     }
 }
 
