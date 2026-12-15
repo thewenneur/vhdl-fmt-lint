@@ -25,6 +25,11 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::OTHERS_POSITION) {
         others_positions(u, out);
     }
+    if u.on(codes::ALIAS) {
+        for node in u.nodes(SyntaxKind::ALIAS_DECL) {
+            alias(u, node, out);
+        }
+    }
     let kind = u.on(codes::ASSIGNMENT_KIND);
     let misplaced = u.on(codes::MISPLACED_STATEMENT);
     let returns = u.on(codes::RETURN_VALUE);
@@ -2733,5 +2738,74 @@ fn others_position(
             continue;
         };
         u.push(out, codes::OTHERS_POSITION, others.text_range(), message);
+    }
+}
+
+// ---- aliases -----------------------------------------------------------------------
+
+/// The type a type or subtype declaration is of.
+fn base_type(u: &Unit, mut id: DeclId) -> Option<DeclId> {
+    for _ in 0..32 {
+        let decl = u.decl(id)?;
+        match decl.kind {
+            DeclKind::Type => return Some(id),
+            DeclKind::Subtype => id = decl.subtype?,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// `alias a : t is n;`: a subtype indication only for an object, and of
+/// the type of the object.
+// shortcut: an alias of an element or a slice (`is s(3)`) is not checked; read the element type when a design needs it.
+fn alias(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let Some(indication) = node.children().find(|c| c.kind() == SUBTYPE_INDICATION) else {
+        return;
+    };
+    let Some(named) = node
+        .children()
+        .last()
+        .filter(|n| matches!(n.kind(), NAME | SELECTED_NAME))
+    else {
+        return;
+    };
+    let Some((object, decl)) = u.named(&named) else {
+        return;
+    };
+    if !decl.kind.is_object() {
+        if !matches!(decl.kind, DeclKind::Alias) {
+            let message = format!(
+                "`{}` is not an object: its alias cannot have a subtype indication",
+                decl.spelling
+            );
+            u.push(out, codes::ALIAS, trimmed(&indication), message);
+        }
+        return;
+    }
+    let mut mark = indication
+        .children()
+        .find(|c| c.kind() != RESOLUTION_INDICATION);
+    while let Some(m) = mark.clone().filter(|m| m.kind() == CALL_EXPR) {
+        mark = m.children().next();
+    }
+    let Some((mark, _)) = mark.and_then(|m| u.named(&m)) else {
+        return;
+    };
+    let given = base_type(u, mark);
+    let of_object = u
+        .decl(object)
+        .and_then(|d| d.subtype)
+        .and_then(|t| base_type(u, t));
+    if let (Some(given), Some(of_object)) = (given, of_object)
+        && given != of_object
+        && let Some(t) = u.decl(of_object)
+    {
+        let message = format!(
+            "`{}` is of type `{}`: the subtype of its alias must be of that type",
+            decl.spelling, t.spelling
+        );
+        u.push(out, codes::ALIAS, trimmed(&indication), message);
     }
 }

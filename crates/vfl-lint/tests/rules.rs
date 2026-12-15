@@ -114,6 +114,30 @@ fn syntax_errors_are_reported_in_every_preset() {
 }
 
 #[test]
+fn syntax_errors_hide_the_other_rules() {
+    // `begn` turns the statements into bad declarations: the signal looks
+    // unused.
+    let text = "entity test is\n  port (clk : in bit; q : out bit);\nend entity;\n\
+architecture rtl of test is\n  signal s : bit;\nbegn\n  s <= clk;\n  q <= s;\nend architecture;\n";
+    let rules = ["sema/unused-signal", "syntax/error"];
+    let lines = findings(text, &rules);
+    assert!(!lines.is_empty(), "{lines:#?}");
+    assert!(
+        lines.iter().all(|l| l.contains("syntax/error")),
+        "{lines:#?}"
+    );
+    // With `syntax/error` off, the other rules show.
+    let (lines, _) = run(
+        &[("test.vhd", text)],
+        "[lint]\npreset = \"none\"\n[lint.rules]\n\"sema/unused-signal\" = \"warn\"\n\"syntax/error\" = \"off\"\n",
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("unused-signal")),
+        "{lines:#?}"
+    );
+}
+
+#[test]
 fn line_length() {
     let max = |max: usize| {
         format!(

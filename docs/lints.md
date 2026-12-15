@@ -146,6 +146,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/end-name`](#semaend-name) | error | error |  |
 | [`sema/no-value`](#semano-value) | error | error |  |
+| [`sema/alias`](#semaalias) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -242,8 +243,11 @@ comments with `//`: `// vfl-ignore rule-id`.
 
 The file does not parse: a token is missing or unexpected, or a construct is not allowed by
 the configured `project.standard` (for example a VHDL-2008 feature in a VHDL-93 project).
-The parser recovers, so the rest of the file is still analyzed. This rule is on in every
-preset, `none` included, but can still be turned off.
+Syntax errors take priority: while a file has one, it is the only kind of problem reported
+for that file, since the other rules would read a tree the parser had to patch up and
+report problems that are not there. Fix the syntax and the other rules come back. Other
+files are still analyzed with what the parser recovered. This rule is on in every preset,
+`none` included, but can still be turned off, and then the other rules report as usual.
 
 ## `sema`
 
@@ -1513,6 +1517,12 @@ statements are checked. A compiler refuses such code.
 A unit or a label is used where a value is expected.
 
 An entity, an architecture, a package, a configuration, a component or the label of a statement has no value: `x <= rtl;` for an architecture `rtl`, `return p1;` for a process `p1`. The prefix of an expanded name (`p1.v`) or of an attribute (`p1'path_name`) is not reported. A compiler refuses such code.
+
+### `sema/alias`
+
+The subtype indication of an alias is not of the type of the object it names, or names no object.
+
+`alias b : bit is count;` for an integer `count`, or `alias t2 : t is t;` for a type `t` (an alias of a type, subprogram or other non-object has no subtype indication). A compiler refuses such code.
 
 ### `sema/gated-clock`
 
