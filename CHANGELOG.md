@@ -4,6 +4,9 @@
 
 ### Added
 
+- [`sema/alias`](docs/lints.md#semaalias) (error): the subtype indication of an alias is not
+  of the type of the object it names (`alias b : bit is count;` for an integer), or the
+  alias names a type or another non-object. A compiler refuses such code.
 - [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
   is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
   compiler refuses such code. `sema/constraint` reports one as the bound of a type too.
