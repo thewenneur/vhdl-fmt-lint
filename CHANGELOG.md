@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-15
+
 ### Added
 
 - [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) (warn): a `case` on a
