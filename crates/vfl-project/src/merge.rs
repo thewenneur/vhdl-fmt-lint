@@ -303,16 +303,21 @@ pub(crate) fn decide(
     let n = paths.len();
     let dirs = Dirs::new(paths);
     let firm = firm(paths, &dirs, summaries, fixed);
-    // A file by its path from the root of the project.
-    // shortcut: the root is found where the first path ends with its relative form; where
-    // the separators differ (Windows) paths stay whole.
-    let root = (paths.first().zip(relative.first()))
-        .and_then(|(p, r)| p.to_str()?.strip_suffix(r.as_str()).map(PathBuf::from));
-    let shown = |path: &Path| {
-        let inside = root
-            .as_deref()
-            .and_then(|root| path.strip_prefix(root).ok());
-        inside.unwrap_or(path).display().to_string()
+    // A file by its path from the root of the project, `/` between its parts: the root is
+    // the first path less as many parts as its relative form has.
+    let root = (paths.first().zip(relative.first())).map(|(p, r)| {
+        let up = r.split(['/', '\\']).filter(|part| !part.is_empty()).count();
+        p.ancestors().nth(up).unwrap_or(p).to_path_buf()
+    });
+    let shown = |path: &Path| match root
+        .as_deref()
+        .and_then(|root| path.strip_prefix(root).ok())
+    {
+        Some(inside) => (inside.components())
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => path.display().to_string(),
     };
     let all: Vec<Vec<Candidate>> = (0..n)
         .map(|i| {
