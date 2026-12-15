@@ -108,6 +108,9 @@ pub fn analyze(text: &str) -> String {
         if let Some(fix) = &d.fix {
             write!(out, " [fix: {}]", fix.title).unwrap();
         }
+        if let Some(fix) = &d.also {
+            write!(out, " [also: {}]", fix.title).unwrap();
+        }
         out.push('\n');
     }
     out

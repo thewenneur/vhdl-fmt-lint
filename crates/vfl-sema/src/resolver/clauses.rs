@@ -25,6 +25,7 @@ impl<'a> Resolver<'a> {
                             "library `{key}` is not part of the project; names from it are not checked"
                         ),
                         fix: None,
+                        also: None,
                     });
                 }
                 self.refs.push(Reference {
