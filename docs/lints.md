@@ -1466,6 +1466,8 @@ Two `use p.all` clauses make homographs from two packages visible; the call is a
 
 A signal is assigned with `:=` or a variable with `<=`.
 
+A parameter counts by its class: an `out` or `inout` parameter declared without `signal` is a variable (`procedure p (x : out real)` assigns `x := 1.0;`).
+
 Fix (safe): replaces the operator with the right one.
 
 ### `sema/association`
@@ -1691,6 +1693,8 @@ Code needs a later VHDL standard than the one configured: an output port is read
 Syntax of later standards (`process (all)`, `?=`, external names) is already a `syntax/error` with the standard configured; this rule reports what only analysis shows.
 
 An output port connected to an `inout` or `buffer` port of an instance is such a read.
+
+A condition that is a `bit` or `std_ulogic` object (`assert k;`, `if s then`) needs VHDL-2008, which applies `??` to it.
 
 ### `sema/state-type`
 

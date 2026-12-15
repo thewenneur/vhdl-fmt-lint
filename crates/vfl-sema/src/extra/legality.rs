@@ -18,6 +18,7 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     }
     if u.on(codes::STANDARD_FEATURE) && u.standard < vfl_syntax::Standard::Vhdl2008 {
         output_reads(u, out);
+        bit_conditions(u, out);
     }
     if u.on(codes::READ_ONLY_TARGET) || u.on(codes::STANDARD_FEATURE) {
         port_actuals(u, out);
@@ -412,6 +413,54 @@ fn port_actuals(u: &Unit, out: &mut Vec<Diagnostic>) {
 
 // ---- E16: features of a later standard ---------------------------------------
 
+/// Conditions that are a `bit` or `std_ulogic` object: VHDL-2008 applies
+/// `??` to them, earlier standards want a boolean.
+// shortcut: only a condition that is a name; an expression of such a type (`a and b`) is not typed here.
+fn bit_conditions(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let mut conditions = Vec::new();
+    for node in u.nodes(IF_STMT) {
+        let mut after = false;
+        for e in node.children_with_tokens() {
+            match e {
+                rowan::NodeOrToken::Token(t) => after = matches!(t.kind(), IF_KW | ELSIF_KW),
+                rowan::NodeOrToken::Node(n) if after => {
+                    conditions.push(n);
+                    after = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    let first = |n: &SyntaxNode| n.children().next();
+    conditions.extend(u.nodes(ASSERT_STMT).iter().filter_map(first));
+    conditions.extend(u.nodes(WHILE_SCHEME).iter().filter_map(first));
+    for condition in conditions.iter().filter(|c| c.kind() == NAME) {
+        let Some((_, decl)) = u.named(condition) else {
+            continue;
+        };
+        if !decl.kind.is_object() {
+            continue;
+        }
+        let Some(base) = decl
+            .subtype
+            .and_then(|t| base_type(u, t))
+            .and_then(|t| u.decl(t))
+        else {
+            continue;
+        };
+        if matches!(base.name.as_str(), "bit" | "std_ulogic")
+            && u.analysis.files()[base.file as usize].builtin
+        {
+            let message = format!(
+                "`{}` is of type `{}`: a condition of that type requires VHDL-2008",
+                decl.spelling, base.spelling
+            );
+            u.push(out, codes::STANDARD_FEATURE, trimmed(condition), message);
+        }
+    }
+}
+
 /// Reads of `out` ports, which VHDL-2008 allows and earlier standards
 /// do not.
 fn output_reads(u: &Unit, out: &mut Vec<Diagnostic>) {
@@ -446,6 +495,34 @@ fn output_reads(u: &Unit, out: &mut Vec<Diagnostic>) {
 
 // ---- E2: `:=` to a signal, `<=` to a variable --------------------------------
 
+/// The class of a parameter of this file: the word that starts its
+/// declaration, else `constant` for mode `in` and `variable` for the
+/// others; empty when not known.
+fn parameter_class(u: &Unit, decl: &Decl, mode: Mode) -> &'static str {
+    use SyntaxKind::*;
+    if decl.file != u.file {
+        return "";
+    }
+    let Some(node) = interface_decl(u, decl) else {
+        return "";
+    };
+    let word = node
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find_map(|t| match t.kind() {
+            SIGNAL_KW => Some("signal"),
+            VARIABLE_KW => Some("variable"),
+            CONSTANT_KW => Some("constant"),
+            FILE_KW => Some("file"),
+            _ => None,
+        });
+    word.unwrap_or(if mode == Mode::In {
+        "constant"
+    } else {
+        "variable"
+    })
+}
+
 fn assignment_kind(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     let Some(target) = node.children().find(|n| n.kind() != SyntaxKind::LABEL) else {
         return;
@@ -454,11 +531,21 @@ fn assignment_kind(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         return;
     };
     let variable = node.kind() == SyntaxKind::VARIABLE_ASSIGN_STMT;
+    let class = match decl.kind {
+        DeclKind::Parameter { mode, .. } => parameter_class(u, decl, mode),
+        _ => "",
+    };
     let (wrong, right, what) = match decl.kind {
         DeclKind::Signal | DeclKind::Port { .. } if variable => {
             (SyntaxKind::COLON_EQ, "<=", "a signal")
         }
+        DeclKind::Parameter { .. } if variable && class == "signal" => {
+            (SyntaxKind::COLON_EQ, "<=", "a signal parameter")
+        }
         DeclKind::Variable if !variable => (SyntaxKind::LTE, ":=", "a variable"),
+        DeclKind::Parameter { .. } if !variable && class == "variable" => {
+            (SyntaxKind::LTE, ":=", "a variable parameter")
+        }
         _ => return,
     };
     let Some(op) = token(node, wrong) else {

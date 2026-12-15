@@ -39,6 +39,10 @@
 
 ### Changed
 
+- `sema/assignment-kind` also reports a signal assignment to a variable parameter (an `out`
+  or `inout` parameter declared without `signal`) and a variable assignment to a signal
+  parameter. `sema/standard-feature` reports a condition that is a `bit` or `std_ulogic`
+  object before VHDL-2008.
 - `project/library-conflict` is shorter, and names who holds each opinion: a list by its
   path from the project root, the code by the reference that places the file
   (`` `good.pkg` in tb/tb.vhd `` rather than "the code").
