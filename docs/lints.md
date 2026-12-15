@@ -886,9 +886,12 @@ A resolved signal that a driver may set to `'Z'` (a tri-state bus) is never repo
 Parts: drivers of different elements, slices or record fields (`v(3 downto 0)` and
 `v(7 downto 4)`, `r.f` and `r.g`) do not overlap, when their indexes are static. A part
 whose index is not static (`v(i)` in a `for` generate or a loop) is taken not to overlap any
-other part. Statements in an `if` or `case` generate are left out, as their alternatives
-never coexist, as are procedure calls (the modes of their parameters are not always known)
-and `inout` ports of instances. `warn` in `recommended`, `error` in `strict`.
+other part. Statements in `if` and `case` generates (with VHDL-2008 `elsif` and `else`
+alternatives) count against the statements outside them and in the same alternative; the
+alternatives of one generate never coexist, and neither are statements in two different
+generates compared (`if WIDE generate` and `if not WIDE generate`). Procedure calls (the
+modes of their parameters are not always known) and `inout` ports of instances are left
+out. `warn` in `recommended`, `error` in `strict`.
 
 ### `sema/combinational-loop`
 
@@ -909,8 +912,9 @@ count: concurrent assignments without a clock edge or a delay, and combinational
 (as defined for [`sema/inferred-latch`](#semainferred-latch)). Clocked processes break
 every loop, as do `after` delays (`clk <= not clk after 5 ns` is a clock generator).
 
-Not followed: variables, procedure calls, instances and statements in an `if` or `case`
-generate. `q <= q` and `q <= d when en = '1' else q` keep a value, which is a latch
+Statements in `if` and `case` generates are followed with the statements outside them and
+in the same alternative, as for [`sema/multiple-drivers`](#semamultiple-drivers). Not
+followed: variables, procedure calls and instances. `q <= q` and `q <= d when en = '1' else q` keep a value, which is a latch
 ([`sema/inferred-latch`](#semainferred-latch)) rather than a loop. Parts of a signal are
 told apart as for [`sema/multiple-drivers`](#semamultiple-drivers): `c(1) <= c(0) and b`
 is not a loop. `warn` in `recommended`, `error` in `strict`.

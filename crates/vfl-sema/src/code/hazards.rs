@@ -602,8 +602,8 @@ impl<'a> Hazards<'_, 'a, '_> {
             PROCESS_STMT => h.process_restarts,
             WAIT_STMT => h.unbounded_wait.is_some(),
             ASSOCIATION_LIST => h.broken_sequence || h.swapped_association,
-            ARCHITECTURE_BODY | CASE_ALTERNATIVE | LOOP_STMT | BLOCK_STMT | FOR_GENERATE_STMT
-            | IF_GENERATE_STMT | SUBPROGRAM_BODY => h.broken_sequence,
+            ARCHITECTURE_BODY | CASE_ALTERNATIVE | LOOP_STMT | BLOCK_STMT | GENERATE_BODY
+            | SUBPROGRAM_BODY => h.broken_sequence,
             _ => false,
         };
         let per_node = expressions
@@ -658,8 +658,7 @@ impl<'a> Hazards<'_, 'a, '_> {
                         | CASE_ALTERNATIVE
                         | LOOP_STMT
                         | BLOCK_STMT
-                        | FOR_GENERATE_STMT
-                        | IF_GENERATE_STMT
+                        | GENERATE_BODY
                         | SUBPROGRAM_BODY
                 )
             {

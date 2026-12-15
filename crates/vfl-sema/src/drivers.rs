@@ -6,7 +6,7 @@
 //!
 //! Computed on demand for the files the rules are on for, so that they
 //! cost nothing otherwise. Both look at the statements of each
-//! architecture, its blocks and its `for` generates, and at what each
+//! architecture, its blocks and its generates, and at what each
 //! statement writes and reads, from the references name resolution
 //! recorded: one pass over them.
 //!
@@ -14,8 +14,12 @@
 //! `v(7 downto 4)` and `r.field` are parts, which do not overlap when
 //! their indexes or fields differ. A part whose index is not a static
 //! value (`v(i)` in a `for` generate or a loop) is assumed not to overlap
-//! other parts, so that it is never reported. Statements under an `if` or
-//! `case` generate are left out: their alternatives never coexist.
+//! other parts, so that it is never reported. Statements under `if` and
+//! `case` generates are looked into, but two statements are taken to
+//! coexist only when the alternatives one is under are also the other's,
+//! or the other way round: alternatives of one generate never coexist,
+//! and neither, as far as is known, do those of two generates
+//! (`if WIDE generate` and `if not WIDE generate`).
 //!
 //! A combinational statement is a concurrent assignment without a clock
 //! edge or a delay, or a process with a sensitivity list (or one trailing
@@ -102,6 +106,18 @@ struct Named {
 struct Driver {
     node: SyntaxNode,
     writes: Vec<Named>,
+    alternatives: Alternatives,
+}
+
+/// The alternatives of `if` and `case` generates a statement is under,
+/// outermost first, each by the start of its body. Empty for most.
+type Alternatives = Vec<u32>;
+
+/// Whether statements under these alternatives can both be elaborated:
+/// those of one are also those of the other, or the other way round.
+fn coexist(a: &[u32], b: &[u32]) -> bool {
+    let n = a.len().min(b.len());
+    a[..n] == b[..n]
 }
 
 /// An assignment of a combinational statement: the signal part it writes
@@ -110,6 +126,7 @@ struct Driver {
 struct Assignment {
     write: Named,
     reads: Vec<usize>,
+    alternatives: Alternatives,
 }
 
 impl Analysis {
@@ -153,7 +170,7 @@ impl Analysis {
                 out: &mut out,
             };
             let mut statements = Vec::new();
-            concurrent_statements(&body, &mut statements);
+            concurrent_statements(&body, &mut Vec::new(), &mut statements);
             if let Some(resolved) = checks.multiple {
                 arch.multiple_drivers(&body, &statements, resolved);
             }
@@ -166,9 +183,13 @@ impl Analysis {
     }
 }
 
-/// The statements of an architecture, its blocks and its `for` generates
-/// that may drive signals.
-fn concurrent_statements(node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+/// The statements of an architecture, its blocks and its generates that
+/// may drive signals, with the alternatives they are under.
+fn concurrent_statements(
+    node: &SyntaxNode,
+    alternatives: &mut Alternatives,
+    out: &mut Vec<(SyntaxNode, Alternatives)>,
+) {
     use SyntaxKind::*;
     for child in node.children() {
         match child.kind() {
@@ -176,8 +197,19 @@ fn concurrent_statements(node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
             | SIGNAL_ASSIGN_STMT
             | SELECTED_ASSIGN_STMT
             | COMPONENT_INSTANTIATION_STMT
-            | PROCEDURE_CALL_STMT => out.push(child),
-            BLOCK_STMT | FOR_GENERATE_STMT | GENERATE_BODY => concurrent_statements(&child, out),
+            | PROCEDURE_CALL_STMT => out.push((child, alternatives.clone())),
+            BLOCK_STMT | FOR_GENERATE_STMT | IF_GENERATE_STMT | CASE_GENERATE_STMT
+            | CASE_ALTERNATIVE => concurrent_statements(&child, alternatives, out),
+            GENERATE_BODY => {
+                let alternative = matches!(node.kind(), IF_GENERATE_STMT | CASE_ALTERNATIVE);
+                if alternative {
+                    alternatives.push(child.text_range().start().into());
+                }
+                concurrent_statements(&child, alternatives, out);
+                if alternative {
+                    alternatives.pop();
+                }
+            }
             _ => {}
         }
     }
@@ -284,16 +316,17 @@ impl<'a> Architecture<'a> {
     fn multiple_drivers(
         &mut self,
         body: &SyntaxNode,
-        statements: &[SyntaxNode],
+        statements: &[(SyntaxNode, Alternatives)],
         resolved_option: ResolvedDrivers,
     ) {
         // Worked out for the first resolved signal with several drivers.
         let mut report_resolved = None;
         let drivers: Vec<Driver> = statements
             .iter()
-            .map(|node| Driver {
+            .map(|(node, alternatives)| Driver {
                 writes: self.accesses(node, |a| a == Access::Write),
                 node: node.clone(),
+                alternatives: alternatives.clone(),
             })
             .filter(|d| !d.writes.is_empty())
             .collect();
@@ -335,6 +368,12 @@ impl<'a> Architecture<'a> {
                     .filter(|w| w.signal == signal)
                     .find_map(|w| {
                         list[..n].iter().find_map(|&earlier| {
+                            if !coexist(
+                                &drivers[earlier].alternatives,
+                                &drivers[later].alternatives,
+                            ) {
+                                return None;
+                            }
                             drivers[earlier]
                                 .writes
                                 .iter()
@@ -458,10 +497,11 @@ impl<'a> Architecture<'a> {
 
     // ---- Combinational loops ------------------------------------------------
 
-    fn loops(&mut self, statements: &[SyntaxNode]) {
+    fn loops(&mut self, statements: &[(SyntaxNode, Alternatives)]) {
         use SyntaxKind::*;
         let mut assignments: Vec<Assignment> = Vec::new();
-        for statement in statements {
+        for (statement, alternatives) in statements {
+            let from = assignments.len();
             match statement.kind() {
                 SIGNAL_ASSIGN_STMT | SELECTED_ASSIGN_STMT => {
                     if !combinational(statement) {
@@ -482,6 +522,11 @@ impl<'a> Architecture<'a> {
                     self.sequence(&body, &mut conditions, &mut assignments);
                 }
                 _ => {}
+            }
+            if !alternatives.is_empty() {
+                for a in &mut assignments[from..] {
+                    a.alternatives.clone_from(alternatives);
+                }
             }
         }
         if assignments.is_empty() {
@@ -549,6 +594,7 @@ impl<'a> Architecture<'a> {
             out.push(Assignment {
                 write,
                 reads: reads.clone(),
+                alternatives: Vec::new(),
             });
         }
     }
@@ -570,6 +616,7 @@ impl<'a> Architecture<'a> {
                 };
                 for &i in list {
                     if overlap(self.part_of(&assignments[i].write), self.part_of(read))
+                        && coexist(&assignments[i].alternatives, &a.alternatives)
                         && !edges[i].contains(&j)
                     {
                         edges[i].push(j);
@@ -583,6 +630,19 @@ impl<'a> Architecture<'a> {
                 continue;
             }
             let path = cycle(&edges, &component);
+            // shortcut: a cycle through alternatives that never coexist is
+            // dropped, not searched for another one in its component.
+            let deepest = path
+                .iter()
+                .map(|&i| &assignments[i].alternatives)
+                .max_by_key(|a| a.len());
+            if deepest.is_some_and(|d| {
+                !path
+                    .iter()
+                    .all(|&i| coexist(&assignments[i].alternatives, d))
+            }) {
+                continue;
+            }
             // Reported at the assignment of the cycle that comes first.
             let Some(&first) = path
                 .iter()
