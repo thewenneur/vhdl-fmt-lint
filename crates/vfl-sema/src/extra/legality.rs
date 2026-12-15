@@ -21,6 +21,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::READ_ONLY_TARGET) || u.on(codes::STANDARD_FEATURE) {
         port_actuals(u, out);
     }
+    if u.on(codes::OTHERS_POSITION) {
+        others_positions(u, out);
+    }
     let kind = u.on(codes::ASSIGNMENT_KIND);
     let misplaced = u.on(codes::MISPLACED_STATEMENT);
     let returns = u.on(codes::RETURN_VALUE);
@@ -2592,5 +2595,56 @@ pub(super) fn file_order(
                 });
             }
         }
+    }
+}
+
+/// `others` must be alone in its choices and the last case alternative,
+/// aggregate association or selected choice.
+fn others_positions(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let choices = |n: &SyntaxNode| n.children().find(|c| c.kind() == CHOICES);
+    for node in u.nodes(CASE_STMT) {
+        let items = node.children().filter(|n| n.kind() == CASE_ALTERNATIVE);
+        others_position(u, items.map(|n| choices(&n)), "case alternative", out);
+    }
+    for node in u.nodes(AGGREGATE) {
+        let items = node.children().filter(|n| n.kind() == ELEMENT_ASSOCIATION);
+        others_position(u, items.map(|n| choices(&n)), "association", out);
+    }
+    for node in u.nodes(SELECTED_ASSIGN_STMT) {
+        // `with s select x <= a when others, b when c;`
+        let Some(waveforms) = node.children().find(|n| n.kind() == SELECTED_WAVEFORMS) else {
+            continue;
+        };
+        let items = waveforms.children().filter(|n| n.kind() == CHOICES);
+        others_position(u, items.map(Some), "choice", out);
+    }
+}
+
+fn others_position(
+    u: &Unit,
+    items: impl Iterator<Item = Option<SyntaxNode>>,
+    what: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    let mut items = items.peekable();
+    while let Some(choices) = items.next() {
+        let Some(choices) = choices else { continue };
+        let Some(others) = choices.child_token(|k| k == SyntaxKind::OTHERS_KW) else {
+            continue;
+        };
+        let alone = choices
+            .children_with_tokens()
+            .filter(|e| !e.kind().is_trivia())
+            .count()
+            == 1;
+        let message = if !alone {
+            "`others` cannot be combined with other choices".to_string()
+        } else if items.peek().is_some() {
+            format!("`others` must be the last {what}")
+        } else {
+            continue;
+        };
+        u.push(out, codes::OTHERS_POSITION, others.text_range(), message);
     }
 }

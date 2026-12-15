@@ -894,6 +894,8 @@ begin
     case a is when others => q <= '0'; when '1' => q <= '1'; end case;
   end process;
   v <= (others => '0', 0 => a);
+  with a select q <= '0' when others, '1' when '1';
+  v <= (others | 1 => '0');
 end architecture;
 ";
     assert_eq!(
@@ -902,6 +904,8 @@ end architecture;
             "test.vhd:1: style/deprecated-package: `std_logic_misc` is not an IEEE package (it is Synopsys'); VHDL-2008 has its reduction operators (`and v`)",
             "test.vhd:7: sema/others-position: `others` must be the last case alternative",
             "test.vhd:9: sema/others-position: `others` must be the last association",
+            "test.vhd:10: sema/others-position: `others` must be the last choice",
+            "test.vhd:11: sema/others-position: `others` cannot be combined with other choices",
         ]
     );
 }

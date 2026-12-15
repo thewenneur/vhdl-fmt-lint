@@ -70,6 +70,7 @@ pub mod extra_codes {
     pub const ASSOCIATION_ORDER: &str = "style/association-order";
     pub const END_NAME: &str = "sema/end-name";
     pub const NO_VALUE: &str = "sema/no-value";
+    pub const OTHERS_POSITION: &str = "sema/others-position";
     pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
@@ -119,6 +120,7 @@ pub mod extra_codes {
         END_NAME,
         NO_VALUE,
         CONFORMANCE,
+        OTHERS_POSITION,
     ];
 }
 
