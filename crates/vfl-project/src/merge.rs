@@ -4,7 +4,7 @@
 //! code. See `docs/design.md`, "Merging library sources".
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::infer::{BUNDLED_LIBRARIES, Dirs, Inference, Reason, infer_in, library_conflicts};
 use crate::summary::FileSummary;
@@ -59,22 +59,25 @@ impl LibraryConflict {
             .opinions
             .iter()
             .map(|(l, sources)| {
-                let verb = if sources.len() > 1 { "put" } else { "puts" };
-                format!("{} {verb} it in {}", sources.join(" and "), libs(l))
+                format!(
+                    "{} {} {}",
+                    sources.join(" and "),
+                    if sources.len() > 1 { "say" } else { "says" },
+                    libs(l)
+                )
             })
             .collect();
         let why = if self.left < self.rejected_left {
             format!(
-                "it leaves {} unresolved library references around the file, the other \
-                 choices at least {}",
+                "{} unresolved references against at least {}",
                 self.left, self.rejected_left
             )
         } else {
-            "the references of the code do not tell them apart, and it ranks first".to_owned()
+            "the references do not tell them apart; it ranks first".to_owned()
         };
         format!(
-            "The library sources disagree about this file: {}. vfl uses {}{}: {why}. \
-             Add the file to [project.libraries] in vfl.toml to choose.",
+            "Library sources disagree: {}. vfl uses {}{} ({why}). Choose in \
+             [project.libraries] of vfl.toml.",
             opinions.join("; "),
             if self.union { "all of them, " } else { "" },
             libs(&self.chosen),
@@ -154,10 +157,15 @@ fn names(libs: &Libs) -> Vec<String> {
     names
 }
 
-fn source_name(kind: Kind, libs: &Libs) -> String {
+/// Who holds an opinion: a list by its file, the code by the reference that places the
+/// file, `shown` giving the path of the file that holds it.
+fn source_name(kind: Kind, libs: &Libs, shown: &dyn Fn(&Path) -> String) -> String {
     match (kind, libs.first()) {
+        (Kind::Code, Some((lib, Reason::Referenced { by, unit }))) => {
+            format!("`{lib}.{unit}` in {}", shown(by))
+        }
         (Kind::Code, _) => "the code".to_owned(),
-        (_, Some((_, Reason::Explicit { source }))) => source.clone(),
+        (_, Some((_, Reason::Explicit { source }))) => shown(Path::new(source)),
         _ => "a library list".to_owned(),
     }
 }
@@ -165,7 +173,11 @@ fn source_name(kind: Kind, libs: &Libs) -> String {
 /// The distinct opinions about a file, best ranked first: those of the
 /// lists, that of the code (its [`firm`] libraries), and when they differ
 /// their union.
-fn candidates(opinions: &[(Kind, Libs)], code: &Libs) -> Vec<Candidate> {
+fn candidates(
+    opinions: &[(Kind, Libs)],
+    code: &Libs,
+    shown: &dyn Fn(&Path) -> String,
+) -> Vec<Candidate> {
     let mut out: Vec<Candidate> = Vec::new();
     let code = (!code.is_empty()).then_some(code);
     let all = opinions
@@ -174,7 +186,7 @@ fn candidates(opinions: &[(Kind, Libs)], code: &Libs) -> Vec<Candidate> {
         .chain(code.map(|c| (Kind::Code, c)));
     for (kind, libs) in all {
         let key = names(libs);
-        let name = source_name(kind, libs);
+        let name = source_name(kind, libs, shown);
         match out.iter_mut().find(|c| c.names() == key) {
             Some(c) => {
                 c.kinds.push(kind);
@@ -233,7 +245,7 @@ fn pick(candidate: &Candidate, contested: bool, fallback: Option<&Libs>, mode: M
 /// The pick for a file the decision has not seen (one created since): the
 /// best ranked opinion of the lists, without weighing the code.
 pub(crate) fn default_pick(opinions: &[(Kind, Libs)]) -> Pick {
-    let all = candidates(opinions, &Vec::new());
+    let all = candidates(opinions, &Vec::new(), &|p| p.display().to_string());
     match all.first() {
         Some(c) if c.kinds.contains(&Kind::Tool) => Pick::Listed(c.libs.clone()),
         Some(c) => Pick::Inferred(Some(c.libs.clone())),
@@ -291,12 +303,28 @@ pub(crate) fn decide(
     let n = paths.len();
     let dirs = Dirs::new(paths);
     let firm = firm(paths, &dirs, summaries, fixed);
+    // A file by its path from the root of the project, `/` between its parts: the root is
+    // the first path less as many parts as its relative form has.
+    let root = (paths.first().zip(relative.first())).map(|(p, r)| {
+        let up = r.split(['/', '\\']).filter(|part| !part.is_empty()).count();
+        p.ancestors().nth(up).unwrap_or(p).to_path_buf()
+    });
+    let shown = |path: &Path| match root
+        .as_deref()
+        .and_then(|root| path.strip_prefix(root).ok())
+    {
+        Some(inside) => (inside.components())
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => path.display().to_string(),
+    };
     let all: Vec<Vec<Candidate>> = (0..n)
         .map(|i| {
             if fixed[i].is_some() {
                 Vec::new()
             } else {
-                candidates(&opinions[i], &firm[i])
+                candidates(&opinions[i], &firm[i], &shown)
             }
         })
         .collect();
@@ -418,7 +446,10 @@ pub(crate) fn decide(
                 .iter()
                 .flatten()
                 .find(|(k, _)| *k == Kind::VhdlLs)
-                .map_or_else(|| "vhdl_ls.toml".to_owned(), |(k, l)| source_name(*k, l));
+                .map_or_else(
+                    || "vhdl_ls.toml".to_owned(),
+                    |(k, l)| source_name(*k, l, &|p| p.display().to_string()),
+                );
             notes.push(format!(
                 "{source} ranks above library inference: it leaves {} library conflicts \
                  (unresolved references, units declared twice in a library), inference {}. \

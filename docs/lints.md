@@ -1774,9 +1774,9 @@ list the file there to settle it. See
 [Merging library sources](design.md#merging-library-sources).
 
 ```text
-rtl/pkg.vhd:1:1: info[project/library-conflict] The library sources disagree about this
-file: old.tcl puts it in `stale`; build.tcl and the code put it in `good`. vfl uses `good`:
-it leaves 0 unresolved library references around the file, the other choices at least 3.
+rtl/pkg.vhd:1:1: info[project/library-conflict] Library sources disagree: build.tcl and
+`good.pkg` in tb/tb.vhd say `good`; old.tcl says `stale`. vfl uses `good` (0 unresolved
+references against at least 3). Choose in [project.libraries] of vfl.toml.
 ```
 
 ### `project/constant-port`
