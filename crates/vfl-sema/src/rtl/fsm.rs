@@ -12,6 +12,20 @@ use crate::decl::{DeclId, DeclKind, Target, TypeDef};
 use crate::diagnostic::{Diagnostic, Edit, Fix, codes};
 use crate::resolver::mark_token;
 
+/// A `case` on a state whose `when others` takes states no choice names.
+struct CaseGap {
+    ty: DeclId,
+    state: DeclId,
+    /// Its `case` keyword.
+    keyword: TextRange,
+    /// The positions of the states, in the type.
+    missing: Vec<usize>,
+    /// `A | B`, the missing states.
+    choices: String,
+    /// The alternative for them, when `when others` starts its line.
+    branch: Option<Edit>,
+}
+
 /// One alternative of a `case` on the state.
 struct Alternative {
     range: TextRange,
@@ -75,6 +89,7 @@ impl Checker<'_> {
 
     pub(super) fn state_machines(&mut self, root: &SyntaxNode) {
         let mut machines: FxHashMap<DeclId, Vec<SyntaxNode>> = FxHashMap::default();
+        let mut gaps = Vec::new();
         for case in std::mem::take(&mut self.cases) {
             let Some(selector) = case.children().find(|n| n.kind() != SyntaxKind::LABEL) else {
                 continue;
@@ -82,10 +97,11 @@ impl Checker<'_> {
             if let Some(id) = self.state_object(&selector)
                 && self.user_enum(id).is_some()
             {
-                self.missing_states(&case, id);
+                gaps.extend(self.case_gap(&case, id));
                 machines.entry(id).or_default().push(case);
             }
         }
+        self.missing_states(gaps);
         if machines.is_empty() {
             return;
         }
@@ -333,10 +349,10 @@ impl Checker<'_> {
         Some(())
     }
 
-    /// A `case` on a state whose `when others` takes states of its type
-    /// that no choice names (`sema/fsm-missing-state`). Without `when
-    /// others`, `sema/incomplete-case` reports them.
-    fn missing_states(&mut self, case: &SyntaxNode, state: DeclId) -> Option<()> {
+    /// The states of its type that a `case` on a state leaves to its `when
+    /// others`, when it has one (without, `sema/incomplete-case` reports
+    /// them).
+    fn case_gap(&self, case: &SyntaxNode, state: DeclId) -> Option<CaseGap> {
         use SyntaxKind::*;
         let (ty, literals) = self.user_enum(state)?;
         if !descendants_where(case, |k| k == ERROR).is_empty() {
@@ -345,11 +361,8 @@ impl Checker<'_> {
         let mut named = vec![false; literals.len()];
         let mut others = None;
         for alternative in case.children().filter(|n| n.kind() == CASE_ALTERNATIVE) {
-            for element in alternative
-                .children()
-                .find(|n| n.kind() == CHOICES)?
-                .children_with_tokens()
-            {
+            let choices = alternative.children().find(|n| n.kind() == CHOICES)?;
+            for element in choices.children_with_tokens() {
                 match element {
                     rowan::NodeOrToken::Token(t) if t.kind() == OTHERS_KW => {
                         others = Some(alternative.clone())
@@ -365,101 +378,175 @@ impl Checker<'_> {
         if missing.is_empty() {
             return None;
         }
-        let type_decl = self.decl(ty)?;
-        let literal_decl = |l: usize| {
-            type_decl
-                .members
-                .as_ref()
-                .and_then(|m| m.get(&literals[l]).first().copied())
-        };
-        let spelling = |l: usize| {
-            literal_decl(l)
-                .and_then(|id| self.decl(id))
-                .map_or_else(|| literals[l].clone(), |d| d.spelling.clone())
-        };
-        let names: Vec<String> = missing.iter().map(|&l| spelling(l)).collect();
-        let shown: Vec<String> = names.iter().take(5).map(|n| format!("`{n}`")).collect();
-        let list = match names.len().saturating_sub(5) {
-            0 => shown.join(", "),
-            more => format!("{} and {more} more", shown.join(", ")),
-        };
-        let states = if names.len() == 1 { "state" } else { "states" };
-        let message = format!(
-            "`when others` takes {states} {list} of `{}`: give every state its own `when`",
-            type_decl.spelling
-        );
-        let text = &self.ctx.files[self.file as usize].text;
-
-        // Fix: one `when` naming the missing states, before `when others`,
+        // One `when` naming the missing states, before `when others`,
         // doing what `when others` does, so the design is unchanged (one
         // alternative, not a copy per state, which `sema/branch-clone`
         // would report).
+        let text = &self.ctx.files[self.file as usize].text;
         let when = usize::from(others.text_range().start());
         let line = text[..when].rfind('\n').map_or(0, |i| i + 1);
         let arrow = others.child_token(|k| k == ARROW)?.text_range().end();
         let body = text[usize::from(arrow)..usize::from(others.text_range().end())].trim_end();
-        let branches = text[line..when].trim().is_empty().then(|| {
-            let indent = &text[line..when];
+        let choices = missing
+            .iter()
+            .map(|&l| self.literal_spelling_of(ty, literals, l))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let branch = text[line..when].trim().is_empty().then(|| {
             let newline = if text[..line].ends_with("\r\n") {
                 "\r\n"
             } else {
                 "\n"
             };
-            let choices = names.join(" | ");
-            Fix {
-                title: format!("Add `when {choices}`, doing what `when others` does"),
-                edits: vec![Edit {
-                    range: TextRange::empty(TextSize::from(line as u32)),
-                    text: format!("{indent}when {choices} =>{body}{newline}"),
-                }],
-                safe: true,
+            Edit {
+                range: TextRange::empty(TextSize::from(line as u32)),
+                text: format!("{}when {choices} =>{body}{newline}", &text[line..when]),
             }
         });
+        Some(CaseGap {
+            ty,
+            state,
+            keyword: case.child_token(|k| k == CASE_KW)?.text_range(),
+            missing,
+            choices,
+            branch,
+        })
+    }
 
-        // Fix: remove the missing states nothing names from the type, when
-        // it is declared in this unit, which then sees every use of it.
-        let unused: Vec<TextRange> = if ty.unit == self.unit && type_decl.file == self.file {
-            missing
+    /// The literal of `ty` at `position`, as declared.
+    fn literal_spelling_of(&self, ty: DeclId, literals: &[String], position: usize) -> String {
+        self.literal_decl(ty, literals, position)
+            .and_then(|id| self.decl(id))
+            .map_or_else(|| literals[position].clone(), |d| d.spelling.clone())
+    }
+
+    fn literal_decl(&self, ty: DeclId, literals: &[String], position: usize) -> Option<DeclId> {
+        self.decl(ty)?
+            .members
+            .as_ref()?
+            .get(&literals[position])
+            .first()
+            .copied()
+    }
+
+    /// `sema/fsm-missing-state`: reported on each missing state's literal
+    /// when its type is declared in this file, else on each `case`.
+    fn missing_states(&mut self, gaps: Vec<CaseGap>) {
+        let mut by_type: FxHashMap<DeclId, Vec<CaseGap>> = FxHashMap::default();
+        for gap in gaps {
+            by_type.entry(gap.ty).or_default().push(gap);
+        }
+        let mut by_type: Vec<_> = by_type.into_iter().collect();
+        by_type.sort_by_key(|(ty, _)| *ty);
+        for (ty, gaps) in by_type {
+            self.type_gaps(ty, &gaps);
+        }
+    }
+
+    fn type_gaps(&mut self, ty: DeclId, gaps: &[CaseGap]) -> Option<()> {
+        let type_decl = self.decl(ty)?;
+        let (_, literals) = self.user_enum(gaps[0].state)?;
+        let type_name = type_decl.spelling.clone();
+        let state_name = |id: DeclId| {
+            self.decl(id)
+                .map_or_else(String::new, |d| d.spelling.clone())
+        };
+        let branch_fix = |gaps: &[&CaseGap]| {
+            let edits: Vec<Edit> = gaps.iter().filter_map(|g| g.branch.clone()).collect();
+            (!edits.is_empty()).then(|| Fix {
+                title: match gaps {
+                    [one] => format!("Add `when {}`, doing what `when others` does", one.choices),
+                    _ => format!(
+                        "Add `when` alternatives for the missing states to the {} `case`s, doing what their `when others` does",
+                        gaps.len()
+                    ),
+                },
+                edits,
+                safe: true,
+            })
+        };
+        if type_decl.file != self.file {
+            // The literals are in another file: on the `case`.
+            let mut diags = Vec::new();
+            for gap in gaps {
+                let names: Vec<String> = gap
+                    .missing
+                    .iter()
+                    .map(|&l| format!("`{}`", self.literal_spelling_of(ty, literals, l)))
+                    .collect();
+                let states = if names.len() == 1 { "state" } else { "states" };
+                diags.push(Diagnostic {
+                    code: codes::FSM_MISSING_STATE,
+                    file: self.file,
+                    range: gap.keyword,
+                    message: format!(
+                        "`when others` takes {states} {} of `{type_name}`: give every state its own `when`",
+                        names.join(", ")
+                    ),
+                    fix: branch_fix(&[gap]),
+                    also: None,
+                });
+            }
+            self.diags.extend(diags);
+            return Some(());
+        }
+        let text = &self.ctx.files[self.file as usize].text;
+        let mut missing: Vec<usize> = gaps
+            .iter()
+            .flat_map(|g| g.missing.iter().copied())
+            .collect();
+        missing.sort_unstable();
+        missing.dedup();
+        let mut diags = Vec::new();
+        for l in missing {
+            let id = self.literal_decl(ty, literals, l)?;
+            let decl = self.decl(id)?;
+            let cases: Vec<&CaseGap> = gaps.iter().filter(|g| g.missing.contains(&l)).collect();
+            let lines: Vec<String> = cases
                 .iter()
-                .filter_map(|&l| {
-                    let id = literal_decl(l)?;
-                    let used = self.result.refs.iter().any(|r| {
-                        r.targets
-                            .iter()
-                            .any(|t| matches!(t, Target::Decl(d) if *d == id))
-                    });
-                    (!used).then(|| self.decl(id).map(|d| d.range)).flatten()
+                .map(|g| {
+                    format!(
+                        "`{}` at line {}",
+                        state_name(g.state),
+                        self.ctx.line_of(self.file, g.keyword.start())
+                    )
                 })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let removal = self.literal_removal(type_decl, &unused).map(|edits| Fix {
-            title: match unused.len() {
-                1 => format!(
-                    "Remove the unused state `{}` from `{}`",
-                    &text[std::ops::Range::<usize>::from(unused[0])],
-                    type_decl.spelling
-                ),
-                n => format!("Remove the {n} unused states from `{}`", type_decl.spelling),
-            },
-            edits,
-            // `'high`, `'pos` and the encoding change.
-            safe: false,
-        });
-
-        let (fix, also) = match branches {
-            Some(b) => (Some(b), removal),
-            None => (removal, None),
-        };
-        self.diags.push(Diagnostic {
-            code: codes::FSM_MISSING_STATE,
-            file: self.file,
-            range: case.child_token(|k| k == CASE_KW)?.text_range(),
-            message,
-            fix,
-            also,
-        });
+                .collect();
+            let message = format!(
+                "state `{}` has no `when` of its own: `when others` takes it in the `case` on {}",
+                decl.spelling,
+                lines.join(", ")
+            );
+            // Nothing names it, when the type is declared in this unit,
+            // which then sees every use of it.
+            let used = ty.unit != self.unit
+                || self.result.refs.iter().any(|r| {
+                    r.targets
+                        .iter()
+                        .any(|t| matches!(t, Target::Decl(d) if *d == id))
+                });
+            let also = (!used)
+                .then(|| self.literal_removal(type_decl, &[decl.range]))
+                .flatten()
+                .map(|edits| Fix {
+                    title: format!(
+                        "Remove the unused state `{}` from `{type_name}`",
+                        &text[std::ops::Range::<usize>::from(decl.range)]
+                    ),
+                    edits,
+                    // `'high`, `'pos` and the encoding change.
+                    safe: false,
+                });
+            diags.push(Diagnostic {
+                code: codes::FSM_MISSING_STATE,
+                file: self.file,
+                range: decl.range,
+                message,
+                fix: branch_fix(&cases),
+                also,
+            });
+        }
+        self.diags.extend(diags);
         Some(())
     }
 

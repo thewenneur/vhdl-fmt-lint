@@ -3216,7 +3216,7 @@ end architecture;
     let uri = url(&dir.path().join("fsm.vhd"));
     let mut client = Client::start(dir.path());
 
-    let fixes = quick_fixes(&mut client, &uri, 12);
+    let fixes = quick_fixes(&mut client, &uri, 6);
     let add = fix(
         &fixes,
         "Add `when RUN | SPARE`, doing what `when others` does",
