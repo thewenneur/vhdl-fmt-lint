@@ -6,6 +6,9 @@ input_file: crates/vfl-sema/tests/data/cases.vhd
 pkg.vhd: work
 cases.vhd: work
 cases.vhd:11:5: sema/unused-port: port `u` is never used
+cases.vhd:17:26: sema/fsm-missing-state: state `load` has no `when` of its own: `when others` takes it in the `case` on `state` at line 44 [fix: Add `when load | run | done`, doing what `when others` does]
+cases.vhd:17:32: sema/fsm-missing-state: state `run` has no `when` of its own: `when others` takes it in the `case` on `state` at line 44 [fix: Add `when load | run | done`, doing what `when others` does]
+cases.vhd:17:37: sema/fsm-missing-state: state `done` has no `when` of its own: `when others` takes it in the `case` on `state` at line 44 [fix: Add `when load | run | done`, doing what `when others` does]
 cases.vhd:19:10: sema/undriven-signal: signal `state` is read but never assigned
 cases.vhd:20:10: sema/undriven-signal: signal `n` is read but never assigned
 cases.vhd:21:10: sema/undriven-signal: signal `nib` is read but never assigned
@@ -14,7 +17,6 @@ cases.vhd:23:10: sema/undriven-signal: signal `v` is read but never assigned
 cases.vhd:28:10: sema/undriven-signal: signal `ctrl` is read but never assigned
 cases.vhd:38:5: sema/incomplete-case: the choices do not cover `done` [fix: Add a `when done` alternative]
 cases.vhd:41:12: sema/duplicate-choice: `load` is already covered by the choice at line 40
-cases.vhd:44:5: sema/fsm-missing-state: `when others` takes states `load`, `run`, `done` of `state_t`: give every state its own `when` [fix: Add `when load | run | done`, doing what `when others` does]
 cases.vhd:49:5: sema/incomplete-case: the choices do not cover `3` [fix: Add a `when 3` alternative]
 cases.vhd:52:12: sema/duplicate-choice: `2` is already covered by the choice at line 51
 cases.vhd:55:5: sema/incomplete-case: the choices do not cover `4 to 15` [fix: Add a `when 4 to 15` alternative]
