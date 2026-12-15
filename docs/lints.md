@@ -146,6 +146,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/default-association`](#semadefault-association) | off | info |  |
 | [`sema/end-name`](#semaend-name) | error | error |  |
 | [`sema/no-value`](#semano-value) | error | error |  |
+| [`sema/static-name`](#semastatic-name) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -1513,6 +1514,12 @@ statements are checked. A compiler refuses such code.
 A unit or a label is used where a value is expected.
 
 An entity, an architecture, a package, a configuration, a component or the label of a statement has no value: `x <= rtl;` for an architecture `rtl`, `return p1;` for a process `p1`. The prefix of an expanded name (`p1.v`) or of an attribute (`p1'path_name`) is not reported. A compiler refuses such code.
+
+### `sema/static-name`
+
+A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter.
+
+A name in the sensitivity list of a process or a `wait`, the actual of a port (before VHDL-2008) and an element of an aggregate target must be static: `wait on a(k);` for a variable `k` is refused. A compiler refuses such code. An aggregate target that names an element twice, `(s1, s1) <= v;`, is reported by `sema/association`.
 
 ### `sema/gated-clock`
 
