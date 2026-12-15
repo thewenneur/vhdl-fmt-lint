@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.6: no trailing-whitespace warning on the lines inside a multi-line block comment.
+
 ## [0.22.5] - 2026-12-15
 
 ### Changed

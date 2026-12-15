@@ -706,7 +706,20 @@ impl Unit<'_> {
 pub fn check(ctx: &Context, enabled: impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     if enabled("style/line-length") || enabled("style/trailing-whitespace") || enabled("style/tabs")
     {
-        crate::style::lines(ctx.text, ctx.max_line_length, ctx.indent, &enabled, out);
+        let in_comment = |at: usize| {
+            ctx.root
+                .token_at_offset(vfl_verilog_syntax::TextSize::from(at as u32))
+                .right_biased()
+                .is_some_and(|t| t.kind() == vfl_verilog_syntax::SyntaxKind::BLOCK_COMMENT)
+        };
+        crate::style::lines(
+            ctx.text,
+            ctx.max_line_length,
+            ctx.indent,
+            &enabled,
+            &in_comment,
+            out,
+        );
     }
     style::text(ctx, &enabled, out);
     preprocessor(ctx, &enabled, out);

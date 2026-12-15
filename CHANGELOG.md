@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-15
+
+### Changed
+
+- [`style/trailing-whitespace`](docs/lints.md#styletrailing-whitespace) no longer reports
+  the lines inside a multi-line block comment (VHDL-2008 `/* */`, Verilog `/* */`): their
+  blanks belong to the comment, which `vfl fmt` keeps as written. Blanks after the `*/`
+  are still reported.
+
 ## [0.22.5] - 2026-12-15
 
 ### Changed
