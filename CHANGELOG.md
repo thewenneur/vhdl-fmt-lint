@@ -27,6 +27,11 @@
 
 ### Changed
 
+- Syntax errors take priority over every other rule: while a file has a
+  [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
+  that file (CLI and editors), instead of mixing it with problems the patched-up tree made
+  up, such as signals reported unused because a typo swallowed the statements that use
+  them. With `syntax/error` off, the other rules report as before.
 - `sema/others-position` moved from the lint checks to the semantic checks of `vfl-sema`,
   so tools that use the analysis alone (a simulator) see it too. It now also reports
   `others` out of place in a selected variable assignment.

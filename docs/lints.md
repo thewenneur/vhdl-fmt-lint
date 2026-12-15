@@ -242,8 +242,11 @@ comments with `//`: `// vfl-ignore rule-id`.
 
 The file does not parse: a token is missing or unexpected, or a construct is not allowed by
 the configured `project.standard` (for example a VHDL-2008 feature in a VHDL-93 project).
-The parser recovers, so the rest of the file is still analyzed. This rule is on in every
-preset, `none` included, but can still be turned off.
+Syntax errors take priority: while a file has one, it is the only kind of problem reported
+for that file, since the other rules would read a tree the parser had to patch up and
+report problems that are not there. Fix the syntax and the other rules come back. Other
+files are still analyzed with what the parser recovered. This rule is on in every preset,
+`none` included, but can still be turned off, and then the other rules report as usual.
 
 ## `sema`
 
