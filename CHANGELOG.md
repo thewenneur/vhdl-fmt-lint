@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- [`sema/state-type`](docs/lints.md#semastate-type) quick fix (unsafe): the state register
+  becomes an enumeration type `<register>_t` whose literals take the names of the state
+  constants; the constants are removed and literals of their values renamed.
+
 ## [0.22.7] - 2026-12-15
 
 ### Changed
