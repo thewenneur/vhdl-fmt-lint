@@ -163,6 +163,17 @@ fn line_length() {
 }
 
 #[test]
+fn trailing_whitespace_in_block_comment() {
+    // Blanks at the end of a line inside `/* */` belong to the comment;
+    // after its `*/` they are trailing whitespace again.
+    let text = "/* one  \n   two\t\n*/  \nentity test is\nend entity;\n";
+    assert_eq!(
+        findings(text, &["style/trailing-whitespace"]),
+        ["test.vhd:3: style/trailing-whitespace: trailing whitespace"]
+    );
+}
+
+#[test]
 fn trailing_whitespace_and_tabs() {
     let text = "entity test is \r\n\tport (clk : in bit);\r\n  \t-- mixed\nend entity;\n";
     assert_eq!(

@@ -31,7 +31,25 @@ pub struct StyleContext<'a> {
 pub fn check(ctx: &StyleContext, enabled: impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     if enabled("style/line-length") || enabled("style/trailing-whitespace") || enabled("style/tabs")
     {
-        lines(ctx.text, ctx.max_line_length, ctx.indent, &enabled, out);
+        // Asked only for lines that end with blanks; files without a block
+        // comment skip the tree lookup.
+        let blocks = std::cell::OnceCell::new();
+        let in_comment = |at: usize| {
+            *blocks.get_or_init(|| ctx.text.contains("/*"))
+                && ctx
+                    .root
+                    .token_at_offset(TextSize::from(at as u32))
+                    .right_biased()
+                    .is_some_and(|t| t.kind() == SyntaxKind::BLOCK_COMMENT)
+        };
+        lines(
+            ctx.text,
+            ctx.max_line_length,
+            ctx.indent,
+            &enabled,
+            &in_comment,
+            out,
+        );
     }
     // The kinds the arms below look at: only these become syntax nodes.
     let case_others = enabled("style/case-others");
@@ -585,12 +603,15 @@ fn first_token(node: &SyntaxNode, kind: SyntaxKind) -> Option<vfl_syntax::Syntax
 }
 
 /// `style/line-length`, `style/trailing-whitespace` and `style/tabs`,
-/// which only look at the text.
+/// which only look at the text. `in_block_comment(offset)` tells whether
+/// the character at `offset` is in a block comment: blanks at the end of
+/// its lines belong to the comment, which the formatter keeps as written.
 pub(crate) fn lines(
     text: &str,
     max_line_length: usize,
     tab_width: usize,
     enabled: &impl Fn(&str) -> bool,
+    in_block_comment: &impl Fn(usize) -> bool,
     out: &mut Vec<Finding>,
 ) {
     let mut offset = 0usize;
@@ -631,7 +652,7 @@ pub(crate) fn lines(
         }
         if enabled("style/trailing-whitespace") {
             let trimmed = content.trim_end_matches([' ', '\t']);
-            if trimmed.len() < content.len() {
+            if trimmed.len() < content.len() && !in_block_comment(start + trimmed.len()) {
                 let r = range(start + trimmed.len(), start + content.len());
                 out.push(
                     Finding::new("style/trailing-whitespace", r, "trailing whitespace").with_fix(
@@ -822,7 +843,7 @@ mod tests {
         let mut out = Vec::new();
         let only = |rule: &str| rule == "style/line-length";
         // 6 characters, 9 columns: past a limit of 6 from the second wide one.
-        lines("-- 日本語\n-- ab\n", 6, 4, &only, &mut out);
+        lines("-- 日本語\n-- ab\n", 6, 4, &only, &|_| false, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].message, "line is 9 characters long (max 6)");
         assert_eq!(usize::from(out[0].range.start()), "-- 日".len());

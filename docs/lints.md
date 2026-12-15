@@ -2052,6 +2052,8 @@ is where the formatter starts breaking lines.
 ### `style/trailing-whitespace`
 
 A line ends with spaces or tabs. Fix (safe): removes them. `vfl fmt` removes them too.
+The lines inside a multi-line block comment (`/* */`) are not checked: their blanks are part
+of the comment, which `vfl fmt` keeps as written.
 
 ### `style/tabs`
 

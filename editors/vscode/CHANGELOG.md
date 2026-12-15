@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.6: no trailing-whitespace warning on the lines inside a multi-line block comment, and `sema/association` reports a signal given to a `variable` parameter of a procedure or a variable to a `signal` parameter.
+
 ## [0.22.5] - 2026-12-15
 
 ### Changed
