@@ -1101,6 +1101,35 @@ mod tests {
         assert!(message.contains("vfl uses `good`"), "{message}");
     }
 
+    /// UVVM's `.core` files each put a shared file in their own library:
+    /// together they say where it goes, and do not disagree.
+    #[test]
+    fn tool_files_naming_part_of_the_libraries_taken_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join(".git")).unwrap();
+        write(
+            root,
+            &[
+                ("shared/support.vhd", "package support is end;"),
+                ("a/x.vhd", "library a; use a.support.all; entity x is end;"),
+                ("b/y.vhd", "library b; use b.support.all; entity y is end;"),
+                ("a/a.tcl", "read_vhdl -library a ../shared/support.vhd\n"),
+                ("b/b.tcl", "read_vhdl -library b ../shared/support.vhd\n"),
+            ],
+        );
+        let project = Project::load(crate::find_root(root)).unwrap();
+        assert_eq!(
+            libraries_of(&project, root, "shared/support.vhd"),
+            ["a", "b"]
+        );
+        assert!(
+            project.library_conflicts.is_empty(),
+            "{:?}",
+            project.library_conflicts
+        );
+    }
+
     #[test]
     fn a_stale_vhdl_ls_toml_is_merged_file_by_file() {
         let dir = tempfile::tempdir().unwrap();
