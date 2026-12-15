@@ -31,11 +31,16 @@ pub struct StyleContext<'a> {
 pub fn check(ctx: &StyleContext, enabled: impl Fn(&str) -> bool, out: &mut Vec<Finding>) {
     if enabled("style/line-length") || enabled("style/trailing-whitespace") || enabled("style/tabs")
     {
+        // Asked only for lines that end with blanks; files without a block
+        // comment skip the tree lookup.
+        let blocks = std::cell::OnceCell::new();
         let in_comment = |at: usize| {
-            ctx.root
-                .token_at_offset(TextSize::from(at as u32))
-                .right_biased()
-                .is_some_and(|t| t.kind() == SyntaxKind::BLOCK_COMMENT)
+            *blocks.get_or_init(|| ctx.text.contains("/*"))
+                && ctx
+                    .root
+                    .token_at_offset(TextSize::from(at as u32))
+                    .right_biased()
+                    .is_some_and(|t| t.kind() == SyntaxKind::BLOCK_COMMENT)
         };
         lines(
             ctx.text,
