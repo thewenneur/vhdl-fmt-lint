@@ -9,6 +9,11 @@
   removal quick fix removes that one state. A type declared in another file still gets it
   on the `case`.
 
+### Fixed
+
+- [`sema/duplicate-declaration`](docs/lints.md#semaduplicate-declaration): a character
+  literal written twice in an enumeration type (`('a', 'b', 'a')`).
+
 ## [0.22.3] - 2026-12-15
 
 ### Added
