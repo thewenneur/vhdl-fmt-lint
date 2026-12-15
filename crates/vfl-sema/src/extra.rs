@@ -72,6 +72,7 @@ pub mod extra_codes {
     pub const NO_VALUE: &str = "sema/no-value";
     pub const OTHERS_POSITION: &str = "sema/others-position";
     pub const STATIC_NAME: &str = "sema/static-name";
+    pub const ALIAS: &str = "sema/alias";
     pub const CONFORMANCE: &str = "sema/conformance";
 
     /// Every code above.
@@ -123,6 +124,7 @@ pub mod extra_codes {
         CONFORMANCE,
         OTHERS_POSITION,
         STATIC_NAME,
+        ALIAS,
     ];
 }
 
@@ -247,6 +249,8 @@ const COLLECTED: &[SyntaxKind] = &[
     SyntaxKind::CASE_GENERATE_STMT,
     SyntaxKind::SEQUENTIAL_BLOCK_STMT,
     SyntaxKind::SUBTYPE_INDICATION,
+    // sema/alias
+    SyntaxKind::ALIAS_DECL,
 ];
 
 impl<'a> Unit<'a> {
