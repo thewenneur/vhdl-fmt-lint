@@ -147,6 +147,7 @@ comments with `//`: `// vfl-ignore rule-id`.
 | [`sema/end-name`](#semaend-name) | error | error |  |
 | [`sema/no-value`](#semano-value) | error | error |  |
 | [`sema/alias`](#semaalias) | error | error |  |
+| [`sema/static-name`](#semastatic-name) | error | error |  |
 | [`sema/gated-clock`](#semagated-clock) | warn | warn |  |
 | [`sema/hidden-declaration`](#semahidden-declaration) | info | warn |  |
 | [`sema/impure-function`](#semaimpure-function) | error | error | safe |
@@ -1523,6 +1524,12 @@ An entity, an architecture, a package, a configuration, a component or the label
 The subtype indication of an alias is not of the type of the object it names, or names no object.
 
 `alias b : bit is count;` for an integer `count`, or `alias t2 : t is t;` for a type `t` (an alias of a type, subprogram or other non-object has no subtype indication). A compiler refuses such code.
+
+### `sema/static-name`
+
+A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter.
+
+A name in the sensitivity list of a process or a `wait`, the actual of a port (before VHDL-2008) and an element of an aggregate target must be static: `wait on a(k);` for a variable `k` is refused. A compiler refuses such code. An aggregate target that names an element twice, `(s1, s1) <= v;`, is reported by `sema/association`.
 
 ### `sema/gated-clock`
 

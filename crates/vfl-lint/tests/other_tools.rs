@@ -1726,3 +1726,49 @@ end architecture;
         ]
     );
 }
+
+#[test]
+fn names_that_must_be_static() {
+    let text = "entity test is port (q : out bit; n : in integer); end entity;
+architecture rtl of test is
+  component c is port (a : in bit); end component;
+  constant k : integer := 1;
+  signal a, b : bit_vector(0 to 3);
+  signal i : integer;
+begin
+  u1 : c port map (a(i));
+  u2 : c port map (a => a(k));
+  u4 : c port map (a => a(a'high));
+  g : for j in 0 to 1 generate
+    u3 : c port map (a(j));
+  end generate;
+  process (a(n), b(0 to k), b(0 to i))
+    variable v : integer;
+    variable w : bit_vector(0 to 1);
+  begin
+    wait on a(v);
+    for m in 0 to 1 loop wait on a(m); end loop;
+    (a(v), b(k)) <= w;
+    (a(1), a(1)) <= w;
+    (q, q) <= w;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        run(
+            &[("test.vhd", text)],
+            &only_93(&["sema/static-name", "sema/association"])
+        )
+        .0,
+        [
+            "test.vhd:8: sema/static-name: the actual of a port must be a static name: its index reads `i`, a signal",
+            "test.vhd:14: sema/static-name: a name in a sensitivity list must be a static name: its index reads `n`, a port",
+            "test.vhd:14: sema/static-name: a name in a sensitivity list must be a static name: its index reads `i`, a signal",
+            "test.vhd:18: sema/static-name: a name in a sensitivity list must be a static name: its index reads `v`, a variable",
+            "test.vhd:19: sema/static-name: a name in a sensitivity list must be a static name: its index reads `m`, a loop parameter",
+            "test.vhd:20: sema/static-name: an element of an aggregate target must be a static name: its index reads `v`, a variable",
+            "test.vhd:21: sema/association: `a(1)` is assigned twice by this aggregate",
+            "test.vhd:22: sema/association: `q` is assigned twice by this aggregate",
+        ]
+    );
+}

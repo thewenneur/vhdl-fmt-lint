@@ -1027,6 +1027,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::STATIC_NAME,
+        "A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::GATED_CLOCK,
         "A clock is made by logic (a gated or derived clock).",
         Warn,
