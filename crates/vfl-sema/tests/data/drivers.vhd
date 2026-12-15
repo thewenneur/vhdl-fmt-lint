@@ -37,6 +37,7 @@ architecture rtl of drivers is
   signal r      : rec_t;
   signal gen    : std_logic_vector(3 downto 0);
   signal choice : std_logic;
+  signal alt1, alt2, alt3 : bit;
 begin
   -- An unresolved signal driven by two processes.
   p1 : process (clk)
@@ -79,6 +80,20 @@ begin
     choice <= b;
   end generate;
 
+  -- Alternatives of one `if` generate (VHDL-2008) never coexist, but
+  -- what is outside them does.
+  g3 : if WIDE generate
+    alt1 <= '0';
+    alt2 <= '0';
+  elsif a2 : not WIDE generate
+    alt1 <= '1';
+    alt3 <= '1';
+    alt3 <= '0';
+  else generate
+    alt1 <= '0';
+  end generate;
+  alt2 <= '1';
+
   -- A tri-state bus.
   bus_io <= a when en = '1' else 'Z';
   bus_io <= b when en = '0' else 'Z';
@@ -91,6 +106,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 
 entity loops is
+  generic (FAST : boolean := true);
   port (clk, a, b : in std_logic; y : out std_logic);
 end entity;
 
@@ -102,6 +118,7 @@ architecture rtl of loops is
   signal r1, r2     : std_logic;
   signal clk_sim    : std_logic := '0';
   signal p, q       : std_logic;
+  signal m, n, k    : std_logic;
 begin
   -- Through three concurrent assignments.
   x1 <= a and x3;
@@ -140,5 +157,14 @@ begin
   end process;
   q <= p and b;
 
-  y <= x3 or s or l or c(1) or r2 or clk_sim;
+  -- Inside one alternative of an `if` generate: a loop. Through two
+  -- alternatives that never coexist: none.
+  fg : if FAST generate
+    k <= k and a;
+    m <= n;
+  else generate
+    n <= m;
+  end generate;
+
+  y <= x3 or s or l or c(1) or r2 or clk_sim or k or n;
 end architecture;

@@ -491,6 +491,30 @@ fn broken_sequence() {
     assert!(found[1].contains("`d(3) => d(2)`"), "{found:#?}");
 }
 
+#[test]
+fn broken_sequence_in_generates() {
+    let ports =
+        "    d : in std_logic_vector(3 downto 0);\n    q : out std_logic_vector(3 downto 0)";
+    let seq = "    q(0) <= d(0);\n    q(1) <= d(1);\n    q(2) <= d(1);\n    q(3) <= d(3);\n";
+    for (open, close) in [
+        ("  g : for i in 0 to 0 generate\n", "  end generate;"),
+        ("  g : if true generate\n", "  end generate;"),
+        (
+            "  g : if false generate\n  elsif true generate\n",
+            "  end generate;",
+        ),
+        (
+            "  g : if false generate\n  else generate\n",
+            "  end generate;",
+        ),
+        ("  g : case 1 generate\n  when 1 =>\n", "  end generate;"),
+    ] {
+        let text = rtl(ports, "", &format!("{open}{seq}{close}"));
+        let found = findings(&text, "sema/broken-sequence");
+        assert_eq!(found.len(), 1, "{open}{found:#?}");
+    }
+}
+
 // ---- N8 sema/branch-clone, sema/unreachable-branch --------------------------------------------------------------
 
 #[test]

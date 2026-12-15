@@ -14,12 +14,18 @@ drivers.vhd:22:10: sema/unread-signal: signal `w` is assigned but never read [fi
 drivers.vhd:23:10: sema/unread-signal: signal `r` is assigned but never read [fix: Remove `r` and its assignments]
 drivers.vhd:24:10: sema/unread-signal: signal `gen` is assigned but never read [fix: Remove `gen` and its assignments]
 drivers.vhd:25:10: sema/unread-signal: signal `choice` is assigned but never read [fix: Remove `choice` and its assignments]
-drivers.vhd:36:5: sema/multiple-drivers: `flag` is also driven by the statement at line 31; a signal of an unresolved type can have only one driver
-drivers.vhd:41:3: sema/multiple-drivers: `both` is also driven by the statement at line 40; its type is resolved, but two drivers are rarely intended outside a tri-state bus
-drivers.vhd:45:3: sema/multiple-drivers: `inst` is also driven by the statement at line 44; its type is resolved, but two drivers are rarely intended outside a tri-state bus
-drivers.vhd:51:3: sema/multiple-drivers: `w` is also driven by the statement at line 50; a signal of an unresolved type can have only one driver
-loops.vhd:18:3: sema/combinational-loop: combinational loop with no register on the way: `x1` -> `x2` -> `x3` -> `x1`
-loops.vhd:23:3: sema/combinational-loop: combinational loop: `s` depends on itself with no register on the way
-loops.vhd:49:7: sema/combinational-loop: combinational loop with no register on the way: `p` -> `q` -> `p`
-loops.vhd:14:36: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
-loops.vhd:42:26: sema/synthesis-delay: synthesis ignores `after` delays: simulation and hardware differ [fix: Remove the delay]
+drivers.vhd:26:10: sema/unread-signal: signal `alt1` is assigned but never read [fix: Remove `alt1` and its assignments]
+drivers.vhd:26:16: sema/unread-signal: signal `alt2` is assigned but never read [fix: Remove `alt2` and its assignments]
+drivers.vhd:26:22: sema/unread-signal: signal `alt3` is assigned but never read [fix: Remove `alt3` and its assignments]
+drivers.vhd:37:5: sema/multiple-drivers: `flag` is also driven by the statement at line 32; a signal of an unresolved type can have only one driver
+drivers.vhd:42:3: sema/multiple-drivers: `both` is also driven by the statement at line 41; its type is resolved, but two drivers are rarely intended outside a tri-state bus
+drivers.vhd:46:3: sema/multiple-drivers: `inst` is also driven by the statement at line 45; its type is resolved, but two drivers are rarely intended outside a tri-state bus
+drivers.vhd:52:3: sema/multiple-drivers: `w` is also driven by the statement at line 51; a signal of an unresolved type can have only one driver
+drivers.vhd:77:5: sema/multiple-drivers: `alt3` is also driven by the statement at line 76; a signal of an unresolved type can have only one driver
+drivers.vhd:81:3: sema/multiple-drivers: `alt2` is also driven by the statement at line 73; a signal of an unresolved type can have only one driver
+loops.vhd:20:3: sema/combinational-loop: combinational loop with no register on the way: `x1` -> `x2` -> `x3` -> `x1`
+loops.vhd:25:3: sema/combinational-loop: combinational loop: `s` depends on itself with no register on the way
+loops.vhd:51:7: sema/combinational-loop: combinational loop with no register on the way: `p` -> `q` -> `p`
+loops.vhd:59:5: sema/combinational-loop: combinational loop: `k` depends on itself with no register on the way
+loops.vhd:15:36: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
+loops.vhd:44:26: sema/synthesis-delay: synthesis ignores `after` delays: simulation and hardware differ [fix: Remove the delay]

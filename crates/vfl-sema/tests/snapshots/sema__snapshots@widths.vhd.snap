@@ -1,6 +1,5 @@
 ---
 source: crates/vfl-sema/tests/sema.rs
-assertion_line: 118
 expression: analyze(&text)
 input_file: crates/vfl-sema/tests/data/widths.vhd
 ---
@@ -22,6 +21,7 @@ fifo.vhd:37:3: sema/multiple-drivers: `dout` is also driven by the statement at 
 fifo.vhd:38:3: sema/multiple-drivers: `dout` is also driven by the statement at line 25; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 fifo.vhd:39:3: sema/multiple-drivers: `dout` is also driven by the statement at line 25; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 fifo.vhd:41:3: sema/multiple-drivers: `dout` is also driven by the statement at line 25; its type is resolved, but two drivers are rarely intended outside a tri-state bus
+fifo.vhd:45:5: sema/multiple-drivers: `small` is also driven by the statement at line 35; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 fifo.vhd:31:10: sema/width-mismatch: `reg` has `W` elements but the value has `W + 1`
 fifo.vhd:32:11: sema/width-mismatch: `dout` has `W` elements but the value has `W - 1`
 fifo.vhd:33:11: sema/width-mismatch: `wide` has `2 * W` elements but the value has `2 * W + 1`

@@ -31,6 +31,7 @@ ranges.vhd:36:3: sema/multiple-drivers: `dout` is also driven by the statement a
 ranges.vhd:39:3: sema/multiple-drivers: `dout` is also driven by the statement at line 28; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 ranges.vhd:40:3: sema/multiple-drivers: `dout` is also driven by the statement at line 28; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 ranges.vhd:41:3: sema/multiple-drivers: `dout` is also driven by the statement at line 28; its type is resolved, but two drivers are rarely intended outside a tri-state bus
+ranges.vhd:44:5: sema/multiple-drivers: `dout` is also driven by the statement at line 28; its type is resolved, but two drivers are rarely intended outside a tri-state bus
 ranges.vhd:22:42: sema/synthesis-initial-value: initial value of a signal in RTL: ASICs and some FPGAs ignore it; use a reset [fix: Remove the initial value]
 ranges.vhd:22:42: sema/value-range: 8 is outside the range of `small` (0 to 7)
 ranges.vhd:26:42: sema/value-range: 0 is outside the range of `BAD` (1 to 4)
