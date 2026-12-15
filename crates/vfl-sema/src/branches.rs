@@ -101,6 +101,7 @@ impl Analysis {
                 range,
                 message,
                 fix,
+                also: None,
             })
             .collect();
         MissingBranches {

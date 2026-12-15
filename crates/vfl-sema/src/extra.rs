@@ -324,6 +324,7 @@ impl<'a> Unit<'a> {
             range,
             message,
             fix: None,
+            also: None,
         });
     }
 
@@ -341,6 +342,7 @@ impl<'a> Unit<'a> {
             range,
             message,
             fix: Some(fix),
+            also: None,
         });
     }
 
