@@ -77,6 +77,20 @@ pub fn uri_form(path: &Path) -> PathBuf {
 }
 
 impl World {
+    /// The `project/library-conflict` messages, by the file they are shown
+    /// in. Usually none: decided when the library lists are read.
+    pub fn library_conflicts(&self) -> FxHashMap<PathBuf, Vec<(vfl_syntax::TextRange, String)>> {
+        if self.project.library_conflicts.is_empty() {
+            return FxHashMap::default();
+        }
+        vfl_lint::library_conflicts(&self.project, |path| {
+            match self.project.files.iter().find(|f| f.path == path) {
+                Some(file) => Some(file.text.to_string()),
+                None => std::fs::read(path).ok().map(|t| vfl_project::decode(t).0),
+            }
+        })
+    }
+
     pub fn new(root: &Path) -> World {
         World::with_settings(root, toml::Table::new())
     }
@@ -620,9 +634,7 @@ impl World {
         let vhdl = self.project.files.len();
         let outlines = &self.outlines;
         // Usually none: decided when the library lists are read.
-        let conflicts: FxHashMap<&Path, String> = (self.project.library_conflicts.iter())
-            .map(|c| (c.path.as_path(), c.message()))
-            .collect();
+        let mut conflicts = self.library_conflicts();
         let files: Vec<LintFile> = (self.project.files.iter())
             .map(|file| (file.parse.errors(), None))
             .chain(
@@ -642,7 +654,7 @@ impl World {
                 syntax_errors: syntax_errors.to_vec(),
                 config: Arc::clone(config),
                 verilog: verilog.cloned(),
-                library_conflict: conflicts.get(paths[i].as_path()).cloned(),
+                library_conflicts: conflicts.remove(paths[i].as_path()).unwrap_or_default(),
             })
             .collect();
         let too_large: Vec<vfl_lint::Diagnostic> = (paths[..vhdl].iter().enumerate())
@@ -891,7 +903,7 @@ struct LintFile {
     syntax_errors: Vec<vfl_syntax::SyntaxError>,
     config: Arc<Config>,
     verilog: Option<vfl_verilog_syntax::Parse>,
-    library_conflict: Option<String>,
+    library_conflicts: Vec<(vfl_syntax::TextRange, String)>,
 }
 
 /// The result of a [`Refresh`].
@@ -924,7 +936,7 @@ impl Refresh {
                 config: &f.config,
                 verilog: f.verilog.as_ref(),
                 root: Some(&root),
-                library_conflict: f.library_conflict.as_deref(),
+                library_conflicts: &f.library_conflicts,
                 target: target.as_deref(),
             })
             .collect();

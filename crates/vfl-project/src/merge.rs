@@ -44,9 +44,72 @@ pub struct LibraryConflict {
     /// list's would.
     pub left: usize,
     pub rejected_left: usize,
+    /// The file as the messages show it: its path from the project root.
+    pub name: String,
+    /// Where the opinions set aside come from, with the libraries each
+    /// says: what to change if vfl chose right.
+    pub set_aside: Vec<(Origin, Vec<String>)>,
+}
+
+/// Where an opinion about a file's libraries comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Origin {
+    /// A library list: `vhdl_ls.toml`, or a file of another tool.
+    List(PathBuf),
+    /// A `library.unit` reference in `file`, the unit declared in the file
+    /// the opinion is about.
+    Reference {
+        file: PathBuf,
+        library: String,
+        unit: String,
+    },
+}
+
+impl Origin {
+    fn of(kind: Kind, libs: &Libs) -> Vec<Origin> {
+        libs.iter()
+            .filter_map(|(lib, reason)| match (kind, reason) {
+                (Kind::Code, Reason::Referenced { by, unit }) => Some(Origin::Reference {
+                    file: by.clone(),
+                    library: lib.clone(),
+                    unit: unit.clone(),
+                }),
+                (Kind::Tool | Kind::VhdlLs, Reason::Explicit { source }) => {
+                    Some(Origin::List(PathBuf::from(source)))
+                }
+                _ => None,
+            })
+            .take(if kind == Kind::Code { usize::MAX } else { 1 })
+            .collect()
+    }
 }
 
 impl LibraryConflict {
+    /// The message shown where `origin` puts the file: on a list's entry
+    /// for it, or on a reference.
+    pub fn message_at(&self, origin: &Origin) -> String {
+        let libs = |libs: &[String]| {
+            libs.iter()
+                .map(|l| format!("`{l}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let said = (self.set_aside.iter())
+            .find(|(o, _)| o == origin)
+            .map_or_else(String::new, |(_, l)| libs(l));
+        let what = match origin {
+            Origin::List(_) => format!("This entry puts {} in {said}", self.name),
+            Origin::Reference { library, unit, .. } => {
+                format!("`{library}.{unit}` needs {} in `{library}`", self.name)
+            }
+        };
+        format!(
+            "{what}, but vfl uses {}{} (see project/library-conflict on that file).",
+            if self.union { "all of " } else { "" },
+            libs(&self.chosen)
+        )
+    }
+
     /// The message shown on the file.
     pub fn message(&self) -> String {
         let libs = |libs: &[String]| {
@@ -127,6 +190,7 @@ struct Candidate {
     /// The kinds of the sources holding it, and their names.
     kinds: Vec<Kind>,
     sources: Vec<String>,
+    origins: Vec<Origin>,
     union: bool,
 }
 
@@ -194,11 +258,13 @@ fn candidates(
                 if !c.sources.contains(&name) {
                     c.sources.push(name);
                 }
+                c.origins.extend(Origin::of(kind, libs));
             }
             None => out.push(Candidate {
                 libs: libs.clone(),
                 kinds: vec![kind],
                 sources: vec![name],
+                origins: Origin::of(kind, libs),
                 union: false,
             }),
         }
@@ -217,6 +283,7 @@ fn candidates(
                 libs,
                 kinds: Vec::new(),
                 sources: Vec::new(),
+                origins: Vec::new(),
                 union: true,
             });
         }
@@ -351,7 +418,6 @@ pub(crate) fn decide(
         let result = run(&picks);
         let left = library_conflicts(summaries, &result.libraries);
         let unscored = Searched {
-            scores: vec![(0, 0); n],
             chosen: chosen.clone(),
             picks,
             result,
@@ -360,7 +426,6 @@ pub(crate) fn decide(
         let Some(index) = index.as_ref().filter(|_| left > 0) else {
             return unscored;
         };
-        let mut scores = vec![(0, 0); n];
         let mut libs = unscored.result.libraries.clone();
         for _round in 0..4 {
             let mut changed = false;
@@ -379,12 +444,6 @@ pub(crate) fn decide(
                 let best = (0..all[i].len())
                     .min_by_key(|&c| (around[c], c != current, c))
                     .unwrap_or(current);
-                let others = (0..all[i].len())
-                    .filter(|&c| c != best && all[i][c].listed())
-                    .map(|c| around[c])
-                    .min()
-                    .unwrap_or(usize::MAX);
-                scores[i] = (around[best], others);
                 if best != current {
                     chosen[i] = best;
                     libs[i] = all[i][best].libs.clone();
@@ -396,7 +455,7 @@ pub(crate) fn decide(
             }
         }
         if chosen == unscored.chosen {
-            return Searched { scores, ..unscored };
+            return unscored;
         }
         let picks = picks_for(&chosen, mode);
         let result = run(&picks);
@@ -407,7 +466,6 @@ pub(crate) fn decide(
                 picks,
                 result,
                 left,
-                scores,
             }
         } else {
             unscored
@@ -470,15 +528,37 @@ pub(crate) fn decide(
     let mut conflicts = Vec::new();
     for &i in &contested {
         let chosen = &all[i][best.chosen[i]];
-        let set_aside = all[i].iter().any(|o| {
-            o.listed()
-                && !o.union
-                && (o.libs.iter()).any(|(l, _)| !chosen.libs.iter().any(|(c, _)| c == l))
-        });
-        if !set_aside {
+        let dropped = |o: &Candidate| {
+            !o.union && (o.libs.iter()).any(|(l, _)| !chosen.libs.iter().any(|(c, _)| c == l))
+        };
+        if !all[i].iter().any(|o| o.listed() && dropped(o)) {
             continue;
         }
-        let (left, rejected_left) = best.scores[i];
+        let mut set_aside: Vec<(Origin, Vec<String>)> = Vec::new();
+        for o in all[i].iter().filter(|o| dropped(o)) {
+            for origin in &o.origins {
+                // A reference to a library taken is right.
+                let right = matches!(origin, Origin::Reference { library, .. }
+                    if chosen.libs.iter().any(|(c, _)| c == library));
+                if !right && !set_aside.iter().any(|(x, _)| x == origin) {
+                    set_aside.push((origin.clone(), o.names()));
+                }
+            }
+        }
+        // Counted on the result, also where the search had nothing to do.
+        let around = |libs: &Libs| {
+            index.as_ref().map_or(0, |index| {
+                let mut all_libs = best.result.libraries.clone();
+                all_libs[i] = libs.clone();
+                index.around(i, &all_libs)
+            })
+        };
+        let left = around(&chosen.libs);
+        let rejected_left = (all[i].iter())
+            .filter(|o| o.listed() && dropped(o))
+            .map(|o| around(&o.libs))
+            .min()
+            .unwrap_or(usize::MAX);
         conflicts.push(LibraryConflict {
             path: paths[i].clone(),
             opinions: all[i]
@@ -490,6 +570,8 @@ pub(crate) fn decide(
             union: chosen.union,
             left,
             rejected_left,
+            name: shown(&paths[i]),
+            set_aside,
         });
     }
     if !conflicts.is_empty() {
@@ -520,9 +602,6 @@ struct Searched {
     result: Inference,
     /// The library conflicts it leaves.
     left: usize,
-    /// For each contested file, the conflicts around it with the opinion
-    /// taken and the fewest with another list's.
-    scores: Vec<(usize, usize)>,
 }
 
 /// The libraries the code demands of each file, as inference would put

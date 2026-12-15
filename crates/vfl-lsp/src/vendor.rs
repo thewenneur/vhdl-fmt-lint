@@ -121,6 +121,7 @@ impl Documents {
         let root = world.root.dir.clone();
         let root = (!root.as_os_str().is_empty()).then_some(root);
         let config = world.config(path).clone();
+        let conflicts = world.library_conflicts().remove(path).unwrap_or_default();
         let doc = self.docs.get_mut(path)?;
         let (findings, _) = vfl_lint::vendor::lint(
             path,
@@ -129,6 +130,7 @@ impl Documents {
             root.as_deref(),
             ports.as_deref(),
             0,
+            &conflicts,
         );
         let index = LineIndex::new(&doc.text);
         let at = Doc {

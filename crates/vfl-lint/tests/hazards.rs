@@ -43,7 +43,7 @@ fn run_with(
             config: &config,
             verilog: None,
             root: Some(std::path::Path::new("/p")),
-            library_conflict: None,
+            library_conflicts: &[],
             target,
         })
         .collect();
