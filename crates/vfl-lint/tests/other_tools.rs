@@ -1569,6 +1569,42 @@ end architecture;
 }
 
 #[test]
+fn read_only_objects_and_literals_connected_to_written_ports() {
+    let text = "entity sub is
+  port (i : in bit; o : out bit; io : inout bit; b : buffer bit; v : out bit_vector(0 to 3);
+        n : out integer);
+end entity;
+entity test is
+  generic (g : bit := '0');
+  port (pi : in bit; po : out bit);
+end entity;
+architecture rtl of test is
+  constant c : bit := '0';
+  signal s : bit;
+  signal arr : bit_vector(0 to 3);
+begin
+  ok : entity work.sub port map (i => '1', o => s, io => s, b => s, v => arr(0 to 3), n => open);
+  u1 : entity work.sub port map (i => c, o => c, io => g, b => s, v => open, n => 3);
+  u2 : entity work.sub port map ('1', '0', s, s, \"0101\", open);
+  gen : for k in 0 to 3 generate
+    u3 : entity work.sub port map (i => g, o => arr(k), io => s, b => s, v => open, n => k);
+  end generate;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/read-only-target"]),
+        [
+            "test.vhd:15: sema/read-only-target: `c` is a constant and cannot be connected to a port that is written",
+            "test.vhd:15: sema/read-only-target: `g` is a generic and cannot be connected to a port that is written",
+            "test.vhd:15: sema/read-only-target: `3` is a literal and cannot be connected to a port that is written",
+            "test.vhd:16: sema/read-only-target: `'0'` is a literal and cannot be connected to a port that is written",
+            "test.vhd:16: sema/read-only-target: `\"0101\"` is a literal and cannot be connected to a port that is written",
+            "test.vhd:18: sema/read-only-target: `k` is a generate parameter and cannot be connected to a port that is written",
+        ]
+    );
+}
+
+#[test]
 fn bounds_of_type_definitions() {
     let text = "\
 package p is
