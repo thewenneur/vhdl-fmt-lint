@@ -326,7 +326,7 @@ impl<'a> Unit<'a> {
             range,
             message,
             fix: None,
-            also: None,
+            also: Vec::new(),
         });
     }
 
@@ -344,7 +344,7 @@ impl<'a> Unit<'a> {
             range,
             message,
             fix: Some(fix),
-            also: None,
+            also: Vec::new(),
         });
     }
 

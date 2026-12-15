@@ -650,7 +650,7 @@ impl<'a> Checker<'a, '_> {
             range,
             message,
             fix: None,
-            also: None,
+            also: Vec::new(),
         });
     }
 
@@ -1787,7 +1787,7 @@ impl<'a> Checker<'a, '_> {
                     }],
                     safe: true,
                 }),
-                also: None,
+                also: Vec::new(),
             });
         }
     }

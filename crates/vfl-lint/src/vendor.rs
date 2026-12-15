@@ -64,7 +64,7 @@ pub fn lint(
             message: message.clone(),
             fix: None,
             rename: None,
-            also: None,
+            also: Vec::new(),
         })
         .collect();
     let (mut diagnostics, errors) = lint_vendor(path, text, config, root, ports, file);
@@ -141,7 +141,7 @@ fn lint_vendor(
                     edits: vec![vfl_sema::Edit { range, text }],
                 }),
                 rename: None,
-                also: None,
+                also: Vec::new(),
             })
         })
         .collect();

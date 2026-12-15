@@ -105,7 +105,7 @@ impl Analysis {
                     decl.spelling
                 ),
                 fix: None,
-                also: None,
+                also: Vec::new(),
             });
         }
         out.sort_by_key(|d| (d.file, d.range.start()));

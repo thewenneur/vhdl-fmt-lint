@@ -25,7 +25,7 @@ impl<'a> Resolver<'a> {
                             "library `{key}` is not part of the project; names from it are not checked"
                         ),
                         fix: None,
-                        also: None,
+                        also: Vec::new(),
                     });
                 }
                 self.refs.push(Reference {
