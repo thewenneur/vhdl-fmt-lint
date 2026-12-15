@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `if` and `case` generates, VHDL-2008 `elsif` and `else` alternatives included, are now
+  looked into by [`sema/multiple-drivers`](docs/lints.md#semamultiple-drivers) and
+  [`sema/combinational-loop`](docs/lints.md#semacombinational-loop): statements count
+  against those outside the generate and in the same alternative, never against another
+  alternative or another generate. [`sema/broken-sequence`](docs/lints.md#semabroken-sequence)
+  now checks the assignments of every generate body (`for`, `if`, `elsif`, `else`, `case`).
+
 ## [0.22.7] - 2026-12-15
 
 ### Changed
