@@ -6,7 +6,7 @@ use std::path::Path;
 
 use vfl_config::{Config, Level};
 use vfl_sema::{Analysis, DeclKind, FileId};
-use vfl_syntax::LineIndex;
+use vfl_syntax::{LineIndex, TextRange};
 use vfl_vendor::{Context, Kind, Ports};
 
 use crate::suppress::Suppressions;
@@ -39,9 +39,40 @@ pub fn ports(analysis: &Analysis) -> Ports {
 }
 
 /// The diagnostics of the vendor file at `path`, with `text`, as file
-/// `file` of the caller, and problems with the configuration. Nothing for
-/// a file that is not a vendor file.
+/// `file` of the caller, and problems with the configuration, with the
+/// `project/library-conflict` messages shown in it (see
+/// [`crate::library_conflicts`]). Nothing else for a file that is not a
+/// vendor file.
 pub fn lint(
+    path: &Path,
+    text: &str,
+    config: &Config,
+    root: Option<&Path>,
+    ports: Option<&Ports>,
+    file: FileId,
+    conflicts: &[(TextRange, String)],
+) -> (Vec<Diagnostic>, Vec<String>) {
+    let lint = &config.lint;
+    let level = |id: &str| rules::level(lint, id);
+    let conflicts: Vec<Diagnostic> = (conflicts.iter())
+        .filter(|_| level(crate::LIBRARY_CONFLICT) != Level::Off)
+        .map(|(range, message)| Diagnostic {
+            rule: crate::LIBRARY_CONFLICT,
+            level: level(crate::LIBRARY_CONFLICT),
+            file,
+            range: *range,
+            message: message.clone(),
+            fix: None,
+            rename: None,
+            also: None,
+        })
+        .collect();
+    let (mut diagnostics, errors) = lint_vendor(path, text, config, root, ports, file);
+    diagnostics.splice(0..0, conflicts);
+    (diagnostics, errors)
+}
+
+fn lint_vendor(
     path: &Path,
     text: &str,
     config: &Config,
@@ -129,7 +160,7 @@ mod tests {
                     set_instance_assignmnt -name X 1\n";
         let path = Path::new("/nowhere/top.qsf");
         let rules_of = |config: &Config| -> Vec<&'static str> {
-            lint(path, text, config, None, None, 7)
+            lint(path, text, config, None, None, 7, &[])
                 .0
                 .iter()
                 .map(|d| d.rule)
@@ -147,9 +178,17 @@ mod tests {
         .unwrap();
         assert!(rules_of(&config).is_empty());
         assert!(
-            lint(Path::new("a.vhd"), text, &Config::default(), None, None, 0)
-                .0
-                .is_empty()
+            lint(
+                Path::new("a.vhd"),
+                text,
+                &Config::default(),
+                None,
+                None,
+                0,
+                &[]
+            )
+            .0
+            .is_empty()
         );
     }
 
@@ -166,6 +205,7 @@ mod tests {
             None,
             None,
             0,
+            &[],
         );
         let fixes: Vec<(&str, String, bool)> = diagnostics
             .iter()
@@ -210,6 +250,7 @@ mod tests {
             None,
             None,
             0,
+            &[],
         );
         let lines: Vec<u32> = diagnostics
             .iter()

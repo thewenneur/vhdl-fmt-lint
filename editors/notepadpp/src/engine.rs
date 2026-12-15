@@ -320,8 +320,16 @@ impl Engine {
         let ports = vfl_lint::vendor::ports(&world.analysis);
         let root = world.root.dir.clone();
         let config = world.config(path).clone();
-        let (diagnostics, config_errors) =
-            vfl_lint::vendor::lint(path, text, &config, Some(&root), Some(&ports), 0);
+        let conflicts = world.library_conflicts().remove(path).unwrap_or_default();
+        let (diagnostics, config_errors) = vfl_lint::vendor::lint(
+            path,
+            text,
+            &config,
+            Some(&root),
+            Some(&ports),
+            0,
+            &conflicts,
+        );
         LintOutput {
             findings: diagnostics
                 .iter()

@@ -1784,6 +1784,15 @@ rtl/pkg.vhd:1:1: info[project/library-conflict] Library sources disagree: build.
 references against at least 3). Choose in [project.libraries] of vfl.toml.
 ```
 
+The same finding is shown where what vfl set aside is written, so it can be fixed there:
+on the entry of a vendor file (`.qsf`, `.qip`, `.tcl`...) that names the file, and on a
+`lib.unit` reference that puts it in a library vfl did not take.
+
+```text
+old.tcl:1:24: info[project/library-conflict] This entry puts rtl/pkg.vhd in `stale`, but
+vfl uses `good` (see project/library-conflict on that file).
+```
+
 ### `project/constant-port`
 
 Across the whole project, every instance of an entity associates an input port with the

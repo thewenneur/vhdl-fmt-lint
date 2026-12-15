@@ -102,10 +102,10 @@ pub struct FileSettings<'a> {
     /// The project root, which the file patterns of `[[lint.waiver]]` are
     /// relative to. Without it they match the path at any depth.
     pub root: Option<&'a Path>,
-    /// What the library sources of the project disagree about for this
-    /// file, as [`library_conflict`] gives it: reported as
+    /// What the library sources of the project disagree about, shown in
+    /// this file, as [`library_conflicts`] gives it: reported as
     /// `project/library-conflict`.
-    pub library_conflict: Option<&'a str>,
+    pub library_conflicts: &'a [(TextRange, String)],
     /// What the project's vendor files say about the target device and
     /// its clocks ([`Target::load`]), for `vendor/inference` and
     /// `sema/logic-depth`.
@@ -116,14 +116,55 @@ pub struct FileSettings<'a> {
 /// about.
 pub const LIBRARY_CONFLICT: &str = "project/library-conflict";
 
-/// The `project/library-conflict` message for the file at `path`, if the
-/// library sources of `project` disagree about it.
-pub fn library_conflict(project: &vfl_project::Project, path: &Path) -> Option<String> {
-    project
-        .library_conflicts
-        .iter()
-        .find(|c| c.path == path)
-        .map(vfl_project::LibraryConflict::message)
+/// The `project/library-conflict` messages of `project`, by the file
+/// they are shown in: the file the sources disagree about, and where the
+/// opinions set aside come from (a list's entry for it, a reference).
+/// `text` gives a file's text (the open editor's, or from disk).
+pub fn library_conflicts(
+    project: &vfl_project::Project,
+    text: impl Fn(&Path) -> Option<String>,
+) -> FxHashMap<PathBuf, Vec<(TextRange, String)>> {
+    let mut out: FxHashMap<PathBuf, Vec<(TextRange, String)>> = FxHashMap::default();
+    for conflict in &project.library_conflicts {
+        let mut at = |path: &Path, (range, message)| {
+            out.entry(path.to_owned())
+                .or_default()
+                .push((range, message));
+        };
+        at(
+            &conflict.path,
+            (TextRange::empty(0.into()), conflict.message()),
+        );
+        let base = (conflict.path.file_name()).map(|n| n.to_string_lossy().to_lowercase());
+        for (origin, _) in &conflict.set_aside {
+            let (path, needle) = match origin {
+                vfl_project::Origin::List(list) => (list, base.clone()),
+                vfl_project::Origin::Reference {
+                    file,
+                    library,
+                    unit,
+                } => (file, Some(format!("{library}.{unit}"))),
+            };
+            let range = needle
+                .zip(text(path))
+                .and_then(|(needle, text)| find_word(&text, &needle))
+                .unwrap_or_else(|| TextRange::empty(0.into()));
+            at(path, (range, conflict.message_at(origin)));
+        }
+    }
+    out
+}
+
+/// The first place `needle` (lower case) is written in `text`, in any case,
+/// not inside a longer name.
+fn find_word(text: &str, needle: &str) -> Option<TextRange> {
+    let lower = text.to_ascii_lowercase();
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    lower.match_indices(needle).find_map(|(i, _)| {
+        let end = i + needle.len();
+        (!word(lower[..i].chars().next_back()) && !word(lower[end..].chars().next()))
+            .then(|| TextRange::new((i as u32).into(), (end as u32).into()))
+    })
 }
 
 /// The diagnostics of a lint run, sorted by file and position, and
@@ -153,7 +194,7 @@ struct CachedFile {
     /// other files.
     verilog: Option<(GreenNode, u64)>,
     config: Config,
-    library_conflict: Option<String>,
+    library_conflicts: Vec<(TextRange, String)>,
     target: Option<Target>,
     sema: Vec<vfl_sema::Diagnostic>,
     diagnostics: Vec<Diagnostic>,
@@ -256,7 +297,7 @@ pub fn lint_cached(
                         _ => false,
                     }
                     && cached.config == *settings.config
-                    && cached.library_conflict.as_deref() == settings.library_conflict
+                    && cached.library_conflicts == settings.library_conflicts
                     && cached.target.as_ref() == settings.target
                     && cached.sema.len() == file_sema.len()
                     && cached.sema.iter().zip(file_sema).all(|(a, b)| a == *b)
@@ -306,7 +347,7 @@ pub fn lint_cached(
                 green: file.green.clone(),
                 verilog: verilog_key(settings),
                 config: settings.config.clone(),
-                library_conflict: settings.library_conflict.map(str::to_owned),
+                library_conflicts: settings.library_conflicts.to_vec(),
                 target: settings.target.cloned(),
                 sema: file_sema.iter().map(|d| (*d).clone()).collect(),
                 diagnostics: diagnostics.clone(),
@@ -369,14 +410,10 @@ fn lint_file(
     let enabled = |id: &str| enabled_cache.get(id).copied().unwrap_or(false);
 
     let mut findings = Vec::new();
-    if let Some(message) = settings.library_conflict
-        && enabled(LIBRARY_CONFLICT)
-    {
-        findings.push(Finding::new(
-            LIBRARY_CONFLICT,
-            TextRange::empty(0.into()),
-            message,
-        ));
+    if enabled(LIBRARY_CONFLICT) {
+        for (range, message) in settings.library_conflicts {
+            findings.push(Finding::new(LIBRARY_CONFLICT, *range, message));
+        }
     }
     for error in settings.syntax_errors {
         findings.push(Finding::new(
@@ -1071,6 +1108,14 @@ pub fn apply_fixes<'a>(text: &str, fixes: impl IntoIterator<Item = &'a Fix>) -> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn find_word_skips_longer_names() {
+        let text = "use Good.Pkg_x.all; use GOOD.PKG.all;";
+        let range = super::find_word(text, "good.pkg").unwrap();
+        assert_eq!(&text[range], "GOOD.PKG");
+        assert!(super::find_word(text, "ood.pkg").is_none());
+    }
+
     use super::*;
     use vfl_syntax::TextSize;
 
