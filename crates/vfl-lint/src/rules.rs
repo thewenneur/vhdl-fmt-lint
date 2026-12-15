@@ -1020,6 +1020,13 @@ pub const RULES: &[Rule] = &[
         false,
     ),
     rule(
+        extra_codes::ALIAS,
+        "The subtype indication of an alias is not of the type of the object it names, or names no object.",
+        Error,
+        Error,
+        false,
+    ),
+    rule(
         extra_codes::GATED_CLOCK,
         "A clock is made by logic (a gated or derived clock).",
         Warn,

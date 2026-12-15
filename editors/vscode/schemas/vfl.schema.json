@@ -3104,6 +3104,34 @@
                 }
               ]
             },
+            "sema/alias": {
+              "description": "The subtype indication of an alias is not of the type of the object it names, or names no object.",
+              "anyOf": [
+                {
+                  "enum": [
+                    "off",
+                    "info",
+                    "warn",
+                    "error"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "enum": [
+                        "off",
+                        "info",
+                        "warn",
+                        "error"
+                      ],
+                      "description": "The level of the rule."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            },
             "sema/gated-clock": {
               "description": "A clock is made by logic (a gated or derived clock).",
               "anyOf": [
