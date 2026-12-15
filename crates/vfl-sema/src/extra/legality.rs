@@ -30,6 +30,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             alias(u, node, out);
         }
     }
+    if u.on(codes::STATIC_NAME) || u.on(codes::ASSOCIATION) {
+        static_names(u, out);
+    }
     let kind = u.on(codes::ASSIGNMENT_KIND);
     let misplaced = u.on(codes::MISPLACED_STATEMENT);
     let returns = u.on(codes::RETURN_VALUE);
@@ -2809,5 +2812,139 @@ fn alias(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
             decl.spelling, t.spelling
         );
         u.push(out, codes::ALIAS, trimmed(&indication), message);
+    }
+}
+
+// ---- static names ----------------------------------------------------------------
+
+/// Names that must be static: those of sensitivity lists, the actuals of
+/// ports (before VHDL-2008, which allows expressions) and the elements of
+/// an aggregate target, which also may not name an element twice.
+fn static_names(u: &Unit, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let on = u.on(codes::STATIC_NAME);
+    let lists = u.nodes(PROCESS_STMT).iter().chain(u.nodes(WAIT_STMT));
+    for list in lists.filter_map(|n| n.children().find(|c| c.kind() == SENSITIVITY_LIST)) {
+        for name in list.children() {
+            if on {
+                static_name(u, &name, "a name in a sensitivity list", out);
+            }
+        }
+    }
+    if on && u.standard < vfl_syntax::Standard::Vhdl2008 {
+        for map in u.nodes(PORT_MAP_ASPECT) {
+            let Some(list) = map.children().find(|c| c.kind() == ASSOCIATION_LIST) else {
+                continue;
+            };
+            for element in list.children() {
+                if let Some(actual) = element.children().last() {
+                    static_name(u, &actual, "the actual of a port", out);
+                }
+            }
+        }
+    }
+    for statement in u
+        .nodes(SIGNAL_ASSIGN_STMT)
+        .iter()
+        .chain(u.nodes(VARIABLE_ASSIGN_STMT))
+    {
+        let Some(target) = statement
+            .children()
+            .next()
+            .filter(|t| t.kind() == AGGREGATE)
+        else {
+            continue;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for element in target
+            .children()
+            .filter(|e| e.kind() == ELEMENT_ASSOCIATION)
+        {
+            let Some(name) = element.children().last() else {
+                continue;
+            };
+            if on {
+                static_name(u, &name, "an element of an aggregate target", out);
+            }
+            let key: String = name
+                .text()
+                .to_string()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect();
+            if seen.contains(&key) {
+                if u.on(codes::ASSOCIATION) {
+                    let message = format!(
+                        "`{}` is assigned twice by this aggregate",
+                        trimmed_text(&name)
+                    );
+                    u.push(out, codes::ASSOCIATION, trimmed(&name), message);
+                }
+            } else {
+                seen.push(key);
+            }
+        }
+    }
+}
+
+fn trimmed_text(n: &SyntaxNode) -> String {
+    n.text().to_string().trim().to_string()
+}
+
+/// Reports an index or a slice bound of a name of an object (`s(k)`,
+/// `m(0 to n)`) that reads a variable, a signal, a port or the parameter of a
+/// loop statement (a generate parameter is static).
+// shortcut: parameters, attributes and function calls in an index are taken as static; check them when a design needs it.
+fn static_name(u: &Unit, name: &SyntaxNode, what: &str, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let mut layers = Vec::new();
+    let mut root = name.clone();
+    while matches!(root.kind(), CALL_EXPR | SELECTED_NAME) {
+        if root.kind() == CALL_EXPR {
+            layers.extend(root.children().find(|c| c.kind() == ASSOCIATION_LIST));
+        }
+        let Some(prefix) = root.children().next() else {
+            return;
+        };
+        root = prefix;
+    }
+    let object = |n: &SyntaxNode| {
+        u.named(n).is_some_and(|(_, d)| {
+            matches!(
+                d.kind,
+                DeclKind::Signal | DeclKind::Variable | DeclKind::Port { .. }
+            )
+        })
+    };
+    if layers.is_empty() || root.kind() != NAME || !object(&root) {
+        return;
+    }
+    for list in layers {
+        for r in u.refs_in(list.text_range()) {
+            let Some(decl) = super::single_decl(r).and_then(|id| u.decl(id)) else {
+                continue;
+            };
+            // The prefix of an attribute (`s(s'high)`) is not read.
+            if u.text[usize::from(r.range.end())..]
+                .trim_start()
+                .starts_with('\'')
+            {
+                continue;
+            }
+            let kind = match decl.kind {
+                DeclKind::Signal => "signal",
+                DeclKind::Variable => "variable",
+                DeclKind::Port { .. } => "port",
+                DeclKind::LoopParameter => "loop parameter",
+                _ => continue,
+            };
+            let message = format!(
+                "{what} must be a static name: its index reads `{}`, a {kind}",
+                decl.spelling
+            );
+            u.push(out, codes::STATIC_NAME, r.range, message);
+            return;
+        }
     }
 }

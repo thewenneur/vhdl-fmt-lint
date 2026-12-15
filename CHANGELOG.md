@@ -12,6 +12,10 @@
 - [`sema/alias`](docs/lints.md#semaalias) (error): the subtype indication of an alias is not
   of the type of the object it names (`alias b : bit is count;` for an integer), or the
   alias names a type or another non-object. A compiler refuses such code.
+- [`sema/static-name`](docs/lints.md#semastatic-name) (error): a name in a sensitivity
+  list, a port actual (before VHDL-2008) or an aggregate target has an index that reads a
+  variable, signal or port, as in `wait on a(k);`. A compiler refuses such code.
+  `sema/association` also reports an aggregate target that names an element twice.
 - [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
   is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
   compiler refuses such code. `sema/constraint` reports one as the bound of a type too.
