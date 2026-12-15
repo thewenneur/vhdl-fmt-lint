@@ -354,6 +354,16 @@ impl<'a> Resolver<'a> {
                             literals.insert(&key, literal);
                         }
                         self.decls[id.index as usize].members = Some(Arc::new(literals));
+                        // Character literals are not declared above: `('a', 'b', 'a')`.
+                        let mut chars = Vec::new();
+                        for t in def.children_with_tokens().filter_map(|e| e.into_token()) {
+                            if t.kind() == SyntaxKind::CHAR_LITERAL {
+                                if chars.contains(&t.text().to_owned()) {
+                                    self.twice(&t, "a literal of this type");
+                                }
+                                chars.push(t.text().to_owned());
+                            }
+                        }
                         let keys = def
                             .children_with_tokens()
                             .filter_map(|e| e.into_token())

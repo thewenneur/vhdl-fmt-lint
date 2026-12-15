@@ -179,12 +179,14 @@ pub fn run(options: Options) -> Result<bool> {
                 }
             }
 
-            let conflicts: HashMap<&std::path::Path, String> = project
-                .library_conflicts
-                .iter()
-                .map(|c| (c.path.as_path(), c.message()))
-                .collect();
-            let conflict = |path: &std::path::Path| conflicts.get(path).map(String::as_str);
+            let conflicts = vfl_lint::library_conflicts(&project, |path| {
+                match project.files.iter().find(|f| f.path == path) {
+                    Some(file) => Some(file.text.to_string()),
+                    None => std::fs::read(path).ok().map(|t| vfl_project::decode(t).0),
+                }
+            });
+            let conflict =
+                |path: &std::path::Path| conflicts.get(path).map_or(&[][..], Vec::as_slice);
             // The target device and clocks, from the project's vendor
             // files: only read when a rule needs them.
             let target = file_configs
@@ -202,7 +204,7 @@ pub fn run(options: Options) -> Result<bool> {
                         config,
                         verilog: None,
                         root: Some(&project.root.dir),
-                        library_conflict: conflict(&file.path),
+                        library_conflicts: conflict(&file.path),
                         target: target.as_ref(),
                     })
                 })
@@ -214,7 +216,7 @@ pub fn run(options: Options) -> Result<bool> {
                         config,
                         verilog: Some(&file.parse),
                         root: Some(&project.root.dir),
-                        library_conflict: conflict(&file.path),
+                        library_conflicts: conflict(&file.path),
                         target: target.as_ref(),
                     })
                 }))
@@ -240,6 +242,7 @@ pub fn run(options: Options) -> Result<bool> {
                         Some(&project.root.dir),
                         Some(&ports),
                         id,
+                        conflict(path),
                     );
                     result.diagnostics.extend(diagnostics);
                     for error in errors {

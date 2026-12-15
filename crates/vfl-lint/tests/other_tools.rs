@@ -38,7 +38,7 @@ fn run(files: &[(&str, &str)], config: &str) -> (Vec<String>, Vec<Diagnostic>) {
             config: &config,
             verilog: None,
             root: None,
-            library_conflict: None,
+            library_conflicts: &[],
             target: None,
         })
         .collect();
@@ -1531,6 +1531,7 @@ architecture rtl of test is
   constant k : integer;
   type t is (x, y, x);
   type r is record f : bit; g, f : bit; end record;
+  type c is ('a', 'b', 'a', 'A');
 begin
   process
     signal s : bit;
@@ -1561,8 +1562,9 @@ end architecture;
             "test.vhd:20: sema/misplaced-statement: a constant without value is declared in a package",
             "test.vhd:21: sema/duplicate-declaration: `x` is already a literal of this type",
             "test.vhd:22: sema/duplicate-declaration: `f` is already an element of this record",
-            "test.vhd:25: sema/misplaced-statement: a signal cannot be declared in a process",
-            "test.vhd:26: sema/misplaced-statement: a shared variable cannot be declared in a process",
+            "test.vhd:23: sema/duplicate-declaration: `'a'` is already a literal of this type",
+            "test.vhd:26: sema/misplaced-statement: a signal cannot be declared in a process",
+            "test.vhd:27: sema/misplaced-statement: a shared variable cannot be declared in a process",
         ]
     );
 }

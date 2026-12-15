@@ -65,7 +65,7 @@ fuzz_target!(|data: &[u8]| {
             config: &config,
             verilog,
             root: None,
-            library_conflict: None,
+            library_conflicts: &[],
             target: None,
         })
         .collect();
