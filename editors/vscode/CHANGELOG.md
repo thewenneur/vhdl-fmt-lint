@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.3: a shorter `project/library-conflict` warning that names the file and reference on the other side instead of "the code", new error checks a compiler makes (`sema/alias`, `sema/static-name`, `sema/no-value`, `sema/end-name`, `sema/conformance`, `sema/fsm-missing-state` and more), and syntax errors shown alone while a file has one.
+
 ## [0.22.2] - 2026-12-14
 
 ### Changed
