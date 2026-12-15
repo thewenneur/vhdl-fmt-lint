@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.4] - 2026-12-15
+
+### Changed
+
+- Ships vfl 0.22.4: `sema/fsm-missing-state` shows on each missing state's literal in the type declaration, where its quick fixes add the `when` or remove that unused state, and `project/library-conflict` no longer reports a file that several lists each put in a library vfl keeps.
+
 ## [0.22.3] - 2026-12-15
 
 ### Changed

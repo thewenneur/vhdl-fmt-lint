@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.4] - 2026-12-15
+
 ### Changed
 
 - [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) is reported on each
