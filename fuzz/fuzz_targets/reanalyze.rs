@@ -63,7 +63,7 @@ fn settings<'a>(
             config,
             verilog,
             root: None,
-            library_conflict: None,
+            library_conflicts: &[],
             target: None,
         })
         .collect()
