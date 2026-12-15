@@ -1659,6 +1659,8 @@ Compilers reject these assignments; vfl reports them as you type.
 
 An input port connected, in an instantiation, to a port that is written (`out`, `inout` or `buffer`) is reported too.
 
+A constant, a generic, a loop or generate parameter or an `in` parameter given as the actual of an `out` or `inout` parameter of a procedure is reported too: `copy(6, i);` inside `for i in ...`.
+
 ### `sema/reset-source`
 
 An asynchronous reset comes from logic, or from a register of another clock domain without a synchronizer.

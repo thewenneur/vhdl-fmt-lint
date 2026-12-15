@@ -1812,6 +1812,41 @@ end architecture;
 }
 
 #[test]
+fn read_only_objects_as_actuals_of_written_parameters() {
+    let text = "entity test is port (a : in integer); end entity;
+architecture rtl of test is
+  procedure copy (variable vi : in integer; variable vo : out integer) is begin vo := vi; end;
+  procedure drive (signal so : inout integer) is begin end;
+  procedure look (signal si : in integer) is begin end;
+  constant c : integer := 1;
+  type arr is array (0 to 3) of integer;
+begin
+  process
+    variable v : integer;
+    variable w : arr;
+  begin
+    for i in 0 to 1 loop
+      copy(i, v);
+      copy(6, i);
+      copy(c, w(i));
+      copy(vo => c, vi => 1);
+    end loop;
+    drive(a);
+    look(a);
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/read-only-target"]),
+        [
+            "test.vhd:15: sema/read-only-target: `i` is a loop parameter and cannot be the actual of an `out` or `inout` parameter",
+            "test.vhd:17: sema/read-only-target: `c` is a constant and cannot be the actual of an `out` or `inout` parameter",
+        ]
+    );
+}
+
+#[test]
 fn aliases_of_the_type_of_their_object() {
     let text = "entity test is end entity;
 architecture rtl of test is

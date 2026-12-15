@@ -35,6 +35,8 @@
 
 ### Changed
 
+- `sema/read-only-target` also reports a constant, generic, loop or generate parameter or `in`
+  parameter given as the actual of an `out` or `inout` parameter of a procedure.
 - Syntax errors take priority over every other rule: while a file has a
   [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
   that file (CLI and editors), instead of mixing it with problems the patched-up tree made
