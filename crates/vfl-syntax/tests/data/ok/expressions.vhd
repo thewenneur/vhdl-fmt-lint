@@ -1,6 +1,6 @@
 package expressions is
   constant a : integer := -1 + 2 * 3 ** 2 mod 4 - abs (-5);
-  constant b : boolean := not x and y or z;
+  constant b : boolean := (not x and y) or z;
   constant c : bit_vector := "10" & '1' & b"0" sll 1;
   constant d : integer := integer'high - t'pos(t'left);
   constant e : time := 10 ns + 2.5 us;
