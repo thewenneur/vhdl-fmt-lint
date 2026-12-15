@@ -1774,14 +1774,27 @@ fn fsm_missing_states_and_their_two_fixes() {
           state <= WAIT_ACK;
 ",
     );
+    // On each missing literal, in source order.
+    let message = |state: &str| {
+        format!(
+            "test.vhd:7: sema/fsm-missing-state: state `{state}` has no `when` of its own: `when others` takes it in the `case` on `state` at line 13"
+        )
+    };
+    let (lines, diagnostics) = run(&[("test.vhd", &text)], &only(&[rule]));
     assert_eq!(
-        findings(&text, &[rule]),
-        [
-            "test.vhd:13: sema/fsm-missing-state: `when others` takes states `SPARE`, `WAIT_ACK`, `DONE` of `state_t`: give every state its own `when`"
-        ]
+        lines,
+        [message("SPARE"), message("WAIT_ACK"), message("DONE")]
     );
-    // One alternative doing what `when others` does: nothing changes.
-    let fixed_text = fixed(&text, rule);
+    let column = |d: &Diagnostic| &text[std::ops::Range::<usize>::from(d.range)];
+    assert_eq!(
+        diagnostics.iter().map(column).collect::<Vec<_>>(),
+        ["SPARE", "WAIT_ACK", "DONE"]
+    );
+    // One alternative doing what `when others` does, for all of them:
+    // nothing changes, and `--fix` applies it once.
+    let (fixed_text, applied) =
+        apply_fixes(&text, diagnostics.iter().filter_map(|d| d.fix.as_ref()));
+    assert_eq!(applied, 1);
     assert!(
         fixed_text.contains(
             "          state <= WAIT_ACK;
@@ -1791,14 +1804,20 @@ fn fsm_missing_states_and_their_two_fixes() {
         ),
         "{fixed_text}"
     );
-    // Or the states nothing names leave the type; `WAIT_ACK` is assigned.
-    let (_, diagnostics) = run(&[("test.vhd", &text)], &only(&[rule]));
-    let also = diagnostics[0].also.as_ref().unwrap();
-    assert_eq!(also.title, "Remove the 2 unused states from `state_t`");
+    // Or a state nothing names leaves the type; `WAIT_ACK` is assigned.
+    assert!(diagnostics[1].also.is_none());
+    let also = diagnostics[2].also.as_ref().unwrap();
+    assert_eq!(also.title, "Remove the unused state `DONE` from `state_t`");
     assert!(!also.safe);
     let removed = apply_fixes(&text, Some(also)).0;
     assert!(
-        removed.contains("type state_t is (IDLE, RUN, WAIT_ACK);"),
+        removed.contains("type state_t is (IDLE, SPARE, RUN, WAIT_ACK);"),
+        "{removed}"
+    );
+    let also = diagnostics[0].also.as_ref().unwrap();
+    let removed = apply_fixes(&text, Some(also)).0;
+    assert!(
+        removed.contains("type state_t is (IDLE, RUN, WAIT_ACK, DONE);"),
         "{removed}"
     );
 
@@ -1843,7 +1862,13 @@ end architecture;
         &[("p.vhd", pkg), ("test.vhd", text)],
         &only(&["sema/fsm-missing-state"]),
     );
-    assert_eq!(lines.len(), 1, "{lines:?}");
+    // The literals are in another file: on the `case`.
+    assert_eq!(
+        lines,
+        [
+            "test.vhd:13: sema/fsm-missing-state: `when others` takes states `RUN`, `DONE` of `state_t`: give every state its own `when`"
+        ]
+    );
     assert!(diagnostics[0].fix.is_some());
     // Another file may use `DONE`.
     assert!(diagnostics[0].also.is_none());

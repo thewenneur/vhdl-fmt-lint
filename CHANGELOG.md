@@ -8,6 +8,13 @@
   parameter of a procedure, or a variable to a `signal` parameter (procedures declared in
   the same design unit).
 
+### Changed
+
+- [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) is reported on each
+  missing state's literal in the type declaration rather than on the `case`, and the
+  removal quick fix removes that one state. A type declared in another file still gets it
+  on the `case`.
+
 ## [0.22.3] - 2026-12-15
 
 ### Added
