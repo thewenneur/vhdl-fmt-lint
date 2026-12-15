@@ -171,13 +171,13 @@ fn fix_only_applies_the_fixes_of_the_given_rules() {
         ("vfl.toml", "[lint]\npreset = \"strict\"\n"),
         (
             "e.vhd",
-            "entity e is end;  \narchitecture rtl of e is\nbegin\n\tnull;\nend;\n",
+            "entity e is end;  \narchitecture rtl of e is\nbegin\n\tassert true;\nend;\n",
         ),
     ]);
     let (_, _, stderr) = vfl(dir.path(), &["lint", "--fix-only", "style/tabs"]);
     let text = std::fs::read_to_string(dir.path().join("e.vhd")).unwrap();
     assert_eq!(
-        text, "entity e is end;  \narchitecture rtl of e is\nbegin\n    null;\nend;\n",
+        text, "entity e is end;  \narchitecture rtl of e is\nbegin\n    assert true;\nend;\n",
         "{stderr}"
     );
     let (ok, _, stderr) = vfl(dir.path(), &["lint", "--fix-only", "style/nope"]);

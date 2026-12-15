@@ -9,6 +9,9 @@
   add `when <missing states>` doing what `when others` does (safe, applied by `--fix`), or
   remove the states nothing uses from the type (editors only). Editors can now offer a
   second fix for a problem.
+- [`sema/alias`](docs/lints.md#semaalias) (error): the subtype indication of an alias is not
+  of the type of the object it names (`alias b : bit is count;` for an integer), or the
+  alias names a type or another non-object. A compiler refuses such code.
 - [`sema/no-value`](docs/lints.md#semano-value) (error): a unit or the label of a statement
   is used where a value is expected, as in `x <= rtl;` for an architecture `rtl`. A
   compiler refuses such code. `sema/constraint` reports one as the bound of a type too.
@@ -32,6 +35,11 @@
 
 ### Changed
 
+- Syntax errors take priority over every other rule: while a file has a
+  [`syntax/error`](docs/lints.md#syntaxerror), it is the only kind of problem reported for
+  that file (CLI and editors), instead of mixing it with problems the patched-up tree made
+  up, such as signals reported unused because a typo swallowed the statements that use
+  them. With `syntax/error` off, the other rules report as before.
 - `sema/others-position` moved from the lint checks to the semantic checks of `vfl-sema`,
   so tools that use the analysis alone (a simulator) see it too. It now also reports
   `others` out of place in a selected variable assignment.

@@ -607,6 +607,17 @@ fn lint_file(
             Suppressions::new(&root, &file.text, &file.line_index)
         }
     };
+    // Syntax errors come first: the other rules read a tree the parser had
+    // to patch up, so until the file parses they only add noise. A Verilog
+    // end label naming another construct leaves the tree whole.
+    let broken = match settings.verilog {
+        Some(_) => !(settings.syntax_errors.iter()).all(vfl_verilog_syntax::is_label_mismatch),
+        None => !settings.syntax_errors.is_empty(),
+    };
+    // With `syntax/error` off, the other rules are all there is to see.
+    if broken && enabled("syntax/error") {
+        findings.retain(|f| f.rule == "syntax/error" || f.rule == LIBRARY_CONFLICT);
+    }
 
     let mut out = Vec::new();
     for finding in findings {

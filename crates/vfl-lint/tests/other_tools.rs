@@ -1810,3 +1810,31 @@ end architecture;
     // Another file may use `DONE`.
     assert!(diagnostics[0].also.is_none());
 }
+
+#[test]
+fn aliases_of_the_type_of_their_object() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type t is range 1 to 10;
+  subtype small is integer range 0 to 3;
+  signal count : integer;
+  signal b : bit;
+  signal v : bit_vector(0 to 3);
+  alias a1 : bit is count;
+  alias a2 : t is t;
+  alias a3 : small is count;
+  alias a4 : bit_vector(3 downto 0) is v;
+  alias a5 : integer is b;
+  alias a6 is count;
+begin
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/alias"]),
+        [
+            "test.vhd:8: sema/alias: `count` is of type `integer`: the subtype of its alias must be of that type",
+            "test.vhd:9: sema/alias: `t` is not an object: its alias cannot have a subtype indication",
+            "test.vhd:12: sema/alias: `b` is of type `bit`: the subtype of its alias must be of that type",
+        ]
+    );
+}
