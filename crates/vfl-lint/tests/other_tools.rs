@@ -1429,6 +1429,44 @@ end architecture;
 }
 
 #[test]
+fn parameter_class_of_actuals() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  signal s : integer;
+begin
+  process
+    variable v : integer;
+    procedure byvar (variable x : in integer; y : integer := 0) is begin end;
+    procedure bysig (signal x : in integer) is begin end;
+    procedure anything (x : in integer) is begin end;
+    procedure inner (signal a : in integer; variable b : inout integer) is
+    begin
+      bysig(a);
+      byvar(b);
+      byvar(a);
+    end;
+  begin
+    byvar(v);
+    bysig(s);
+    anything(s);
+    anything(v);
+    byvar(s);
+    bysig(x => v);
+    wait;
+  end process;
+end architecture;
+";
+    assert_eq!(
+        findings(text, &["sema/association"]),
+        [
+            "test.vhd:14: sema/association: `a` is a signal and cannot be the actual of variable parameter `x`",
+            "test.vhd:21: sema/association: `s` is a signal and cannot be the actual of variable parameter `x`",
+            "test.vhd:22: sema/association: `v` is a variable and cannot be the actual of signal parameter `x`",
+        ]
+    );
+}
+
+#[test]
 fn conformance_and_local_bodies() {
     let text = "package p is
   procedure same (x, y : integer);
