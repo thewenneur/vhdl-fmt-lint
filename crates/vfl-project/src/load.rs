@@ -1099,6 +1099,24 @@ mod tests {
         assert!(message.contains("`good.pkg` in tb/tb.vhd"), "{message}");
         assert!(message.len() < 260, "{message}");
         assert!(message.contains("vfl uses `good`"), "{message}");
+        // The references tell them apart, also where the search had nothing to do.
+        assert!(
+            message.contains("0 unresolved references against at least 2"),
+            "{message}"
+        );
+        // The list set aside is named, to show the conflict on its entry.
+        assert_eq!(
+            conflict.set_aside,
+            [(
+                crate::Origin::List(root.join("a_old.tcl")),
+                vec!["stale".to_owned()]
+            )]
+        );
+        let entry = conflict.message_at(&conflict.set_aside[0].0);
+        assert!(
+            entry.starts_with("This entry puts rtl/pkg.vhd in `stale`, but vfl uses `good`"),
+            "{entry}"
+        );
     }
 
     /// UVVM's `.core` files each put a shared file in their own library:

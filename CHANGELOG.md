@@ -4,6 +4,11 @@
 
 ### Changed
 
+- `project/library-conflict` is also shown where what vfl set aside is written: on the
+  entry of the `.qip`, `.qsf` or `.tcl` file that puts the file in another library, and
+  on a `lib.unit` reference that does. Its reason now counts the unresolved references
+  also where the lists were otherwise settled, instead of saying the references do not
+  tell the opinions apart.
 - [`sema/fsm-missing-state`](docs/lints.md#semafsm-missing-state) is reported on each
   missing state's literal in the type declaration rather than on the `case`, and the
   removal quick fix removes that one state. A type declared in another file still gets it

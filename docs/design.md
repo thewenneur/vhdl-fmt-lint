@@ -519,8 +519,8 @@ library of the referencing file), and units declared twice in one library. Then:
    first starting point.
 
 Each file where a list's opinion was set aside gets a `project/library-conflict` finding
-(info), naming what each source said and why vfl chose as it did; `vfl project` shows
-the reasons too. Listing the file in `[project.libraries]` settles it.
+(info), naming what each source said and why vfl chose as it did, also shown on the
+vendor file entry or the reference set aside; `vfl project` shows the reasons too. Listing the file in `[project.libraries]` settles it.
 
 **Cost.** The decision is made when the project is loaded or a library list changes, and
 kept: an edit runs inference once, as before, without reading or matching the lists again.
