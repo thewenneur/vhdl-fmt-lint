@@ -212,31 +212,8 @@ pub fn header_edit(
     let prefix = if verilog { "//" } else { "--" };
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let template = render(config, data, prefix);
-    // The header: the comment lines from the first line that is not blank.
-    let mut start = 0;
-    let mut end = 0;
-    let mut lines: Vec<&str> = Vec::new();
-    let mut offset = 0;
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim_end_matches(['\n', '\r']);
-        if lines.is_empty() && line.trim().is_empty() && start == offset {
-            start = offset + raw.len();
-        } else if line.trim_start().starts_with(prefix) {
-            lines.push(line);
-            end = offset + raw.len();
-        } else {
-            break;
-        }
-        offset += raw.len();
-    }
-    end = end.max(start);
-    // The header is ours when a named line of the template is there, or a
-    // line exactly as the template writes it (for templates without names).
-    let known = template.iter().any(|t| {
-        lines.iter().any(|l| {
-            (t.keyed() && t.matches(l)) || t.lines.iter().any(|r| collapse(r) == collapse(l))
-        })
-    });
+    let (start, end, lines) = block(text, prefix);
+    let known = known(&template, &lines);
     let mut out: Vec<String> = Vec::new();
     if !known {
         // A new header, above the comments there, which are kept.
@@ -264,7 +241,7 @@ pub fn header_edit(
                 out.extend(
                     lines[pos..end]
                         .iter()
-                        .filter(|l| l.contains("vfl-ignore") || l.contains("vfl:"))
+                        .filter(|l| suppression(l))
                         .map(|l| l.to_string()),
                 );
                 pos = end;
@@ -291,6 +268,76 @@ pub fn header_edit(
     out.extend(lines[pos..].iter().map(|l| l.to_string()));
     let new = out.iter().map(|l| format!("{l}{eol}")).collect();
     (start, end, new)
+}
+
+/// Like [`apply`], but comments at the top that are not a header of the
+/// template (no line of it is there) are removed instead of kept under
+/// the new header. Returns the new text and the removed lines;
+/// suppression comments (`vfl-ignore`, `vfl:`) stay.
+pub fn replace(
+    text: &str,
+    config: &HeaderConfig,
+    data: &HeaderData,
+    verilog: bool,
+) -> Option<(String, Vec<String>)> {
+    let prefix = if verilog { "//" } else { "--" };
+    let (start, end, lines) = block(text, prefix);
+    if lines.is_empty() || known(&render(config, data, prefix), &lines) {
+        return apply(text, config, data, verilog).map(|t| (t, Vec::new()));
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let (kept, removed): (Vec<&str>, Vec<&str>) = lines.into_iter().partition(|l| suppression(l));
+    let mut stripped = text[..start].to_owned();
+    for line in &kept {
+        stripped.push_str(line);
+        stripped.push_str(eol);
+    }
+    let rest = &text[end..];
+    stripped.push_str(match kept.is_empty() {
+        // The blank line after the old header: the new one writes its own.
+        true => rest.trim_start_matches(['\r', '\n']),
+        false => rest,
+    });
+    let out = apply(&stripped, config, data, verilog).unwrap_or(stripped);
+    Some((out, removed.into_iter().map(str::to_owned).collect()))
+}
+
+/// Where the header is: the comment lines from the first line that is
+/// not blank, as a byte range and the lines.
+fn block<'a>(text: &'a str, prefix: &str) -> (usize, usize, Vec<&'a str>) {
+    let mut start = 0;
+    let mut end = 0;
+    let mut lines: Vec<&str> = Vec::new();
+    let mut offset = 0;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\n', '\r']);
+        if lines.is_empty() && line.trim().is_empty() && start == offset {
+            start = offset + raw.len();
+        } else if line.trim_start().starts_with(prefix) {
+            lines.push(line);
+            end = offset + raw.len();
+        } else {
+            break;
+        }
+        offset += raw.len();
+    }
+    end = end.max(start);
+    (start, end, lines)
+}
+
+/// Whether `lines` are a header of the template: a named line of the
+/// template is there, or a line exactly as the template writes it (for
+/// templates without names).
+fn known(template: &[TemplateLine], lines: &[&str]) -> bool {
+    template.iter().any(|t| {
+        lines.iter().any(|l| {
+            (t.keyed() && t.matches(l)) || t.lines.iter().any(|r| collapse(r) == collapse(l))
+        })
+    })
+}
+
+fn suppression(line: &str) -> bool {
+    line.contains("vfl-ignore") || line.contains("vfl:")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -647,6 +694,29 @@ mod tests {
         d.created = "2025-07-01".into();
         let text = apply(&text, &c, &d, false).unwrap();
         assert!(text.contains("-- Created     : 2025-07-01\n"), "{text}");
+    }
+
+    #[test]
+    fn replace_removes_a_foreign_header() {
+        let c = config();
+        let d = data(&[]);
+        let old = "\n-- Copyright ACME\n-- vfl-ignore-file: style/line-length\n-- Old author: X\n\nentity e is end;\n";
+        let (text, removed) = replace(old, &c, &d, false).unwrap();
+        assert_eq!(removed, ["-- Copyright ACME", "-- Old author: X"]);
+        assert!(text.starts_with("\n-- File        : uart.vhd\n"), "{text}");
+        assert!(
+            text.ends_with("-- ----------------------------------------\n\n-- vfl-ignore-file: style/line-length\n\nentity e is end;\n"),
+            "{text}"
+        );
+        // Now ours: nothing more is removed.
+        assert_eq!(replace(&text, &c, &d, false), None);
+        // Without suppressions, one blank line between header and code.
+        let (text, _) = replace("-- old\n\nentity e is end;\n", &c, &d, false).unwrap();
+        assert!(text.ends_with("---\n\nentity e is end;\n"), "{text}");
+        // A header of the template is merged, not removed.
+        let ours = apply("entity e is end;\n", &c, &d, false).unwrap();
+        let mine = ours.replace("-- Description :", "-- Description : mine");
+        assert_eq!(replace(&mine, &c, &d, false), None);
     }
 
     #[test]

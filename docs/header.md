@@ -248,7 +248,7 @@ Git runs once per save (a few short processes, started together).
 ## The command
 
 ```sh
-vfl header [--check] [PATHS]...
+vfl header [--check] [--replace [FILE]] [PATHS]...
 ```
 
 Without paths, every source file of the project from the current folder down; with paths,
@@ -256,10 +256,18 @@ those files and folders. `--check` rewrites nothing, lists the files whose heade
 change and fails if there are any, for CI or a pre-commit hook. Several files are read from
 git at once.
 
+`--replace` removes old headers that do not follow the template (the comments at the top
+of a file when no line of the template is there), instead of keeping them under the new
+header. They are not lost: each is appended to `FILE` (default `vfl-old-headers.txt` in
+the current folder) under a `==> path <==` line, before the file is rewritten.
+`vfl-ignore` comments stay in the file. A header of the template is never removed, so run
+it again any time.
+
 ```sh
 vfl header                 # every file of the project
 vfl header rtl/uart_tx.vhd # one file
 vfl header --check         # CI: fail when a header is out of date
+vfl header --replace       # old headers out, saved in vfl-old-headers.txt
 ```
 
 ## Editor settings

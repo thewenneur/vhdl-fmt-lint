@@ -326,3 +326,24 @@ fn header_with_history() {
     let (ok, _, err) = vfl(dir.path(), &["header", "--check"]);
     assert!(ok, "{err}");
 }
+
+/// `vfl header --replace` removes a header that is not ours and saves it.
+#[test]
+fn header_replace_saves_the_old_one() {
+    let dir = project(&[
+        ("vfl.toml", "[header]\ntemplate = \"-- File: {file}\"\n"),
+        ("a.vhd", "-- (c) Old Corp\n-- by X\n\nentity a is end;\n"),
+    ]);
+    let (ok, _, err) = vfl(dir.path(), &["header", "--replace"]);
+    assert!(
+        ok && err.contains("1 old headers saved in vfl-old-headers.txt"),
+        "{err}"
+    );
+    let text = std::fs::read_to_string(dir.path().join("a.vhd")).unwrap();
+    assert_eq!(text, "-- File: a.vhd\n\nentity a is end;\n");
+    let saved = std::fs::read_to_string(dir.path().join("vfl-old-headers.txt")).unwrap();
+    assert_eq!(saved, "==> ./a.vhd <==\n-- (c) Old Corp\n-- by X\n\n");
+    // Ours now: nothing more to remove.
+    let (ok, _, err) = vfl(dir.path(), &["header", "--replace", "old.txt"]);
+    assert!(ok && !dir.path().join("old.txt").exists(), "{err}");
+}

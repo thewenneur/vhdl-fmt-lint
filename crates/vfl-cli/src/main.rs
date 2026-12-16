@@ -116,6 +116,16 @@ enum Command {
         /// Report files whose header would change instead of rewriting them.
         #[arg(long)]
         check: bool,
+        /// Remove comments at the top that are not a header of the template
+        /// (instead of keeping them under the new header), saving them at the
+        /// end of FILE.
+        #[arg(
+            long,
+            value_name = "FILE",
+            num_args = 0..=1,
+            default_missing_value = "vfl-old-headers.txt"
+        )]
+        replace: Option<PathBuf>,
     },
     /// Parse VHDL, Verilog and SystemVerilog files and report syntax errors.
     Check {
@@ -507,7 +517,11 @@ fn run(cli: Cli) -> Result<bool> {
             force,
         })
         .map(|()| true),
-        Command::Header { paths, check } => header(&paths, check).map(|()| true),
+        Command::Header {
+            paths,
+            check,
+            replace,
+        } => header(&paths, check, replace.as_deref()).map(|()| true),
         Command::Check { paths, tree } => check(&paths, tree).map(|()| true),
         Command::Project { path, vhdl_ls } => show_project(&path, vhdl_ls).map(|()| true),
         Command::Order {
@@ -833,7 +847,7 @@ fn fmt(
     Ok(())
 }
 
-fn header(paths: &[PathBuf], check: bool) -> Result<()> {
+fn header(paths: &[PathBuf], check: bool, replace: Option<&Path>) -> Result<()> {
     let mut configs = ConfigCache::default();
     let mut jobs = Vec::new();
     for file in all_source_files(paths)? {
@@ -868,17 +882,38 @@ fn header(paths: &[PathBuf], check: bool) -> Result<()> {
     });
     let mut changed = 0usize;
     let mut unchanged = 0usize;
+    let mut removed_headers = 0usize;
     for ((file, _, _, header, verilog), data) in jobs.iter().zip(data) {
         let data = data.map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
         let bytes = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
         let (text, encoding) = decode(bytes);
-        match vfl_fmt::header::apply(&text, header, &data, *verilog) {
+        let new = match replace {
+            Some(_) => vfl_fmt::header::replace(&text, header, &data, *verilog),
+            None => vfl_fmt::header::apply(&text, header, &data, *verilog).map(|t| (t, Vec::new())),
+        };
+        match new {
             None => unchanged += 1,
-            Some(out) => {
+            Some((out, removed)) => {
                 changed += 1;
                 if check {
                     println!("{}: header would change", file.display());
                 } else {
+                    if let (Some(backup), false) = (replace, removed.is_empty()) {
+                        // Saved before the file is rewritten: never lost.
+                        let mut saved = format!("==> {} <==\n", file.display());
+                        for line in &removed {
+                            saved.push_str(line);
+                            saved.push('\n');
+                        }
+                        saved.push('\n');
+                        std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(backup)
+                            .and_then(|mut f| std::io::Write::write_all(&mut f, saved.as_bytes()))
+                            .with_context(|| format!("writing {}", backup.display()))?;
+                        removed_headers += 1;
+                    }
                     std::fs::write(file, encode(&out, encoding))
                         .with_context(|| format!("writing {}", file.display()))?;
                 }
@@ -887,6 +922,12 @@ fn header(paths: &[PathBuf], check: bool) -> Result<()> {
     }
     let verb = if check { "would change" } else { "updated" };
     eprintln!("{changed} headers {verb}, {unchanged} unchanged");
+    if let (Some(backup), 1..) = (replace, removed_headers) {
+        eprintln!(
+            "{removed_headers} old headers saved in {}",
+            backup.display()
+        );
+    }
     if check && changed > 0 {
         bail!("{changed} file headers are not up to date");
     }
