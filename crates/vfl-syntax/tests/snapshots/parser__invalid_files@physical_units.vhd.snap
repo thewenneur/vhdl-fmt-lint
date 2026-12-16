@@ -1,0 +1,114 @@
+---
+source: crates/vfl-syntax/tests/parser.rs
+expression: render(&parsed)
+input_file: crates/vfl-syntax/tests/data/err/physical_units.vhd
+---
+SOURCE_FILE@0..169
+  DESIGN_UNIT@0..168
+    PACKAGE_DECL@0..168
+      PACKAGE_KW@0..7 "package"
+      WHITESPACE@7..8 " "
+      IDENT@8..9 "p"
+      WHITESPACE@9..10 " "
+      IS_KW@10..12 "is"
+      WHITESPACE@12..15 "\n  "
+      TYPE_DECL@15..89
+        TYPE_KW@15..19 "type"
+        WHITESPACE@19..20 " "
+        IDENT@20..23 "len"
+        WHITESPACE@23..24 " "
+        IS_KW@24..26 "is"
+        WHITESPACE@26..27 " "
+        PHYSICAL_TYPE_DEF@27..88
+          RANGE_KW@27..32 "range"
+          WHITESPACE@32..33 " "
+          RANGE_EXPR@33..42
+            LITERAL@33..34
+              DECIMAL_LITERAL@33..34 "0"
+            WHITESPACE@34..35 " "
+            TO_KW@35..37 "to"
+            WHITESPACE@37..38 " "
+            LITERAL@38..42
+              DECIMAL_LITERAL@38..42 "1000"
+          WHITESPACE@42..43 " "
+          UNITS_KW@43..48 "units"
+          WHITESPACE@48..53 "\n    "
+          UNIT_DECL@53..55
+            IDENT@53..54 "a"
+            SEMI@54..55 ";"
+          WHITESPACE@55..60 "\n    "
+          UNIT_DECL@60..62
+            IDENT@60..61 "b"
+            SEMI@61..62 ";"
+          WHITESPACE@62..67 "\n    "
+          UNIT_DECL@67..76
+            IDENT@67..68 "c"
+            WHITESPACE@68..69 " "
+            EQ@69..70 "="
+            WHITESPACE@70..71 " "
+            PHYSICAL_LITERAL@71..75
+              LITERAL@71..73
+                DECIMAL_LITERAL@71..73 "10"
+              WHITESPACE@73..74 " "
+              NAME@74..75
+                IDENT@74..75 "a"
+            SEMI@75..76 ";"
+          WHITESPACE@76..79 "\n  "
+          END_KW@79..82 "end"
+          WHITESPACE@82..83 " "
+          UNITS_KW@83..88 "units"
+        SEMI@88..89 ";"
+      WHITESPACE@89..92 "\n  "
+      TYPE_DECL@92..155
+        TYPE_KW@92..96 "type"
+        WHITESPACE@96..97 " "
+        IDENT@97..100 "wid"
+        WHITESPACE@100..101 " "
+        IS_KW@101..103 "is"
+        WHITESPACE@103..104 " "
+        PHYSICAL_TYPE_DEF@104..154
+          RANGE_KW@104..109 "range"
+          WHITESPACE@109..110 " "
+          RANGE_EXPR@110..116
+            LITERAL@110..111
+              DECIMAL_LITERAL@110..111 "0"
+            WHITESPACE@111..112 " "
+            TO_KW@112..114 "to"
+            WHITESPACE@114..115 " "
+            LITERAL@115..116
+              DECIMAL_LITERAL@115..116 "9"
+          WHITESPACE@116..117 " "
+          UNITS_KW@117..122 "units"
+          WHITESPACE@122..127 "\n    "
+          UNIT_DECL@127..135
+            IDENT@127..128 "x"
+            WHITESPACE@128..129 " "
+            EQ@129..130 "="
+            WHITESPACE@130..131 " "
+            PHYSICAL_LITERAL@131..134
+              LITERAL@131..132
+                DECIMAL_LITERAL@131..132 "1"
+              WHITESPACE@132..133 " "
+              NAME@133..134
+                IDENT@133..134 "y"
+            SEMI@134..135 ";"
+          WHITESPACE@135..140 "\n    "
+          UNIT_DECL@140..142
+            IDENT@140..141 "y"
+            SEMI@141..142 ";"
+          WHITESPACE@142..145 "\n  "
+          END_KW@145..148 "end"
+          WHITESPACE@148..149 " "
+          UNITS_KW@149..154 "units"
+        SEMI@154..155 ";"
+      WHITESPACE@155..156 "\n"
+      END_KW@156..159 "end"
+      WHITESPACE@159..160 " "
+      PACKAGE_KW@160..167 "package"
+      SEMI@167..168 ";"
+  WHITESPACE@168..169 "\n"
+
+errors:
+  61..62: only the first unit is a primary unit: a secondary unit takes `= <value>`
+  129..130: the first unit is the primary unit: it takes no value
+  141..142: only the first unit is a primary unit: a secondary unit takes `= <value>`

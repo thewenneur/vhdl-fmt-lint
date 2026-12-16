@@ -106,6 +106,9 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             for node in u.nodes(RANGE_TYPE_DEF) {
                 range_type(u, node, out);
             }
+            for node in u.nodes(PHYSICAL_TYPE_DEF) {
+                units(node, u, out);
+            }
             for node in u.nodes(ARRAY_TYPE_DEF) {
                 array_indexes(u, node, out);
             }
@@ -131,6 +134,7 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
     if u.on(codes::MISSING_BODY) {
         missing_bodies(u, out);
         local_bodies(u, out);
+        incomplete_types(u, out);
     }
     if u.on(codes::CONFORMANCE) {
         conformance(u, out);
@@ -1107,7 +1111,7 @@ fn aggregate(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     let mut report = |at: &SyntaxNode, message: &str| {
         u.push(out, codes::ASSOCIATION, trimmed(at), message.into());
     };
-    let (mut named_seen, mut others_seen) = (false, false);
+    let (mut named_seen, mut others_seen, mut positional_seen) = (false, false, false);
     let mut written: FxHashSet<String> = FxHashSet::default();
     for element in node
         .children()
@@ -1124,10 +1128,24 @@ fn aggregate(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
                 );
                 return;
             }
+            positional_seen = true;
             continue;
         };
         named_seen = true;
         let others = choices.has_child(|k| k == SyntaxKind::OTHERS_KW);
+        // A number, character or range cannot name a record element: this is
+        // an array aggregate, whose associations are all positional or all named.
+        if positional_seen
+            && !others
+            && choices
+                .children()
+                .any(|c| matches!(c.kind(), SyntaxKind::LITERAL | SyntaxKind::RANGE_EXPR))
+        {
+            return report(
+                &choices,
+                "an array aggregate is all positional or all named: only `others` can follow a positional association",
+            );
+        }
         if others && choices.has_child(|k| k == SyntaxKind::BAR) {
             return report(
                 &choices,
@@ -1936,6 +1954,21 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     }) else {
         return;
     };
+    let resolution = indication
+        .children()
+        .find(|n| n.kind() == SyntaxKind::RESOLUTION_INDICATION);
+    if let Some(r) = &resolution
+        && indication
+            .parent()
+            .is_some_and(|p| p.kind() == SyntaxKind::ALLOCATOR)
+    {
+        u.push(
+            out,
+            codes::CONSTRAINT,
+            trimmed(r),
+            "the subtype of an allocator takes no resolution function".into(),
+        );
+    }
     let Some((id, decl)) = u.named(&mark) else {
         return;
     };
@@ -1950,6 +1983,22 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     else {
         return;
     };
+    if let Some(r) = &resolution
+        && matches!(
+            &*def,
+            crate::decl::TypeDef::Access(_) | crate::decl::TypeDef::File(_)
+        )
+    {
+        u.push(
+            out,
+            codes::CONSTRAINT,
+            trimmed(r),
+            format!(
+                "`{}` is an access or file type: it takes no resolution function",
+                mark_text(&mark)
+            ),
+        );
+    }
     let range_constraint = indication.has_child(|k| k == SyntaxKind::RANGE_CONSTRAINT);
     match &*def {
         crate::decl::TypeDef::Array { indexes, .. } => {
@@ -2500,6 +2549,66 @@ fn bounds(range: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
 }
 
 /// `type t is range l to r`: two integers or two reals.
+/// `units fs; ps = 1000 fs; ...`: the value of a secondary unit is an
+/// integer number of a unit declared before it in the same type.
+fn units(def: &SyntaxNode, u: &Unit, out: &mut Vec<Diagnostic>) {
+    let mut known: Vec<String> = Vec::new();
+    for unit in def.children().filter(|n| n.kind() == SyntaxKind::UNIT_DECL) {
+        let Some(name) = unit.first_token() else {
+            continue;
+        };
+        if let Some(value) = unit.children().next() {
+            let (literal, mark) = match value.kind() {
+                SyntaxKind::PHYSICAL_LITERAL => (
+                    value.children().find(|n| n.kind() == SyntaxKind::LITERAL),
+                    value.children().find(|n| n.kind() == SyntaxKind::NAME),
+                ),
+                SyntaxKind::NAME => (None, Some(value.clone())),
+                _ => (None, None),
+            };
+            let message = if mark.is_none() {
+                Some("the value of a secondary unit is a physical literal such as `1000 fs`".into())
+            } else if literal.is_some_and(|l| l.text().to_string().contains('.')) {
+                Some("the value of a secondary unit is an integer number of a unit".into())
+            } else {
+                mark.map(|m| trimmed_text(&m))
+                    .filter(|m| !known.iter().any(|k| key(k) == key(m)))
+                    .map(|m| format!("`{m}` is not a unit of this type declared before"))
+            };
+            if let Some(message) = message {
+                u.push(out, codes::CONSTRAINT, trimmed(&value), message);
+            }
+        }
+        known.push(name.text().to_string());
+    }
+}
+
+/// Unit names compare without case, extended identifiers as written.
+fn key(name: &str) -> String {
+    if name.starts_with('\\') {
+        name.to_string()
+    } else {
+        name.to_ascii_lowercase()
+    }
+}
+
+/// `type cell;` with no full `type cell is ...` later in the same region.
+fn incomplete_types(u: &Unit, out: &mut Vec<Diagnostic>) {
+    for decl in u.decls.iter() {
+        if decl.kind == DeclKind::IncompleteType && decl.subtype.is_none() {
+            u.push(
+                out,
+                codes::MISSING_BODY,
+                decl.range,
+                format!(
+                    "the incomplete type `{}` has no full declaration in the same declarative part",
+                    decl.name
+                ),
+            );
+        }
+    }
+}
+
 fn range_type(u: &Unit, def: &SyntaxNode, out: &mut Vec<Diagnostic>) {
     let Some((left, right)) = def
         .children()

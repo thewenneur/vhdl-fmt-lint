@@ -539,6 +539,48 @@ end architecture;
 }
 
 #[test]
+fn units_resolutions_aggregates_incomplete_types() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type len is range 0 to 1000 units
+    a;
+    b = 10 a;
+    c = 2.5 b;
+    d = 10 min;
+    e = b;
+  end units;
+  type cell;
+  type link is access integer;
+  function f (x : bit_vector) return bit is begin return '0'; end;
+  subtype bad_link is f link;
+  type arr is array (1 to 4) of integer;
+  type rec is record x, y : integer; end record;
+  constant ok1 : arr := (1, 2, others => 0);
+  constant ok2 : rec := (1, y => 2);
+  constant bad1 : arr := (1, 2, 4 => 0, 3 => 0);
+begin
+  process
+    variable p : link := new f integer;
+  begin
+    wait;
+  end process;
+end architecture;
+";
+    let rules = ["sema/constraint", "sema/association", "sema/missing-body"];
+    assert_eq!(
+        findings(text, &rules),
+        [
+            "test.vhd:6: sema/constraint: the value of a secondary unit is an integer number of a unit",
+            "test.vhd:7: sema/constraint: `min` is not a unit of this type declared before",
+            "test.vhd:10: sema/missing-body: the incomplete type `cell` has no full declaration in the same declarative part",
+            "test.vhd:13: sema/constraint: `link` is an access or file type: it takes no resolution function",
+            "test.vhd:18: sema/association: an array aggregate is all positional or all named: only `others` can follow a positional association",
+            "test.vhd:21: sema/constraint: the subtype of an allocator takes no resolution function",
+        ]
+    );
+}
+
+#[test]
 fn constrained_arrays_and_elements() {
     let text = "entity test is end entity;
 architecture rtl of test is
@@ -1444,7 +1486,7 @@ fn aggregate_form() {
 architecture rtl of test is
   type three is array (1 to 3) of integer;
   type rec is record a, b : integer; end record;
-  constant ok1 : three := (1, 2 => 2, others => 0);
+  constant ok1 : three := (1, 2, others => 0);
   constant ok2 : rec := (b => 1, a => 2);
   constant ok3 : three := (1 | 2 => 5, 3 => 6);
   constant c1 : three := (1 => 10, others => 20, 2 => 25);
