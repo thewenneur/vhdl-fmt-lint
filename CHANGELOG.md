@@ -4,6 +4,9 @@
 
 ### Added
 
+- `vfl header --replace [FILE]` removes old headers that do not follow `[header]`
+  `template` instead of keeping them under the new one, and saves them in `FILE`
+  (default `vfl-old-headers.txt`).
 - [`sema/state-type`](docs/lints.md#semastate-type) quick fix (unsafe): the state register
   becomes an enumeration type `<register>_t` whose literals take the names of the state
   constants; the constants are removed and literals of their values renamed.
