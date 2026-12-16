@@ -342,7 +342,11 @@ fn header_replace_saves_the_old_one() {
     let text = std::fs::read_to_string(dir.path().join("a.vhd")).unwrap();
     assert_eq!(text, "-- File: a.vhd\n\nentity a is end;\n");
     let saved = std::fs::read_to_string(dir.path().join("vfl-old-headers.txt")).unwrap();
-    assert_eq!(saved, "==> ./a.vhd <==\n-- (c) Old Corp\n-- by X\n\n");
+    // `./a.vhd`, `.\\a.vhd` on Windows.
+    assert!(
+        saved.starts_with("==> .") && saved.ends_with("a.vhd <==\n-- (c) Old Corp\n-- by X\n\n"),
+        "{saved}"
+    );
     // Ours now: nothing more to remove.
     let (ok, _, err) = vfl(dir.path(), &["header", "--replace", "old.txt"]);
     assert!(ok && !dir.path().join("old.txt").exists(), "{err}");
