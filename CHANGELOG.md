@@ -4,6 +4,10 @@
 
 ### Added
 
+- [`sema/static-name`](docs/lints.md#semastatic-name): a signal, a variable or a port given
+  as the actual of a generic.
+- [`sema/alias`](docs/lints.md#semaalias): before VHDL-2008, a subtype indication in the alias
+  of a multidimensional array object.
 - [`sema/constraint`](docs/lints.md#semaconstraint): an index constraint on an array type
   declared with its bounds, and before VHDL-2008 an element of an unconstrained array type
   in an array or a record (types declared in the same design unit).

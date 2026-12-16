@@ -1578,11 +1578,15 @@ The subtype indication of an alias is not of the type of the object it names, or
 
 `alias b : bit is count;` for an integer `count`, or `alias t2 : t is t;` for a type `t` (an alias of a type, subprogram or other non-object has no subtype indication). A compiler refuses such code.
 
+Before VHDL-2008, an alias of an object of a multidimensional array type takes no subtype indication.
+
 ### `sema/static-name`
 
-A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter.
+A name that must be static (in a sensitivity list, a port actual or an aggregate target) has an index that reads a variable, signal, port or loop parameter, or the actual of a generic is a signal, a variable or a port.
 
 A name in the sensitivity list of a process or a `wait`, the actual of a port (before VHDL-2008) and an element of an aggregate target must be static: `wait on a(k);` for a variable `k` is refused. A compiler refuses such code. An aggregate target that names an element twice, `(s1, s1) <= v;`, is reported by `sema/association`.
+
+The actual of a generic is a globally static expression: `generic map (s)` for a signal `s` is refused, while `s'length` is static.
 
 ### `sema/gated-clock`
 
