@@ -1540,6 +1540,8 @@ A subtype indication has too many or too few index ranges, or a constraint of th
 
 For example `std_logic_vector range 0 to 7` or a two-dimensional array with one index range. In a type definition: `range 1.0 to 9`, `array (0 to 'B')`, `array (integer range <>, 1 to 2)`.
 
+Also: an index constraint on an array type declared with its bounds (`fixed(1 to 2)` for `type fixed is array (1 to 4) of bit`), and before VHDL-2008 an element of an array or a record of an unconstrained array type (`record b : bit_vector; end record`). Only types declared in the same design unit are checked for both.
+
 ### `sema/declared-before`
 
 An architecture or package body comes before its entity or package in the same file.
@@ -1736,7 +1738,7 @@ Fix (unsafe): removes the assignment in the reset branch. The signal then keeps 
 
 An access, file or protected type is used where the language allows none: a constant, a signal, an attribute, the elements of a file.
 
-A constant, a generic, a signal, a port or an attribute cannot be of an access, a file or a protected type, nor of a record or an array that holds one. The elements of a file type cannot be either, an access type cannot designate a file type, and before VHDL-2019 a record or an array has no element of a file type.
+A constant, a generic, a signal, a port or an attribute cannot be of an access, a file or a protected type, nor of a record or an array that holds one. The elements of a file type cannot be either, nor of a multidimensional array type, an access type cannot designate a file type, and before VHDL-2019 a record or an array has no element of a file type.
 
 ### `sema/unconstrained-integer`
 

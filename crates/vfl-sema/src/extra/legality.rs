@@ -109,6 +109,15 @@ pub(super) fn check(u: &Unit, out: &mut Vec<Diagnostic>) {
             for node in u.nodes(ARRAY_TYPE_DEF) {
                 array_indexes(u, node, out);
             }
+            if u.standard < vfl_syntax::Standard::Vhdl2008 {
+                for node in u
+                    .nodes(ARRAY_TYPE_DEF)
+                    .iter()
+                    .chain(u.nodes(RECORD_TYPE_DEF))
+                {
+                    unconstrained_elements(u, node, out);
+                }
+            }
         }
         if view {
             for node in u.nodes(MODE_VIEW_DECL) {
@@ -1970,7 +1979,17 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
                     .count();
                 // A subtype already constrained cannot be constrained again
                 // (bar VHDL-2008 element constraints, not checked here).
-                if count != indexes.len() && decl.kind == DeclKind::Type {
+                if decl.kind == DeclKind::Type && unconstrained(u, decl) == Some(false) {
+                    u.push(
+                        out,
+                        codes::CONSTRAINT,
+                        trimmed(&list),
+                        format!(
+                            "`{}` is a constrained array type: it takes no index constraint",
+                            mark_text(&mark)
+                        ),
+                    );
+                } else if count != indexes.len() && decl.kind == DeclKind::Type {
                     u.push(
                         out,
                         codes::CONSTRAINT,
@@ -2010,6 +2029,68 @@ fn constraints(u: &Unit, indication: &SyntaxNode, out: &mut Vec<Diagnostic>) {
 
 /// The kind of type (`access`, `file`, `protected`) that `mark` is, or
 /// holds as a subelement, among those `wanted`.
+/// Whether an array type is declared with `<>`, from its declaration in this
+/// design unit; `None` for another type or a declaration elsewhere.
+// shortcut: only types declared in the same design unit, whose syntax is at hand; keep the
+// fact on `TypeDef::Array` if a design needs more.
+fn unconstrained(u: &Unit, decl: &Decl) -> Option<bool> {
+    if decl.file != u.file || !u.node.text_range().contains_range(decl.full_range) {
+        return None;
+    }
+    let at = u.node.covering_element(decl.full_range);
+    let node = at.as_node().cloned().or_else(|| at.parent())?;
+    let def = node
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::ARRAY_TYPE_DEF)?;
+    let indexes = def
+        .descendants_with_tokens()
+        .take_while(|e| e.kind() != SyntaxKind::OF_KW);
+    Some(indexes.into_iter().any(|e| e.kind() == SyntaxKind::BOX))
+}
+
+/// Before VHDL-2008, the element of an array or a record is constrained:
+/// `record e : bit_vector; end record` is refused.
+fn unconstrained_elements(u: &Unit, def: &SyntaxNode, out: &mut Vec<Diagnostic>) {
+    use SyntaxKind::*;
+    let elements: Vec<SyntaxNode> = match def.kind() {
+        ARRAY_TYPE_DEF => def
+            .children()
+            .filter(|n| n.kind() == SUBTYPE_INDICATION)
+            .last()
+            .into_iter()
+            .collect(),
+        _ => def
+            .children()
+            .filter(|n| n.kind() == ELEMENT_DECL)
+            .filter_map(|e| e.children().find(|n| n.kind() == SUBTYPE_INDICATION))
+            .collect(),
+    };
+    for indication in elements {
+        // A constraint, or a resolution function before the mark, is left out.
+        let mut parts = indication.children();
+        let (Some(mark), None) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if !matches!(mark.kind(), NAME | SELECTED_NAME) {
+            continue;
+        }
+        let Some((_, decl)) = u.named(&mark) else {
+            continue;
+        };
+        if decl.kind == DeclKind::Type && unconstrained(u, decl) == Some(true) {
+            u.push(
+                out,
+                codes::CONSTRAINT,
+                trimmed(&indication),
+                format!(
+                    "`{}` is an unconstrained array type: an element is constrained before VHDL-2008",
+                    decl.spelling
+                ),
+            );
+        }
+    }
+}
+
 fn holds(u: &Unit, mark: DeclId, wanted: &[&'static str], depth: u8) -> Option<&'static str> {
     use crate::decl::TypeDef;
     let def = u.decl(u.analysis.base_type(mark)?)?.type_def.clone()?;
@@ -2048,6 +2129,20 @@ fn type_use(u: &Unit, out: &mut Vec<Diagnostic>) {
                 match decl.type_def.as_deref() {
                     // `file of t`: `t` holds no access, file or protected type.
                     Some(TypeDef::File(Some(e))) => {
+                        let def = u.decl(u.analysis.base_type(*e).unwrap_or(*e));
+                        let def = def.and_then(|d| d.type_def.as_deref());
+                        if let Some(TypeDef::Array { indexes, .. }) = def
+                            && indexes.len() > 1
+                        {
+                            report(
+                                decl,
+                                format!(
+                                    "the elements of the file type `{}` are of a \
+                                     multidimensional array type",
+                                    decl.spelling
+                                ),
+                            );
+                        }
                         if let Some(found) = holds(u, *e, ALL, 0) {
                             report(
                                 decl,
