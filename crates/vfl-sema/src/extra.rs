@@ -263,7 +263,7 @@ impl<'a> Unit<'a> {
     }
 
     /// The nodes of a kind of [`COLLECTED`] in the unit, in source order.
-    /// Subtype indications only when constrained (`t(..)`, `t range ..`).
+    /// Subtype indications only when constrained (`t(..)`, `t range ..`) or resolved.
     pub fn nodes(&self, kind: SyntaxKind) -> &[SyntaxNode] {
         let map = self.nodes.get_or_init(|| {
             use vfl_syntax::green_walk::descendants_where_green;
@@ -271,7 +271,9 @@ impl<'a> Unit<'a> {
                 SyntaxKind::SUBTYPE_INDICATION => g.nodes().any(|c| {
                     matches!(
                         c.kind(),
-                        SyntaxKind::CALL_EXPR | SyntaxKind::RANGE_CONSTRAINT
+                        SyntaxKind::CALL_EXPR
+                            | SyntaxKind::RANGE_CONSTRAINT
+                            | SyntaxKind::RESOLUTION_INDICATION
                     )
                 }),
                 // `(a, b)` and `(others => '0')` cannot be misformed.

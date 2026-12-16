@@ -8,6 +8,14 @@
   declared with its bounds, and before VHDL-2008 an element of an unconstrained array type
   in an array or a record (types declared in the same design unit).
 - [`sema/type-use`](docs/lints.md#sematype-use): a file type of a multidimensional array.
+- [`sema/constraint`](docs/lints.md#semaconstraint): a resolution function on an access or
+  file type or in an allocator, and a secondary unit whose value is not an integer number of
+  an earlier unit of the same type.
+- [`sema/association`](docs/lints.md#semaassociation): an array aggregate that mixes
+  positional and named associations.
+- [`sema/missing-body`](docs/lints.md#semamissing-body): an incomplete type with no full
+  declaration.
+- Syntax error: a physical type with more than one primary unit, or a primary unit with a value.
 
 ## [0.22.8] - 2026-12-16
 

@@ -1486,7 +1486,9 @@ A positional association follows a named one, a map has more positional associat
 
 In an aggregate: a positional association after a named one (`(1 => a, b)`), an association
 after `others`, `others` beside another choice (`others | 2 => x`), and a choice written
-twice (`(2 => a, 2 => b)`, compared as written).
+twice (`(2 => a, 2 => b)`, compared as written). An array aggregate mixes positional and named
+associations other than a last `others` (`(1, 2, 4 => 0)`): reported when a choice is a number,
+a character or a range, which no record element can be.
 
 In a procedure call: a signal given to a `variable` parameter, or a variable to a `signal`
 parameter (`proc(s)` for `procedure proc (variable x : in integer)`). Only procedures
@@ -1541,6 +1543,8 @@ A subtype indication has too many or too few index ranges, or a constraint of th
 For example `std_logic_vector range 0 to 7` or a two-dimensional array with one index range. In a type definition: `range 1.0 to 9`, `array (0 to 'B')`, `array (integer range <>, 1 to 2)`.
 
 Also: an index constraint on an array type declared with its bounds (`fixed(1 to 2)` for `type fixed is array (1 to 4) of bit`), and before VHDL-2008 an element of an array or a record of an unconstrained array type (`record b : bit_vector; end record`). Only types declared in the same design unit are checked for both.
+
+Also: a resolution function on an access or file type, or in the subtype of an allocator (`new resolve integer`), and a secondary unit of a physical type whose value is not an integer number of a unit declared before it in the same type (`ps = 2.5 fs`, `ps = 10 min`).
 
 ### `sema/declared-before`
 
@@ -1635,6 +1639,8 @@ A variable outside a process or subprogram is `shared`, and a shared variable is
 A package declares a subprogram, a deferred constant or a protected type that no package body completes, or a subprogram declared elsewhere has no body beside it.
 
 Only packages of the project are checked; a package of a library outside the project (`ieee`, vendor libraries) is assumed complete.
+
+Also: an incomplete type declaration (`type cell;`) with no full declaration later in the same declarative part.
 
 ### `sema/missing-wait`
 

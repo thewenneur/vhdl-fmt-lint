@@ -43,6 +43,7 @@ impl Parser<'_> {
                 if self.at(UNITS_KW) {
                     self.start_at(checkpoint, PHYSICAL_TYPE_DEF);
                     self.bump();
+                    let mut primary = true;
                     while !self.at(END_KW) && !self.at_eof() {
                         if !(self.at(IDENT) || self.at(EXT_IDENT)) {
                             self.recover("unit declaration", TokenSet::new(&[END_KW]));
@@ -50,6 +51,18 @@ impl Parser<'_> {
                         }
                         self.start(UNIT_DECL);
                         self.bump();
+                        // `units fs; ps = 1000 fs; ...`: one primary unit, then
+                        // secondary units, each with its value.
+                        if self.at(EQ) && primary {
+                            self.error_here(
+                                "the first unit is the primary unit: it takes no value",
+                            );
+                        } else if !self.at(EQ) && !primary {
+                            self.error_here(
+                                "only the first unit is a primary unit: a secondary unit takes `= <value>`",
+                            );
+                        }
+                        primary = false;
                         if self.eat(EQ) {
                             self.expression();
                         }
