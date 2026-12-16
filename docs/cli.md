@@ -139,7 +139,7 @@ project root.
 ## `vfl header`
 
 ```sh
-vfl header [--check] [PATHS]...
+vfl header [--check] [--replace [FILE]] [PATHS]...
 ```
 
 Inserts or updates the file header of [`[header]`](configuration.md#header) in each file,
@@ -149,8 +149,11 @@ fields and `vfl-ignore-file` comments are kept. Fails when `[header]` has no `te
 are any. Without paths, every file of the project from the current folder down; several
 files are read from git at once. Without git, or out of a repository, the history is empty
 and the dates are today; in a repository, a git error (such as a repository git refuses as
-of dubious ownership) fails the command with git's message. See the
-[file header guide](header.md).
+of dubious ownership) fails the command with git's message. `--replace` removes the
+comments at the top of a file that are not a header of the template (an old header from
+another tool or another template), instead of keeping them under the new header, and
+appends them to `FILE` (default `vfl-old-headers.txt`), each under the file's name;
+`vfl-ignore` comments stay. See the [file header guide](header.md).
 
 ## `vfl check`
 
