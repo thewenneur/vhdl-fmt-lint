@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.8] - 2026-12-16
+
+### Changed
+
+- Ships vfl 0.22.8: a quick fix turns state constants into an enumeration type (`sema/state-type`), and `if`/`case` generates are looked into by the multiple-drivers, combinational-loop and broken-sequence checks.
+
 ## [0.22.7] - 2026-12-15
 
 ### Changed

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.8] - 2026-12-16
+
 ### Added
 
 - `vfl header --replace [FILE]` removes old headers that do not follow `[header]`
