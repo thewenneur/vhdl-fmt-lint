@@ -2074,13 +2074,29 @@ end architecture;
             "test.vhd:12: sema/alias: `b` is of type `bit`: the subtype of its alias must be of that type",
         ]
     );
+    let grid = "entity test is end entity;
+architecture rtl of test is
+  type grid is array (natural range <>, natural range <>) of bit;
+  signal g : grid(0 to 1, 0 to 1);
+  alias a1 : grid is g;
+  alias a2 is g;
+begin
+end architecture;
+";
+    assert_eq!(
+        run(&[("test.vhd", grid)], &only_93(&["sema/alias"])).0,
+        [
+            "test.vhd:5: sema/alias: `g` is a multidimensional array: before VHDL-2008 its alias takes no subtype indication"
+        ]
+    );
+    assert!(findings(grid, &["sema/alias"]).is_empty());
 }
 
 #[test]
 fn names_that_must_be_static() {
     let text = "entity test is port (q : out bit; n : in integer); end entity;
 architecture rtl of test is
-  component c is port (a : in bit); end component;
+  component c is port (a : in bit); end component; component d is generic (x, y : integer); end component;
   constant k : integer := 1;
   signal a, b : bit_vector(0 to 3);
   signal i : integer;
@@ -2101,6 +2117,7 @@ begin
     (a(1), a(1)) <= w;
     (q, q) <= w;
   end process;
+  u5 : d generic map (i, y => a'length);
 end architecture;
 ";
     assert_eq!(
@@ -2118,6 +2135,7 @@ end architecture;
             "test.vhd:20: sema/static-name: an element of an aggregate target must be a static name: its index reads `v`, a variable",
             "test.vhd:21: sema/association: `a(1)` is assigned twice by this aggregate",
             "test.vhd:22: sema/association: `q` is assigned twice by this aggregate",
+            "test.vhd:24: sema/static-name: the actual of a generic is a static expression: `i` is a signal",
         ]
     );
 }

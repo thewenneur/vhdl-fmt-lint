@@ -3281,6 +3281,20 @@ fn alias(u: &Unit, node: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         );
         u.push(out, codes::ALIAS, trimmed(&indication), message);
     }
+    // VHDL-93 aliases an object with a subtype only when it is one-dimensional.
+    if u.standard < vfl_syntax::Standard::Vhdl2008
+        && let Some(def) = of_object
+            .and_then(|t| u.decl(t))
+            .and_then(|t| t.type_def.clone())
+        && let crate::decl::TypeDef::Array { indexes, .. } = &*def
+        && indexes.len() > 1
+    {
+        let message = format!(
+            "`{}` is a multidimensional array: before VHDL-2008 its alias takes no subtype indication",
+            decl.spelling
+        );
+        u.push(out, codes::ALIAS, trimmed(&indication), message);
+    }
 }
 
 // ---- static names ----------------------------------------------------------------
@@ -3308,6 +3322,29 @@ fn static_names(u: &Unit, out: &mut Vec<Diagnostic>) {
                 if let Some(actual) = element.children().last() {
                     static_name(u, &actual, "the actual of a port", out);
                 }
+            }
+        }
+    }
+    // `generic map (s)`: the actual of a generic is globally static, never an
+    // object that changes (its attributes, `s'length`, are another name).
+    if on {
+        for map in u.nodes(GENERIC_MAP_ASPECT) {
+            let Some(list) = map.children().find(|c| c.kind() == ASSOCIATION_LIST) else {
+                continue;
+            };
+            for actual in list.children().filter_map(|e| e.children().last()) {
+                let kind = match u.named(&actual).map(|(_, d)| d.kind) {
+                    _ if actual.kind() != NAME => continue,
+                    Some(DeclKind::Signal) => "signal",
+                    Some(DeclKind::Variable) => "variable",
+                    Some(DeclKind::Port { .. }) => "port",
+                    _ => continue,
+                };
+                let message = format!(
+                    "the actual of a generic is a static expression: `{}` is a {kind}",
+                    trimmed_text(&actual)
+                );
+                u.push(out, codes::STATIC_NAME, trimmed(&actual), message);
             }
         }
     }
