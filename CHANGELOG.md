@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- [`sema/constraint`](docs/lints.md#semaconstraint): an index constraint on an array type
+  declared with its bounds, and before VHDL-2008 an element of an unconstrained array type
+  in an array or a record (types declared in the same design unit).
+- [`sema/type-use`](docs/lints.md#sematype-use): a file type of a multidimensional array.
+
 ## [0.22.8] - 2026-12-16
 
 ### Added

@@ -539,6 +539,47 @@ end architecture;
 }
 
 #[test]
+fn constrained_arrays_and_elements() {
+    let text = "entity test is end entity;
+architecture rtl of test is
+  type open_a is array (natural range <>) of bit;
+  type fixed is array (1 to 4) of bit;
+  type grid is array (1 to 2, 1 to 2) of bit;
+  subtype ok1 is open_a(1 to 2);
+  subtype bad1 is fixed(1 to 2);
+  type ok2 is array (1 to 2) of open_a(1 to 3);
+  type bad2 is array (1 to 2) of open_a;
+  type rec is record
+    a : open_a(0 to 1);
+    b : open_a;
+    c : fixed;
+  end record;
+  type ok3 is file of open_a;
+  type bad3 is file of grid;
+begin
+end architecture;
+";
+    let rules = ["sema/constraint", "sema/type-use"];
+    assert_eq!(
+        run(&[("test.vhd", text)], &only_93(&rules)).0,
+        [
+            "test.vhd:7: sema/constraint: `fixed` is a constrained array type: it takes no index constraint",
+            "test.vhd:9: sema/constraint: `open_a` is an unconstrained array type: an element is constrained before VHDL-2008",
+            "test.vhd:12: sema/constraint: `open_a` is an unconstrained array type: an element is constrained before VHDL-2008",
+            "test.vhd:16: sema/type-use: the elements of the file type `bad3` are of a multidimensional array type",
+        ]
+    );
+    // VHDL-2008 allows unconstrained elements.
+    assert_eq!(
+        findings(text, &rules),
+        [
+            "test.vhd:7: sema/constraint: `fixed` is a constrained array type: it takes no index constraint",
+            "test.vhd:16: sema/type-use: the elements of the file type `bad3` are of a multidimensional array type",
+        ]
+    );
+}
+
+#[test]
 fn conflicting_use_clauses() {
     let text = "package p1 is constant k : integer := 1; end package;
 package p2 is constant k : integer := 2; end package;
