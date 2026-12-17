@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.22.10] - 2026-12-17
+
+### Added
+
+- [`sema/process-restarts`](docs/lints.md#semaprocess-restarts): a second quick fix, Wrap it in
+  a `loop`, puts the statements of the process in an endless `loop ... end loop;` to repeat
+  them on purpose.
+
 ## [0.22.9] - 2026-12-17
 
 ### Added
