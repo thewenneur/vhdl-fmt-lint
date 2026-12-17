@@ -256,6 +256,26 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Marks used the `use lib.all` clauses that make an entity `name`
+    /// visible: a component instantiation binds to it by default even when a
+    /// local component declaration hides it. A vendor library known from its
+    /// stubs only (no entities) may hold it.
+    pub(super) fn use_default_binding(&mut self, name: &str) {
+        for frame in &self.frames {
+            for import in &frame.imports {
+                if let ImportKind::Library(lib) = &import.kind
+                    && (self.ctx.stubs.contains(&lib.as_str())
+                        || self
+                            .ctx
+                            .unit_in_library(lib, name, self.file)
+                            .is_some_and(|u| self.ctx.units[u as usize].kind == DeclKind::Entity))
+                {
+                    self.used_imports.insert(import.id);
+                }
+            }
+        }
+    }
+
     pub(super) fn is_overloadable(&self, id: DeclId) -> bool {
         self.decl(id).is_some_and(|d| d.kind.is_overloadable())
     }

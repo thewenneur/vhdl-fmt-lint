@@ -885,3 +885,61 @@ end architecture;
         3
     );
 }
+
+/// A local component binds by default to the entity of that name that a
+/// `use lib.all` makes visible, so the clause is used.
+#[test]
+fn local_component_uses_library_all_clause() {
+    let top = |lib: &str, comp: &str| {
+        format!(
+            "\
+library ieee;
+use ieee.std_logic_1164.all;
+library {lib};
+use {lib}.all;
+
+entity top is
+  port (clk : in std_logic);
+end entity;
+
+architecture rtl of top is
+  component {comp}
+    port (clock0 : in std_logic);
+  end component;
+begin
+  u : {comp} port map (clock0 => clk);
+end architecture;
+"
+        )
+    };
+    let unused = |inputs, stubs: &[&'static str]| -> Vec<String> {
+        let analysis = Analysis::with_stubs(inputs, Vec::new(), stubs);
+        (analysis.diagnostics().iter())
+            .filter(|d| d.code == "sema/unused-use")
+            .map(|d| d.message.clone())
+            .collect()
+    };
+    // A vendor library known from its stubs (components only).
+    let stubbed = || vec![input("top.vhd", "work", &top("altera_mf", "altsyncram"))];
+    assert_eq!(unused(stubbed(), &["altera_mf"]), Vec::<String>::new());
+    // A library of the project holding the entity.
+    let entity = "\
+library ieee;
+use ieee.std_logic_1164.all;
+entity altsyncram is
+  port (clock0 : in std_logic);
+end entity;
+";
+    let with = |comp: &str| {
+        vec![
+            input("top.vhd", "work", &top("mylib", comp)),
+            input("altsyncram.vhd", "mylib", entity),
+        ]
+    };
+    assert_eq!(unused(with("altsyncram"), &[]), Vec::<String>::new());
+    // No entity of the component's name: still unused.
+    assert_eq!(
+        unused(with("other"), &[]),
+        ["nothing from `mylib.all` is used"]
+    );
+}

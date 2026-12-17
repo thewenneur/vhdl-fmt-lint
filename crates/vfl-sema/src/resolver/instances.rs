@@ -47,6 +47,9 @@ impl<'a> Resolver<'a> {
                                 DeclKind::Component
                             };
                             if decl.kind == expected {
+                                if expected == DeclKind::Component {
+                                    self.use_default_binding(&decl.name);
+                                }
                                 if let Some(members) = decl.members.clone()
                                     && expected != DeclKind::Configuration
                                 {

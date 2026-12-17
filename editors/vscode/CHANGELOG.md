@@ -10,7 +10,7 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ### Changed
 
-- Ships vfl 0.22.10: a "Wrap it in a `loop`" quick fix for processes that restart (`sema/process-restarts`).
+- Ships vfl 0.22.10: a "Wrap it in a `loop`" quick fix for processes that restart (`sema/process-restarts`); `use altera_mf.all` no longer reported as unused with a local component declaration.
 
 ## [0.22.9] - 2026-12-17
 

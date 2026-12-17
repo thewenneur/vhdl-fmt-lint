@@ -406,7 +406,9 @@ architecture in the project are skipped. Off in `recommended`.
 
 Nothing a use clause makes visible is used by the unit, or by the secondary units
 (architectures, package body) that inherit the clause. Clauses of context declarations are
-not checked.
+not checked. A `use lib.all` is used by the instance of a component declared in the unit when
+`lib` holds an entity of that name, which the instance binds to by default (a vendor library
+known from its stubs, such as `altera_mf`, is taken to hold it).
 
 ```vhdl
 use ieee.math_real.all;   -- nothing from `ieee.math_real.all` is used
