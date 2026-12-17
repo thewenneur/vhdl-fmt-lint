@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.9] - 2026-12-17
+
+### Changed
+
+- Ships vfl 0.22.9: the "Associate port" and "Associate every port" quick fixes insert each port where it is declared, so port maps keep the declaration order; more VHDL legality checks.
+
 ## [0.22.8] - 2026-12-16
 
 ### Changed
