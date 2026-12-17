@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.9] - 2026-12-17
+
 ### Added
 
 - [`sema/static-name`](docs/lints.md#semastatic-name): a signal, a variable or a port given
