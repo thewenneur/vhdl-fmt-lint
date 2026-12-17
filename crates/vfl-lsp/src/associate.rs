@@ -19,12 +19,18 @@ pub(crate) struct Missing {
     /// Associations of the list that other edits remove: new ones go
     /// after the last one kept.
     pub removed: Vec<TextRange>,
+    /// The rank in declaration order of the formal of each association
+    /// whose formal is known: new ones go before the first that ranks
+    /// after them.
+    pub order: Vec<(TextRange, usize)>,
     /// Ports of mode `in` and generics without a default value: the ones
     /// the problem is about.
     pub required: Vec<DeclId>,
     /// The others, which may be left out: outputs, and inputs and generics
     /// with a default value.
     pub optional: Vec<DeclId>,
+    /// The formals of the map, in declaration order.
+    pub formals: Vec<DeclId>,
 }
 
 /// The ports (or generics) the instantiation whose problem starts at `at`
@@ -94,6 +100,7 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
     });
     let mut associated = vec![false; formals.len()];
     let mut position = 0;
+    let mut order = Vec::new();
     for element in list
         .iter()
         .flat_map(|l| l.children())
@@ -102,6 +109,7 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
         if !has_arrow(&element) {
             if let Some(a) = associated.get_mut(position) {
                 *a = true;
+                order.push((element.text_range(), position));
             }
             position += 1;
             continue;
@@ -111,6 +119,7 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
         let Some(formal) = element.first_child() else {
             continue;
         };
+        let mut rank = None;
         for token in formal
             .descendants_with_tokens()
             .filter_map(|e| e.into_token())
@@ -123,8 +132,12 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
                     && let Some(i) = formals.iter().position(|f| f == id)
                 {
                     associated[i] = true;
+                    rank = Some(rank.map_or(i, |r: usize| r.min(i)));
                 }
             }
+        }
+        if let Some(rank) = rank {
+            order.push((element.text_range(), rank));
         }
     }
     let mut required = Vec::new();
@@ -149,6 +162,8 @@ pub(crate) fn missing(world: &World, file: FileId, at: TextSize, ports: bool) ->
         list,
         ports,
         removed: Vec::new(),
+        order,
+        formals,
         required,
         optional,
     })
@@ -230,7 +245,18 @@ pub(crate) fn edits(
         return None;
     }
     let text: String = world.doc(file).text.to_owned();
-    let raw = layout(&text, &missing, &new, &config);
+    let ranks: Vec<usize> = ids
+        .iter()
+        .filter(|&&id| world.analysis.decl(id).is_some())
+        .map(|id| {
+            missing
+                .formals
+                .iter()
+                .position(|f| f == id)
+                .unwrap_or(usize::MAX)
+        })
+        .collect();
+    let raw = layout(&text, &missing, &new, &ranks, &config);
     let stmt = missing.stmt.text_range();
     Some(
         formatted(&path, &text, stmt, &raw, &config)
@@ -277,11 +303,15 @@ pub(crate) fn actuals(
         .collect()
 }
 
-/// The edits of [`edits`], laid out after the map that is there.
+/// The edits of [`edits`], laid out like the map that is there: each new
+/// association before the first one there whose formal ranks after it
+/// (`ranks`, one per `new`, against `missing.order`), so that the map
+/// keeps the declaration order; else after the last one.
 pub(crate) fn layout(
     text: &str,
     missing: &Missing,
     new: &[(String, String)],
+    ranks: &[usize],
     config: &Config,
 ) -> Vec<(TextRange, String)> {
     let elements: Vec<SyntaxNode> = missing
@@ -345,12 +375,39 @@ pub(crate) fn layout(
             }
         }
     }
+    // Inserted at the start of the association it goes before, followed
+    // by the separator, so that comments after the one before stay there.
+    let mut before: Vec<(TextSize, String)> = Vec::new();
     let mut insert = String::new();
-    for (formal, actual) in new {
-        insert.push_str(&separator);
-        insert.push_str(&association(formal, actual, column));
+    for (i, (formal, actual)) in new.iter().enumerate() {
+        let next = ranks.get(i).and_then(|&rank| {
+            elements.iter().find(|e| {
+                missing
+                    .order
+                    .iter()
+                    .any(|&(r, o)| r == e.text_range() && o > rank)
+            })
+        });
+        let association = association(formal, actual, column);
+        match next {
+            Some(e) => {
+                let start = e.text_range().start();
+                let text = format!("{association}{separator}");
+                match before.iter_mut().find(|(s, _)| *s == start) {
+                    Some((_, t)) => t.push_str(&text),
+                    None => before.push((start, text)),
+                }
+            }
+            None => {
+                insert.push_str(&separator);
+                insert.push_str(&association);
+            }
+        }
     }
-    out.push((TextRange::empty(at), insert));
+    out.extend(before.into_iter().map(|(s, t)| (TextRange::empty(s), t)));
+    if !insert.is_empty() {
+        out.push((TextRange::empty(at), insert));
+    }
     out
 }
 

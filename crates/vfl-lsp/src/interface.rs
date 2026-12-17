@@ -483,11 +483,15 @@ fn update_list(
     let mut raw: Vec<(TextRange, String)> = Vec::new();
     let mut present = vec![false; new.ids.len()];
     let mut kept = vec![true; elements.len()];
+    // Each association's formal by its rank in `new`, for the added ones
+    // to keep the declaration order.
+    let mut order: Vec<(TextRange, usize)> = Vec::new();
     for (i, element) in elements.iter().enumerate() {
         let found = if !has_arrow(element) {
             if !name_them {
                 if let Some(p) = present.get_mut(i) {
                     *p = true;
+                    order.push((element.text_range(), i));
                 }
                 continue;
             }
@@ -510,17 +514,21 @@ fn update_list(
             new.keys.iter().position(|k| keys.contains(k))
         };
         match found {
-            Some(j) => present[j] = true,
+            Some(j) => {
+                present[j] = true;
+                order.push((element.text_range(), j));
+            }
             None => kept[i] = false,
         }
     }
-    let missing: Vec<DeclId> = new
+    let (missing, ranks): (Vec<DeclId>, Vec<usize>) = new
         .ids
         .iter()
         .zip(&present)
-        .filter(|&(&id, &p)| !p && required(world, id))
-        .map(|(&id, _)| id)
-        .collect();
+        .enumerate()
+        .filter(|&(_, (&id, &p))| !p && required(world, id) && world.analysis.decl(id).is_some())
+        .map(|(j, (&id, _))| (id, j))
+        .unzip();
     let removed: Vec<TextRange> = elements
         .iter()
         .zip(&kept)
@@ -586,18 +594,24 @@ fn update_list(
         list,
         ports,
         removed: removed.clone(),
+        order: order.clone(),
+        formals: Vec::new(),
         required: Vec::new(),
         optional: Vec::new(),
     };
     match (last_kept, list.as_ref()) {
         (Some(_), _) => {
             if !new_pairs.is_empty() {
-                raw.extend(crate::associate::layout(
+                // First: an association added before a positional one
+                // goes before the name it is given at the same place.
+                let added = crate::associate::layout(
                     text,
                     &missing_struct(list.clone()),
                     &new_pairs,
+                    &ranks,
                     &config,
-                ));
+                );
+                raw.splice(0..0, added);
             }
         }
         // Nothing kept, or no list: a new one, the old one going.
