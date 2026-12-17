@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.22.10] - 2026-12-17
+
+### Added
+
+- [`sema/process-restarts`](docs/lints.md#semaprocess-restarts): a second quick fix, Wrap it in
+  a `loop`, puts the statements of the process in an endless `loop ... end loop;` to repeat
+  them on purpose.
+
 ### Fixed
 
 - [`sema/unused-use`](docs/lints.md#semaunused-use): `use altera_mf.all` (or any `use lib.all`)
