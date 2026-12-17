@@ -1357,7 +1357,8 @@ end process;   -- plays the reset and the frame again, forever
 A clock generator (assignments to one signal, ending with a `wait for`) restarts on purpose
 and is not reported. `warn` in every preset.
 
-Fix (unsafe): adds `wait;` after the last statement.
+Fix (unsafe): adds `wait;` after the last statement. In an editor, another fix wraps the
+statements in an endless `loop ... end loop;` instead, to repeat them on purpose.
 
 ### `sema/unbounded-wait`
 

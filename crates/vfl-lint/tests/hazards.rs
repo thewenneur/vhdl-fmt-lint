@@ -18,6 +18,18 @@ fn run_with(
     config: &str,
     target: Option<&Target>,
 ) -> Vec<(String, Option<vfl_lint::Fix>)> {
+    run_also(files, config, target)
+        .into_iter()
+        .map(|(m, fix, _)| (m, fix))
+        .collect()
+}
+
+/// [`run_with`], with each finding's other fixes.
+fn run_also(
+    files: &[(&str, &str)],
+    config: &str,
+    target: Option<&Target>,
+) -> Vec<(String, Option<vfl_lint::Fix>, Vec<vfl_lint::Fix>)> {
     let config = Config::from_toml_str(config).unwrap();
     let parses: Vec<_> = files
         .iter()
@@ -68,6 +80,7 @@ fn run_with(
                     d.message
                 ),
                 d.fix.clone(),
+                d.also.clone(),
             )
         })
         .collect()
@@ -954,6 +967,29 @@ fn statement_fixes() {
         )
     };
     assert_eq!(fixed(&tb(""), "sema/process-restarts"), tb("\n    wait;"));
+    // Second fix: wrap the body in an endless loop.
+    let text = tb("").replace("10 ns;\n", "10 ns;\n\n    -- again\n");
+    let found = run_also(
+        &[("/p/test.vhd", &text)],
+        &only("sema/process-restarts", ""),
+        None,
+    );
+    let [(_, _, also)] = found.as_slice() else {
+        panic!("{found:#?}")
+    };
+    let [wrap] = also.as_slice() else {
+        panic!("{also:#?}")
+    };
+    assert_eq!(wrap.title, "Wrap it in a `loop`");
+    assert!(!wrap.safe);
+    let looped = apply_fixes(&text, Some(wrap)).0;
+    assert_eq!(
+        looped,
+        "entity tb is\nend entity;\narchitecture sim of tb is\n  signal rst : bit;\nbegin\n  \
+         stim : process begin\n    loop\n      rst <= '1';\n      wait for 10 ns;\n\n      -- again\n      \
+         rst <= '0';\n    end loop;\n  end process;\nend architecture;\n"
+    );
+    assert!(lines(&looped, "sema/process-restarts").is_empty());
 }
 
 #[test]

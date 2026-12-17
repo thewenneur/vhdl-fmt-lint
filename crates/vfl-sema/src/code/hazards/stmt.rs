@@ -467,22 +467,27 @@ impl Hazards<'_, '_, '_> {
             .take_while(|c| c.is_whitespace())
             .collect();
         let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        self.report_fix(
-            codes::PROCESS_RESTARTS,
+        let also = wrap_in_loop(text, &body[0], end, &indent, newline, node)
+            .into_iter()
+            .collect();
+        self.out.push(crate::diagnostic::Diagnostic {
+            code: codes::PROCESS_RESTARTS,
+            file: self.c.file,
             range,
-            "this process has no sensitivity list and does not end with `wait;`, \
+            message: "this process has no sensitivity list and does not end with `wait;`, \
              `std.env.stop` or an endless loop: after its last statement it starts over and \
              plays its stimuli again"
                 .into(),
-            Fix {
+            fix: Some(Fix {
                 title: "End it with `wait;`".into(),
                 edits: vec![Edit {
                     range: TextRange::empty(end),
                     text: format!("{newline}{indent}wait;"),
                 }],
                 safe: false,
-            },
-        );
+            }),
+            also,
+        });
     }
 
     // ---- sema/unbounded-wait ------------------------------------------------------
@@ -641,6 +646,57 @@ impl Hazards<'_, '_, '_> {
             }
         }
     }
+}
+
+/// `sema/process-restarts`: wraps the statements of a process in an
+/// endless `loop ... end loop;`, one indent deeper, so that repeating is
+/// explicit. `None` when the first statement shares its line with code.
+fn wrap_in_loop(
+    text: &str,
+    first: &SyntaxNode,
+    end: TextSize,
+    indent: &str,
+    newline: &str,
+    process: &SyntaxNode,
+) -> Option<Fix> {
+    let start = usize::from(crate::extra::trimmed(first).start());
+    let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    if !text[line..start].chars().all(char::is_whitespace) {
+        return None;
+    }
+    // One level = the body's indent minus the process's.
+    let p = usize::from(process.text_range().start());
+    let p_line = text[..p].rfind('\n').map_or(0, |i| i + 1);
+    let outer = text[p_line..p].len() - text[p_line..p].trim_start().len();
+    let unit = match indent.get(outer..) {
+        Some(u) if !u.is_empty() && indent.chars().all(|c| c == ' ' || c == '\t') => u,
+        _ => "  ",
+    };
+    let at = |i: usize| TextRange::empty(TextSize::from(i as u32));
+    let mut edits = vec![Edit {
+        range: at(line),
+        text: format!("{indent}loop{newline}{unit}"),
+    }];
+    let end = usize::from(end);
+    let mut i = line;
+    while let Some(n) = text[i..end].find('\n') {
+        i += n + 1;
+        if !matches!(text.as_bytes().get(i), Some(b'\n' | b'\r')) {
+            edits.push(Edit {
+                range: at(i),
+                text: unit.to_string(),
+            });
+        }
+    }
+    edits.push(Edit {
+        range: at(end),
+        text: format!("{newline}{indent}end loop;"),
+    });
+    Some(Fix {
+        title: "Wrap it in a `loop`".into(),
+        edits,
+        safe: false,
+    })
 }
 
 #[cfg(test)]
