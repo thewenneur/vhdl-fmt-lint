@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- [`sema/unused-use`](docs/lints.md#semaunused-use): `use altera_mf.all` (or any `use lib.all`)
+  is no longer reported when the unit instantiates a component it declares itself and that
+  binds by default to an entity of the library.
+
 ## [0.22.9] - 2026-12-17
 
 ### Added
