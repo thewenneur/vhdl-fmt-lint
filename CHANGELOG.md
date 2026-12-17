@@ -21,6 +21,13 @@
   declaration.
 - Syntax error: a physical type with more than one primary unit, or a primary unit with a value.
 
+### Changed
+
+- The quick fixes of [`sema/unassociated-port`](docs/lints.md#semaunassociated-port)
+  (Associate port / Associate every port) and the interface refactors put each new
+  association where its port or generic is declared, so that the map keeps the
+  declaration order, instead of after the last association.
+
 ## [0.22.8] - 2026-12-16
 
 ### Added

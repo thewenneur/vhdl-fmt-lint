@@ -2715,13 +2715,13 @@ fn quick_fixes_associate_left_out_ports() {
     assert_eq!(fix(&fixes, "Associate port `b`")["isPreferred"], true);
     let fixed = resolve(&mut client, &fixes, "Associate port `b`");
     assert!(
-        fixed.contains("port map (a => a, y => y, b => b);"),
+        fixed.contains("port map (a => a, b => b, y => y);"),
         "{fixed}"
     );
     let fixed = resolve(&mut client, &fixes, "Associate every port");
     // Any port without an object of its name is left open.
     assert!(
-        fixed.contains("port map (a => a, y => y, b => b, c => open, z => z);"),
+        fixed.contains("port map (a => a, b => b, c => open, y => y, z => z);"),
         "{fixed}"
     );
 
@@ -2729,7 +2729,9 @@ fn quick_fixes_associate_left_out_ports() {
     let fixes = quick_fixes(&mut client, &top, 10);
     let fixed = resolve(&mut client, &fixes, "Associate port `b`");
     assert!(
-        fixed.contains("      inst  => open,\n      b     => b\n    );"),
+        fixed.contains(
+            "      a     => a,\n      b     => b,\n      y     => y,\n      inst  => open\n    );"
+        ),
         "{fixed}"
     );
 
@@ -2814,9 +2816,9 @@ fn associating_ports_keeps_the_format() {
         text.contains(
             "    port map (
       a         => a
-    , y         => y
     , b         => open
     , c         => open
+    , y         => y
     , long_name => open
     );"
         ),
@@ -4650,10 +4652,10 @@ fn interface_refactors_over_the_protocol() {
     let top = apply(ASSOCIATE_TOP, &action["edit"], &top_uri);
     // `inst` is no port of `sub`; `b` must be associated.
     assert!(
-        top.contains("      a     => a,\n      y     => y,\n      b     => b\n    );"),
+        top.contains("      a     => a,\n      b     => b,\n      y     => y\n    );"),
         "{top}"
     );
-    assert!(top.contains("port map (a => a, y => y, b => b);"), "{top}");
+    assert!(top.contains("port map (a => a, b => b, y => y);"), "{top}");
 }
 
 const STUB_PKG: &str = "package util is\n  function twice(x : integer) return integer;\n  procedure tick;\nend package util;\n";

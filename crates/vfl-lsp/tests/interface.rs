@@ -110,10 +110,10 @@ fn entity_ports_reach_components_and_instances() {
         ),
         "{top}"
     );
-    assert!(top.contains("port map (a => a, y => y, d => d);"), "{top}");
+    assert!(top.contains("port map (a => a, d => d, y => y);"), "{top}");
     // Positional associations are named once the formals before them change.
     assert!(
-        top.contains("u2 : sub generic map (2) port map (a => a, y => y, d => d);"),
+        top.contains("u2 : sub generic map (2) port map (a => a, d => d, y => y);"),
         "{top}"
     );
     assert_eq!(file(&files, "sub.vhd"), SUB);
@@ -223,8 +223,8 @@ end architecture;
         "{pkg}"
     );
     let top = file(&files, "top.vhd");
-    assert!(top.contains("    pr(a => 1, b => q, c => c);\n"), "{top}");
-    assert!(top.contains("    pr(a => 2, b => q, c => c);\n"), "{top}");
+    assert!(top.contains("    pr(a => 1, c => c, b => q);\n"), "{top}");
+    assert!(top.contains("    pr(a => 2, c => c, b => q);\n"), "{top}");
 }
 
 const SIGNAL: &str = "\
