@@ -6,6 +6,12 @@ the [vfl changelog](https://github.com/thewenneur/vhdl-fmt-lint/blob/main/CHANGE
 
 ## [Unreleased]
 
+## [0.22.11] - 2026-12-19
+
+### Changed
+
+- Ships vfl 0.22.11: go to definition into `ieee`/`std` copies them to the user's cache folder on Linux and macOS instead of the shared `/tmp`; `vfl update` refuses a temporary folder made beforehand by another user; formatting replaces files atomically.
+
 ## [0.22.10] - 2026-12-17
 
 ### Changed

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.11] - 2026-12-19
+
 ### Security
 
 - `vfl update` (and the Notepad++ plugin's update) no longer unpacks into a temporary folder that
