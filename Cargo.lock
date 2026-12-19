@@ -1055,7 +1055,6 @@ dependencies = [
  "vfl-lsp",
  "vfl-project",
  "vfl-syntax",
- "vfl-verilog-syntax",
 ]
 
 [[package]]
@@ -1090,7 +1089,6 @@ dependencies = [
  "insta",
  "rowan",
  "similar 3.2.1",
- "thiserror",
  "toml",
  "unicode-width",
  "vfl-config",

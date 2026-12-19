@@ -823,7 +823,6 @@ version = "0.22.10"
 dependencies = [
  "rowan",
  "similar",
- "thiserror",
  "unicode-width",
  "vfl-config",
  "vfl-syntax",
