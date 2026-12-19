@@ -1016,7 +1016,7 @@ pub fn completion_list(completions: &Completions) -> Vec<&Completion> {
 /// Whether `path` is a copy of a bundled library source (`ieee`, `std`)
 /// that go to definition wrote for the editor to open.
 pub fn is_library_copy(path: &Path) -> bool {
-    path.starts_with(std::env::temp_dir().join(format!("vfl-{}", env!("CARGO_PKG_VERSION"))))
+    path.starts_with(vfl_lsp::bundled_dir())
 }
 
 /// Whether typing `.` just before byte `offset` should offer completions:
