@@ -29,6 +29,7 @@ pub(crate) use self::diagnostic::{config_diagnostics, lsp_diagnostic};
 use self::formatting::{formatting, on_type_formatting, range_formatting};
 use self::hover::hover;
 pub(crate) use self::hover::{decl_sections, hover_at};
+pub use self::references::bundled_dir;
 pub(crate) use self::references::{Hit, definitions, hit_at, occurrences, openable_path};
 use self::references::{definition, highlight, references};
 use self::rename::{prepare_rename, rename};

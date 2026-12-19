@@ -1288,7 +1288,8 @@ fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
 pub fn extract_dll(zip: &[u8]) -> Result<Vec<u8>, String> {
     let dir = std::env::temp_dir().join(format!("vfl_npp-update-{}", std::process::id()));
     let result = (|| {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // Not `create_dir_all`: never a folder someone else made beforehand.
+        std::fs::create_dir(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let file = dir.join("vfl_npp.zip");
         std::fs::write(&file, zip).map_err(|e| e.to_string())?;
         let status = system_tool("tar.exe")
