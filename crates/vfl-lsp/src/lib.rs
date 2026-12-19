@@ -50,6 +50,7 @@ use lsp_types::{
 use rustc_hash::FxHashSet;
 use serde::de::DeserializeOwned;
 
+pub use handlers::bundled_dir;
 pub use hierarchy::SHOW_REFERENCES;
 pub use publish::Published;
 pub use world::World;

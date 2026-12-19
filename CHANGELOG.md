@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Security
+
+- `vfl update` (and the Notepad++ plugin's update) no longer unpacks into a temporary folder that
+  another user of the machine could have made beforehand: with links or a binary of their own
+  in it, a `sudo vfl update` could overwrite any file or install their binary.
+- Go to definition into `ieee`/`std` copies those sources to the user's cache folder
+  (`$XDG_CACHE_HOME/vfl` or `~/.cache/vfl`) on Linux and macOS instead of the shared `/tmp`,
+  where another user could plant links that turned the copy onto the user's own files.
+
 ### Fixed
 
 - `vfl fmt`, `vfl header` and `vfl lint --fix` write a file next to the source and rename it

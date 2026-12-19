@@ -83,14 +83,15 @@ fn install(exe: &Path, version: &str, target: &str) -> Result<()> {
         }
     );
     let base = format!("{REPO}/releases/download/v{version}");
-    let checksums = curl(&["--fail", "--location", &format!("{base}/SHA256SUMS")])?;
-    let checksums = String::from_utf8_lossy(&checksums);
-    let expected = checksum_of(&checksums, &file)
-        .with_context(|| format!("the SHA256SUMS of v{version} has no line for {file}"))?;
-
     let dir = std::env::temp_dir().join(format!("vfl-update-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    // Not `create_dir_all`: a folder made beforehand by another user of the
+    // machine, with links or a binary of theirs in it, must not be used.
+    std::fs::create_dir(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let result = (|| {
+        let checksums = curl(&["--fail", "--location", &format!("{base}/SHA256SUMS")])?;
+        let checksums = String::from_utf8_lossy(&checksums);
+        let expected = checksum_of(&checksums, &file)
+            .with_context(|| format!("the SHA256SUMS of v{version} has no line for {file}"))?;
         let archive = dir.join(&file);
         let data = curl(&["--fail", "--location", &format!("{base}/{file}")])?;
         if !Sha256::digest(&data)
@@ -164,6 +165,16 @@ fn swap(new: &Path, exe: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refuses_a_folder_made_beforehand() {
+        let dir = std::env::temp_dir().join(format!("vfl-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(exe_name());
+        let err = install(&exe, "9.9.9", "x86_64-unknown-linux-musl").unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(format!("{err:#}").contains("creating"), "{err:#}");
+    }
 
     #[test]
     fn swap_replaces_the_binary() {

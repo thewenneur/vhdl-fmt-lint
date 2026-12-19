@@ -95,12 +95,26 @@ pub(crate) fn openable_path(world: &World, file: FileId) -> Option<PathBuf> {
     }
 }
 
+/// Where go to definition copies the bundled library sources. On Unix,
+/// the user's cache folder: a folder in the shared `/tmp` could be made by
+/// another user first, with links that turn these writes onto the
+/// user's own files. Elsewhere the temporary folder is the user's own.
+pub fn bundled_dir() -> PathBuf {
+    let version = env!("CARGO_PKG_VERSION");
+    #[cfg(unix)]
+    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|d| Path::new(d).is_absolute())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))
+    {
+        return cache.join("vfl").join(version);
+    }
+    std::env::temp_dir().join(format!("vfl-{version}"))
+}
+
 fn bundled_path(path: &Path, text: &str) -> Option<PathBuf> {
     let relative = path.strip_prefix("<bundled>").ok()?;
-    let target = std::env::temp_dir()
-        .join(format!("vfl-{}", env!("CARGO_PKG_VERSION")))
-        .join(relative)
-        .with_extension("vhd");
+    let target = bundled_dir().join(relative).with_extension("vhd");
     if std::fs::read_to_string(&target).ok().as_deref() != Some(text) {
         std::fs::create_dir_all(target.parent()?).ok()?;
         std::fs::write(&target, text).ok()?;
@@ -265,4 +279,15 @@ pub(super) fn highlight(
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn bundled_copies_stay_out_of_the_shared_temp_folder() {
+        if std::env::var_os("HOME").is_some() {
+            assert!(!super::bundled_dir().starts_with(std::env::temp_dir()));
+        }
+    }
 }
