@@ -675,6 +675,26 @@ fn check(paths: &[PathBuf], tree: bool) -> Result<()> {
 
 /// The VHDL, Verilog and SystemVerilog sources under `paths` (the current
 /// directory if empty).
+/// Replaces the contents of `path`, a source file: written next to it,
+/// then renamed over it, so that a full disk or a kill mid-write never
+/// leaves it half written. A link is followed, to replace the file itself.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let write = || -> std::io::Result<()> {
+        let target = std::fs::canonicalize(path)?;
+        let permissions = std::fs::metadata(&target)?.permissions();
+        // A rename would get past it: refused, as writing to it would be.
+        if permissions.readonly() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let mut new = tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
+        new.write_all(bytes)?;
+        new.as_file().set_permissions(permissions)?;
+        new.persist(&target)?;
+        Ok(())
+    };
+    write().with_context(|| format!("writing {}", path.display()))
+}
+
 fn all_source_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let default = [PathBuf::from(".")];
     let paths = if paths.is_empty() {
@@ -809,8 +829,7 @@ fn fmt(
                 } else if check {
                     println!("{}: would reformat", file.display());
                 } else {
-                    std::fs::write(&file, encode(&out, encoding))
-                        .with_context(|| format!("writing {}", file.display()))?;
+                    replace_file(&file, &encode(&out, encoding))?;
                 }
             }
             Err(err) => {
@@ -914,8 +933,7 @@ fn header(paths: &[PathBuf], check: bool, replace: Option<&Path>) -> Result<()> 
                             .with_context(|| format!("writing {}", backup.display()))?;
                         removed_headers += 1;
                     }
-                    std::fs::write(file, encode(&out, encoding))
-                        .with_context(|| format!("writing {}", file.display()))?;
+                    replace_file(file, &encode(&out, encoding))?;
                 }
             }
         }
@@ -1228,4 +1246,35 @@ fn show_config(path: &Path) -> Result<()> {
         show_tool_settings(&root, "# from tool files: ", &|text| text);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_file_writes_through_links_and_keeps_read_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.vhd");
+        std::fs::write(&file, "old").unwrap();
+        #[cfg(unix)]
+        let path = {
+            let link = dir.path().join("link.vhd");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
+        let path = file.clone();
+        replace_file(&path, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert!(!std::fs::symlink_metadata(&file).unwrap().is_symlink());
+        #[cfg(unix)]
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+
+        let mut readonly = std::fs::metadata(&file).unwrap().permissions();
+        readonly.set_readonly(true);
+        std::fs::set_permissions(&file, readonly).unwrap();
+        assert!(replace_file(&file, b"other").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    }
 }

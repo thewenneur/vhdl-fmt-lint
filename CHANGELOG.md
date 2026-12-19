@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `vfl fmt`, `vfl header` and `vfl lint --fix` write a file next to the source and rename it
+  over it, so that a full disk or a run killed mid-write never leaves a source half written.
+  A linked source is written through its link, and a read-only one is still refused.
+
 ## [0.22.10] - 2026-12-17
 
 ### Added

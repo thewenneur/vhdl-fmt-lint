@@ -310,8 +310,7 @@ pub fn run(options: Options) -> Result<bool> {
                                 .map(|f| f.encoding)
                         })
                         .unwrap_or(vfl_project::Encoding::Utf8);
-                    std::fs::write(&analyzed.path, encode(&text, encoding))
-                        .with_context(|| format!("writing {}", analyzed.path.display()))?;
+                    crate::replace_file(&analyzed.path, &encode(&text, encoding))?;
                     totals.fixed += applied;
                     applied_any = true;
                 }

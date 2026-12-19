@@ -10,33 +10,13 @@
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use vfl_project::release::checksum_of;
+pub use vfl_project::release::{is_newer, latest_version};
 
 /// Redirects to the latest release's tag page: read from its `location`
 /// header rather than the API, which allows 60 requests an hour per IP.
 pub const LATEST: &str = "https://github.com/thewenneur/vhdl-fmt-lint/releases/latest";
 const RELEASES: &str = "https://github.com/thewenneur/vhdl-fmt-lint/releases/download";
-
-/// Whether version `a` (`x.y.z`) comes after `b`.
-pub fn is_newer(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap_or(0)).collect() };
-    parts(a) > parts(b)
-}
-
-/// The version of the latest release, from the headers of [`LATEST`].
-pub fn latest_version(headers: &str) -> Option<String> {
-    let location = headers.lines().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case("location")
-            .then(|| value.trim())
-    })?;
-    let version = location.rsplit_once("/tag/v")?.1;
-    let valid = version.split('.').count() == 3
-        && version
-            .split('.')
-            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    valid.then(|| version.to_string())
-}
 
 /// The release zip of `version` for this build's architecture.
 pub fn asset(version: &str) -> String {
@@ -55,14 +35,6 @@ fn sha256_hex(data: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-/// The SHA-256 that `checksums`, as `sha256sum` writes them, give `file`.
-fn checksum_of<'a>(checksums: &'a str, file: &str) -> Option<&'a str> {
-    checksums.lines().find_map(|line| {
-        let (sum, name) = line.trim().split_once(char::is_whitespace)?;
-        (name.trim_start().trim_start_matches('*') == file).then_some(sum)
-    })
 }
 
 /// Downloads a URL, or takes the DLL out of a release zip.

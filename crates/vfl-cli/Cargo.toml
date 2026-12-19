@@ -23,16 +23,13 @@ vfl-lint.workspace = true
 vfl-lsp.workspace = true
 vfl-project.workspace = true
 vfl-syntax.workspace = true
-vfl-verilog-syntax.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 similar.workspace = true
-toml.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+toml.workspace = true
 
 # `cargo binstall` downloads the release archives built by
 # .github/workflows/release.yml instead of compiling.

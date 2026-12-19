@@ -8,6 +8,7 @@ mod infer;
 mod load;
 mod merge;
 mod order;
+pub mod release;
 mod summary;
 mod verilog;
 
